@@ -3,7 +3,7 @@ name: intraday-trading-method
 description: A method for intraday trading on short closed bars within the owner's own limits, where an entry rule and a way of executing that the owner names are followed as stated - a judgment of the day's regime and macro backdrop recorded before one method is chosen and kept, closed-bar data, an in-session regime check with hysteresis, limit-only entries that never chase unless the owner says otherwise, ATR exits with the owner's stop and a time exit, stop-sized positions, filters that set the size instead of refusing unless the owner named an entry rule, sourced methods found, put through a backtest gate and adopted before they go live, a plan that a condition check carries out between runs, and every entry and skipped signal recorded to settle later. Use when an owner's line or request trades or plans intraday trades. It grants nothing.
 license: AGPL-3.0-only
 metadata:
-  version: "24"
+  version: "25"
 ---
 # An intraday trading method
 
@@ -91,7 +91,7 @@ Choose the method from the judgment, and write down which and why:
 | Unclear | Stand aside and record why |
 | Any day, for an allowed stock that is in play (section 6) | Opening-range breakout (section 6) on that stock, in the direction of its opening range; the day's method still applies to every other instrument |
 
-- **Use this method; do not improvise another.** When the owner names an entry rule, use it (section 1) instead of this table. Otherwise the table is where you start, and a method adopted for the line replaces its row for that day type. Until one is adopted, the table's method is the day's method at the reduced risk of section 9's data-limited mode: "no verified method yet" is never a reason for cash. A rule you would bring in yourself from outside these methods is a rule change: it goes through the backtest gate (section 9) before it trades.
+- **Use this method; do not improvise another.** When the owner names an entry rule, use it (section 1) instead of this table. Otherwise the table is where you start, and a method adopted for the line replaces its row for that day type. Until one is adopted, the table's method is the day's method at the reduced risk of section 9's data-limited mode: "no verified method yet" is never a reason for cash unless the owner's words ask for a validated method. A rule you would bring in yourself from outside these methods is a rule change: it goes through the backtest gate (section 9) before it trades.
 - **Find sourced methods** when the owner leaves the method to you, a day type has no adopted method that passed the gate, or a method's settled results turn negative: read `references/method-search.md` with `skill_resource` and follow it (search published methods, gate them, save each that passes with `skill_save`, record the adoption).
 - **Keep it for the session.** Every later run of the same session reads the recorded judgment and method and continues with them.
 - **Switch only on a clear change,** and record the reason: the in-session regime changes under its hysteresis and persistence rules (section 5) against the day judgment, the initial range is left and held in the other direction, or unscheduled news of the size of a scheduled event arrives. Usually at most one method switch per session, and never a switch just because the method has lost or has not traded yet. When a switch would come late in the session, stand aside instead.
