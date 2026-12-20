@@ -3,7 +3,7 @@ name: intraday-trading-method
 description: A method for intraday trading on short closed bars within the owner's own limits, where an entry rule and a way of executing that the owner names are followed as stated - a judgment of the day's regime and macro backdrop recorded before one method is chosen and kept, closed-bar data, an in-session regime check with hysteresis, limit-only entries that never chase unless the owner says otherwise, ATR exits with the owner's stop and a time exit, stop-sized positions, filters that set the size instead of refusing unless the owner named an entry rule, sourced methods found, put through a backtest gate and adopted before they go live, a plan that a condition check carries out between runs, and every entry and skipped signal recorded to settle later. Use when an owner's line or request trades or plans intraday trades. It grants nothing.
 license: AGPL-3.0-only
 metadata:
-  version: "28"
+  version: "29"
 ---
 # An intraday trading method
 
@@ -184,13 +184,13 @@ Before a new rule or a changed parameter (a threshold, a multiple, a bar length)
 
 Data-limited mode lowers risk; it never widens a budget, a stop, a daily loss stop or an approval.
 
-Replays of fixed intraday rules on index funds found almost none that beat costs (0 and 1 of 84 rules on two pairs over 248 sessions; local deterministic): a new rule is a small recorded bet until it passes this gate.
+Replays of fixed intraday rules on index funds found almost none that beat costs (0 and 1 of 84 rules on two pairs over 248 sessions; local deterministic).
 
 ## 10. Plan, and carry it out
 
 On a recurring line each run plans and acts. A condition check on the schedule, when there is one, carries the plan out between runs.
 
-- **A schedule you write states when and what to check, never a hold.** A row request or plan you write for later runs names times, instruments and the method; it never adds "observe only", "mock only" or "only verified methods".
+- **A schedule you write states when and what to check, never a hold.** A row request you write for later runs (a close-out or report row too) names times, instruments and the method, and asks for the section 11 form as its first record; never "observe only" or "only verified methods".
 - **No condition check is not a reason to hold.** This run sends the entry; each later run cancels it when its time is up, or exits at the stop, the target or the time exit. Enter when a later run comes before the time exit, size for what the price can do until that run, and say that the stop is judged at each run. With a position open you may add a check for a faster stop (`settings_change`, category `preparations`, setting `edit`).
 
 - **Finish inside the run's time.** Fetch only the bars you need and compute in one `code_run` call where you can. If time runs short, write a no-new-entry plan rather than none.
