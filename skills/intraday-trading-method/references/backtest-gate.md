@@ -115,3 +115,9 @@ Notes:
 - With no trades at all (too little history), `expectancy` is NaN and the
   data-limited decision is reduced risk; say that nothing could be tested.
 - Print only the summary; `code_run` output is bounded.
+
+## Settling plans and signal strength (section 11)
+
+**Settle each entry plan by what the bars show.** After the session, classify every planned entry from the closed one-minute bars as not filled, stopped, target reached or time exit; when the stop and the target fall in the same bar, record the order as unknown rather than guessing. Mostly not filled means the limit sat too far from the traded price; mostly stopped means the entry was against the move or the stop sat inside noise. Number changes this suggests go through the backtest gate. (Adapted from aidalong/hk-intraday-trading, MIT-0.)
+
+**Check that stronger signals do better.** When signals carry a strength (relative volume, distance from the anchor, a score), compare the settled outcomes of the stronger half with the weaker half once each half has at least 20 settled decisions. If the stronger half does not do better after costs, stop ranking by it.

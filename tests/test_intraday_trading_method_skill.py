@@ -50,7 +50,7 @@ class IntradayMethodContent(unittest.TestCase):
         self.assertEqual((record['status'], record['licence']), (['supported_as_is'], 'AGPL-3.0-only'))
         self.assertEqual(sorted(record['files']), ['SKILL.md', GATE, SEARCH], 'text only: no scripts Still would refuse')
         frontmatter, _body = parse_frontmatter(self.text)
-        self.assertEqual(frontmatter['metadata']['version'], '20')
+        self.assertEqual(frontmatter['metadata']['version'], '21')
         listed = {row['name']: row for row in reference_skills()}
         # #1291: pinned to one exact commit and its content digest.
         self.assertRegex(listed[NAME]['address'], rf'^github\.com/{REPO}/tree/[0-9a-f]{{40}}/skills/{NAME}$')
@@ -69,10 +69,13 @@ class IntradayMethodContent(unittest.TestCase):
     def test_it_carries_the_adopted_general_methods(self):
         # v8: relative-volume admission, exhaustion exit, one-bet limit, plan outcome classes, strength check.
         for phrase in ('**Candidates must be in play by relative volume, for every method.**', '**Exhaustion exit:**',
-                       '**Do not double one bet.**', '**Settle each entry plan by what the bars show.**',
-                       '**Check that stronger signals do better.**', 'record the order as unknown rather than guessing',
-                       'it never widens them', 'davdunc/davdunc-plugins, MIT', 'aidalong/hk-intraday-trading, MIT-0'):
+                       '**Do not double one bet.**', 'it never widens them', 'davdunc/davdunc-plugins, MIT'):
             self.assertIn(phrase, self.text)
+        # v21 (#2057): settling plans and the strength check moved to the gate reference the run reads.
+        for phrase in ('**Settle each entry plan by what the bars show.**', '**Check that stronger signals do better.**',
+                       'record the order as unknown rather than guessing', 'aidalong/hk-intraday-trading, MIT-0'):
+            self.assertIn(phrase, self.gate)
+        self.assertIn('settle each entry plan and check signal strength as `references/backtest-gate.md` says', self.text)
 
     def test_an_entry_rule_the_owner_names_is_the_rule(self):
         # #1623, live 2026-12-07: an owner-named three-condition rule lost to this skill's own filters in every run.
@@ -230,21 +233,22 @@ class IntradayMethodContent(unittest.TestCase):
         regime, method and signal."""
         choose = self.text[self.text.index('## 4. Choose one method'):self.text.index('## 5.')]
         for phrase in ('**Find sourced methods**', '`references/method-search.md`', '`skill_resource`', '`skill_save`',
-                       'a method adopted for the line replaces its row for that day type'):
+                       'a method adopted for the line replaces its row for that day type', '"no verified method yet" is never a reason for cash'):
             self.assertIn(phrase, choose)
+        self.assertIn('**A schedule you write states when and what to check, never a hold.**', self.text)
         entries = self.text[self.text.index('## 7. Entries'):self.text.index('## 8.')]
         for phrase in ('**A signal places its order in the run that sees it.**', 'record which',
                        "A fee the account does not show is no reason to hold", 'the limit is the current ask, once'):
             self.assertIn(phrase, entries)
         record = self.text[self.text.index('## 11. Record each decision'):self.text.index('## 12.')]
         for phrase in ('`regime: <day type> → method: <method> | signal: yes`', '`| signal: no`',
-                       'Every run records at least one, a stand-aside run too.'):
+                       'Every run, a check-woken one too, makes this its first decision', '`stand aside`'):
             self.assertIn(phrase, record)
         search = (FOLDER / SEARCH).read_text()
         for phrase in ('## When to search', 'Use only what was public at the decision time', 'Pick at most three candidates',
                        'Run the gate (section 9) on each', '**Find the real fee first.**', 'published fee schedule', '**The gate decides, not the index.**', '**Too little history is data-limited mode, not a rejection.**', '**This procedure is yours, not the owner\'s.**', 'not a filter on each method', 'Never adopt a method because its source is famous',
                        'with `skill_save`', 'Do not paste the source', 'it grants nothing', '| adopted from <source>',
-                       '`skill_load` (`owner/<name>`)', 'returns to observe-only',
+                       '`skill_load` (`owner/<name>`)', '**Carry the rules with it.**', 'returns to observe-only',
                        "never widens the owner's budget", 'never replaces an entry rule the owner named'):
             self.assertIn(phrase, search)
 

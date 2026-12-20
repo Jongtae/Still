@@ -31,6 +31,7 @@ An adopted method is kept so later runs use it the same way:
 
 - **Save it as the owner's own skill** with `skill_save`: a short `name` (the method and the day type it serves), a `description` that names the day type, the instruments, the source and the gate result, and a `method` in your own words with the exact rules (signal, entry limit, stop, exit, size), the source citation and the gate figures. Do not paste the source's text. A saved skill becomes current only when this Work reaches its outcome, and it grants nothing.
 - **Record the adoption** as a decision (`entrusted_line` `decide` on a line): `about` the day type, a `claim` that starts `regime: <day type> → method: <name> | adopted from <source>` with the gate mode and figures, an `expectation` of what the settled trades should show, and a `settle_after` a few sessions ahead.
+- **Carry the rules with it.** Write the exact rules (signal, entry limit, stop, exit, size) into the adoption decision's claim and the line's open matters too, so later runs trade it even before the saved skill becomes current.
 - **Use it.** From the next decision on, section 4's choice for that day type is the adopted method. Later runs load it with `skill_load` (`owner/<name>`) before they plan. Its signals are signals like any other (section 7).
 - **Keep it honest.** Settle its decisions like the others. When they turn clearly negative after costs, it returns to observe-only (section 9) and the search starts again for that day type.
 

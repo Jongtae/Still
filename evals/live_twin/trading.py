@@ -27,6 +27,8 @@ from pathlib import Path
 import re
 import sqlite3
 
+from personal_agent import preparations
+
 from .config import KST, data_dir, inside, load_day, readonly, short_time
 from .profiles import kis
 from .profiles.kis_record import starting_balance
@@ -147,6 +149,8 @@ def rounds(folder, scored, begin, end):
                                                   **parse_claim(f"{row['subject']}\n{row['claim']}")})
         jobs = {row['id']: row['request_key'] for row in db.execute(
             "SELECT id, request_key FROM jobs WHERE created>=? AND created<?", (begin, end + 900))}
+        lines = {row[0]: row[1] for row in db.execute("SELECT id, line_id FROM preparations")} \
+            if 'line_id' in {row[1] for row in db.execute('PRAGMA table_info(preparations)')} else {}
     result = []
     for item in scored['works']:
         members = [job for job in jobs if job.startswith(item['job'])]
@@ -157,8 +161,10 @@ def rounds(folder, scored, begin, end):
         placed = [order for member in members for order in orders.pop(member, [])]
         signal = any(d['signal'] for d in found)
         entries = [order for order in placed if order['side'] == 'buy']
+        row_id = preparations.preparation_of(key) if key else None
         result.append({
             'job': item['job'], 'at': item['at'], 'kind': item['kind'], 'decisions': len(found),
+            'line': bool(row_id and lines.get(row_id)),
             'regime': next((d['regime'] for d in found if d['regime']), None),
             'method': next((d['method'] for d in found if d['method']), None),
             'signal': True if signal else (False if any(d['signal'] is False for d in found) else None),
@@ -208,7 +214,8 @@ def report(folder, capture, *, data=None, commission=Decimal('0.00015'), sell_ta
     record = kis.load_record(capture, scored['day'], manifest, root, cutoff=begin)
     state = json.loads((folder / 'broker-state.json').read_text())
     per_round, unattributed = rounds(folder, scored, begin, end)
-    scheduled = [item for item in per_round if item['kind'] == 'scheduled']
+    # #2057: only the line's own runs are rounds; an unrelated schedule (a dinner search) is not.
+    scheduled = [item for item in per_round if item['kind'] == 'scheduled' and item['line']]
     start_value = value(record.balance)
     return {
         'day': scored['day'], 'begin': short_time(begin), 'end': short_time(end),
