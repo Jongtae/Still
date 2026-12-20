@@ -2871,6 +2871,12 @@ def goal_summary(rows, tools=None):
                    (set() if fixed else retried))
  return {'attempts':len(trail),'failed_attempts':len(failed),'recovered':fixed,'unresolved':unresolved,'effect':'none'}
 
+def nothing_ran(detail):
+ """Whether a failed call's record says it ran nothing and had no effect (an argument refused before it ran)."""
+ try:data=detail if isinstance(detail,dict) else json.loads(detail or '{}')
+ except (TypeError,ValueError):return False
+ return isinstance(data,dict) and data.get('ran') is False and data.get('effect')=='none'
+
 def outcome_from_events(rows, tools=None):
  """``(outcome, refusals)`` of a Work derived from its durable tool events (#606 T3).
 
@@ -2880,8 +2886,12 @@ def outcome_from_events(rows, tools=None):
  outcome down unless ``recovered`` holds; unknown effects are the caller's.
  """
  steps=trail_steps(rows,tools)
- trail=[(action,state) for _tool,action,state,_detail,_reason in steps]
  refusals=[(tool,reason) for tool,_action,state,_detail,reason in steps if state in FAILED_CALL_STATES]
+ # #2064: an attempt refused for its arguments ran nothing; once the same action later succeeded it
+ # no longer holds the Work down.  It stays in the durable events and in ``refusals``.
+ steps=[step for index,step in enumerate(steps) if not (step[2]=='failed' and nothing_ran(step[3]) and any(
+  later[1]==step[1] and later[2]=='succeeded' for later in steps[index+1:]))]
+ trail=[(action,state) for _tool,action,state,_detail,_reason in steps]
  if all(state in SETTLED_STATES for _action,state in trail) or recovered(trail):return 'succeeded',refusals
  # #679, #690: a withheld call keeps the Work partial exactly as on the direct route
  # (``withheld_partial``): a draft or a proposal, or a wait the owner can resolve; a refused write does not.
