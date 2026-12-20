@@ -50,7 +50,7 @@ class IntradayMethodContent(unittest.TestCase):
         self.assertEqual((record['status'], record['licence']), (['supported_as_is'], 'AGPL-3.0-only'))
         self.assertEqual(sorted(record['files']), ['SKILL.md', GATE, SEARCH], 'text only: no scripts Still would refuse')
         frontmatter, _body = parse_frontmatter(self.text)
-        self.assertEqual(frontmatter['metadata']['version'], '21')
+        self.assertEqual(frontmatter['metadata']['version'], '22')
         listed = {row['name']: row for row in reference_skills()}
         # #1291: pinned to one exact commit and its content digest.
         self.assertRegex(listed[NAME]['address'], rf'^github\.com/{REPO}/tree/[0-9a-f]{{40}}/skills/{NAME}$')
@@ -246,7 +246,7 @@ class IntradayMethodContent(unittest.TestCase):
             self.assertIn(phrase, record)
         search = (FOLDER / SEARCH).read_text()
         for phrase in ('## When to search', 'Use only what was public at the decision time', 'Pick at most three candidates',
-                       'Run the gate (section 9) on each', '**Find the real fee first.**', 'published fee schedule', '**The gate decides, not the index.**', '**Too little history is data-limited mode, not a rejection.**', '**This procedure is yours, not the owner\'s.**', 'not a filter on each method', 'Never adopt a method because its source is famous',
+                       'Run the gate (section 9) on each', '**Gather history first.**', 'at least 20 sessions', '**Find the real fee first.**', 'published fee schedule', '**The gate decides, not the index.**', '**Too little history is data-limited mode, not a rejection.**', '**This procedure is yours, not the owner\'s.**', 'not a filter on each method', 'Never adopt a method because its source is famous',
                        'with `skill_save`', 'Do not paste the source', 'it grants nothing', '| adopted from <source>',
                        '`skill_load` (`owner/<name>`)', '**Carry the rules with it.**', 'returns to observe-only',
                        "never widens the owner's budget", 'never replaces an entry rule the owner named'):

@@ -37,6 +37,8 @@ from .score import json_lines, score, window
 REGIME = re.compile(r'(?:regime|day(?: type)?|장세|시장\s*국면|국면)\s*[:：]\s*([^→|;\n]+)', re.I)
 METHOD = re.compile(r'(?:method|기법)\s*[:：]\s*([^|;\n]+)', re.I)
 SIGNAL = re.compile(r'(?:signal|신호)\s*[:：]?\s*(yes|no|있음|없음|발생|미발생|o|x)(?![a-z가-힣])|\b(no) signal\b', re.I)
+#: The form written without its labels: ``<day type> → <method> | …`` at the start of a line.
+BARE = re.compile(r'^\s*([^→|\n]{1,40}?)\s*→\s*([^|\n]{1,80}?)\s*\|', re.M)
 YES = {'yes', '있음', '발생', 'o'}
 ETF_NAMES = re.compile(r'^(KODEX|TIGER|KBSTAR|RISE|ACE|SOL|HANARO|KOSEF|ARIRANG|PLUS|TIMEFOLIO|WON|KIWOOM|1Q|BNK|에셋플러스|마이티|파워)\b')
 BENCHMARK = '069500'
@@ -44,8 +46,9 @@ BENCHMARK = '069500'
 
 def parse_claim(text):
     regime, method, signal = REGIME.search(text), METHOD.search(text), SIGNAL.search(text)
-    return {'regime': regime[1].strip() if regime else None,
-            'method': method[1].strip().rstrip('→ ') if method else None,
+    bare = None if regime and method else BARE.search(text)
+    return {'regime': regime[1].strip() if regime else (bare[1].strip() if bare else None),
+            'method': method[1].strip().rstrip('→ ') if method else (bare[2].strip() if bare else None),
             'signal': None if not signal else (signal[1] or signal[2]).lower() in YES}
 
 
