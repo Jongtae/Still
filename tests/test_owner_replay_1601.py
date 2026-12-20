@@ -919,3 +919,15 @@ def test_a_reached_line_run_holds_the_setup_works_skill_once_2072(store):
     [held] = OwnerReplay(store).held()
     assert (held['payload']['slot'], held['payload']['work_id']) == (SKILL_PREFIX + 'line-method', 'w-setup')
     assert OwnerSkills(store).version('line-method') is None
+
+
+def test_an_inherited_skill_older_than_the_current_version_is_not_queued_2072(store):
+    """#2072 review: the setup Work's candidate never replaces a version saved after it."""
+    from unittest.mock import patch
+    skills = OwnerSkills(store)
+    skills.propose('w-setup', 'line-method', 'A line method.', METHOD)
+    time.sleep(0.01)
+    skills.propose('w-other', 'line-method', 'A newer line method.', METHOD + '\n4. Newer.')
+    ProcedureLibrary(store).settle('w-other', True)
+    with patch('personal_agent.procedures.continued_work', return_value='w-setup'):
+        assert OwnerReplay(store).hold_skills('w-run') == []
