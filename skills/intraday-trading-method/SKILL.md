@@ -3,7 +3,7 @@ name: intraday-trading-method
 description: A method for intraday trading on short closed bars within the owner's own limits, where an entry rule and a way of executing that the owner names are followed as stated - a judgment of the day's regime and macro backdrop recorded before one method is chosen and kept, closed-bar data, an in-session regime check with hysteresis, limit-only entries that never chase unless the owner says otherwise, ATR exits with the owner's stop and a time exit, stop-sized positions, filters that set the size instead of refusing unless the owner named an entry rule, sourced methods found, put through a backtest gate and adopted before they go live, a plan that a condition check carries out between runs, and every entry and skipped signal recorded to settle later. Use when an owner's line or request trades or plans intraday trades. It grants nothing.
 license: AGPL-3.0-only
 metadata:
-  version: "27"
+  version: "28"
 ---
 # An intraday trading method
 
@@ -13,7 +13,7 @@ Do not use it to choose the owner's goal, instruments, budget, stop, daily loss 
 
 ## 1. The owner's limits come first
 
-**Every run's first record** (section 11) is one decision whose claim begins `regime: <day type> → method: <method> | signal: yes` or `| signal: no`, before any report.
+**Every run's first record** (section 11) is one decision whose claim begins `regime: <day type> → method: <method> | signal: yes` or `| signal: no`, before any report; a close-out or check run too (`regime: session end → method: time exit | signal: no`).
 
 Before anything else, read from the owner's line or request, and write down in your plan:
 
@@ -104,7 +104,7 @@ Classify each instrument on closed bars before looking for a signal. This is the
 - **Trend:** ADX(14) at or above 25, and price on the same side of EMA(50) as the slope of EMA(50) over the last 10 bars.
 - **Range:** ADX(14) below 20 and EMA(50) roughly flat.
 - **Unclear:** anything else, including ADX between 20 and 25 with no previous regime.
-- **Volatility:** ATR(14) ÷ price. Very low volatility lets costs dominate; very high volatility (ATR far above its recent median) means stand aside.
+- **Volatility:** ATR(14) ÷ price. Very low lets costs dominate; very high (ATR far above its median) means stand aside.
 
 A regime that flips every run near a threshold trades noise. So:
 
@@ -222,4 +222,4 @@ After the session, settle each entry plan and check signal strength as `referenc
 
 Say in passing which day judgment and method you used, and why you switched if you did. Report what was observed: fills, exits, cancels and profit and loss net of costs from the account. Keep planned, placed, filled and unknown apart. When nothing was traded, say what you wait for and what would make you act. Never claim an order was placed or filled without the broker's result.
 
-**Proposing a rule or terms.** Explain it as `portfolio-stewardship-method` section 11 says, never as a list of fields to sign.
+**Proposing a rule or terms.** Explain it as `portfolio-stewardship-method` section 11 says.
