@@ -200,14 +200,30 @@ class OwnerReplay:
 
     def hold_skills(self, work_id):
         """Hold the owner skill candidates of ``work_id`` (it reached its outcome); returns their slots."""
-        from .procedures import CANDIDATE, SKILL_PREFIX
+        from .procedures import CANDIDATE, CURRENT, SKILL_PREFIX, continued_work
         now = self.clock()
         with self.store.db() as db:
             db.execute('BEGIN IMMEDIATE')
-            rows = db.execute('SELECT id,slot FROM procedure_versions WHERE state=? AND work_id=? AND slot LIKE ?',
-                              (CANDIDATE, work_id, SKILL_PREFIX + '%')).fetchall()
+            # #2072: a run of a line also holds the skills of the Work that set it up (the settle it reached
+            # would have saved them), each once however many runs reach.
+            owners = [work_id] + [origin for origin in [continued_work(db, work_id)] if origin]
+            queued = {row[0] for row in db.execute(
+                "SELECT json_extract(payload,'$.candidate') FROM owner_replay_candidates WHERE kind=?", (KIND_SKILL,))}
+            rows = [row for owner in owners for row in db.execute(
+                'SELECT id,slot,work_id,created FROM procedure_versions WHERE state=? AND work_id=? AND slot LIKE ?',
+                (CANDIDATE, owner, SKILL_PREFIX + '%')).fetchall() if row['id'] not in queued]
+            own = {row['slot'] for row in rows if row['work_id'] == work_id}
+
+            def newer_current(row):
+                # The same precedence as ``ProcedureLibrary._inherited``: this run's own candidate wins, and a
+                # version saved after the setup Work's candidate is never replaced by it.
+                saved = db.execute('SELECT MAX(saved) FROM procedure_versions WHERE slot=? AND state=?',
+                                   (row['slot'], CURRENT)).fetchone()[0]
+                return saved is not None and saved >= row['created']
+            rows = [row for row in rows if row['work_id'] == work_id
+                    or (row['slot'] not in own and not newer_current(row))]
             for row in rows:
-                payload = {'candidate': row['id'], 'slot': row['slot'], 'work_id': work_id}
+                payload = {'candidate': row['id'], 'slot': row['slot'], 'work_id': row['work_id']}
                 db.execute('INSERT INTO owner_replay_candidates(id,kind,payload,state,created,updated) VALUES (?,?,?,?,?,?)',
                            (str(uuid.uuid4()), KIND_SKILL, json.dumps(payload), HELD, now, now))
         return [row['slot'] for row in rows]

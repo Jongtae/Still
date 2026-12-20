@@ -195,14 +195,32 @@ def test_a_later_work_that_loads_an_owner_skill_is_marked_as_having_read_outside
     assert store.outside_content_sources(work), 'skill text is never the owner typing (#744 default marking)'
 
 
-def test_a_continuation_that_reaches_the_outcome_never_saves_the_failed_works_skill(store):
-    """#764 inheritance is for code-run libraries the continuation imports, not for owner skills."""
+def test_a_continuation_that_reaches_the_outcome_saves_the_skill_of_the_work_it_continues_2072(store):
+    """#2072: a line's run that reached its outcome saves the method the setup Work adopted (#764 for skills)."""
     library = ProcedureLibrary(store)
     OwnerSkills(store).propose('w-origin', 'compare-offers', 'Compare offers.', METHOD)
     library.propose('w-origin', 'set-a', 'def f():\n    return 1\n', [{'name': 'f', 'signature': '()', 'doc': ''}])
     with patch('personal_agent.procedures.continued_work', return_value='w-origin'):
+        assert library.settle('w-run', False) == []
+        assert OwnerSkills(store).version('compare-offers') is None, 'a run that did not reach saves nothing'
         saved = library.settle('w-run', True)
-    assert [row['slot'] for row in saved] == ['set-a']
+    assert sorted(row['slot'] for row in saved) == ['set-a', SKILL_PREFIX + 'compare-offers']
+    assert OwnerSkills(store).version('compare-offers') is not None
+
+
+def test_owner_replay_still_holds_a_continued_skill_2072(store):
+    library = ProcedureLibrary(store)
+    OwnerSkills(store).propose('w-origin', 'compare-offers', 'Compare offers.', METHOD)
+    with patch('personal_agent.procedures.continued_work', return_value='w-origin'):
+        assert library.settle('w-run', True, hold_skills=True) == []
+    assert OwnerSkills(store).version('compare-offers') is None
+
+
+def test_an_unrelated_work_never_saves_another_works_skill_2072(store):
+    library = ProcedureLibrary(store)
+    OwnerSkills(store).propose('w-origin', 'compare-offers', 'Compare offers.', METHOD)
+    with patch('personal_agent.procedures.continued_work', return_value=None):
+        assert library.settle('w-other', True) == []
     assert OwnerSkills(store).version('compare-offers') is None
 
 

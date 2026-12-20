@@ -245,7 +245,7 @@ class ProcedureLibrary:
         continuation of the same Work (an approval, a sign-in, a run of a preparation it set up)
         and are dropped after ``CANDIDATE_SECONDS``.  A preparation run that reached its outcome
         also commits the candidates of the Work that set it up, for the sets it has none of its
-        own (#764).  A candidate identical to the current version only adds its counts.
+        own (#764), owner skills included (#2072).  A candidate identical to the current version only adds its counts.
         ``hold_skills`` (#1601, owner replay on): this Work's owner skill candidates stay candidates
         for the night's replay check, which later saves one with ``settle_candidate``.
         """
@@ -264,9 +264,10 @@ class ProcedureLibrary:
                 own = {row['slot'] for row in candidates}
                 for slot in [row['slot'] for row in db.execute("SELECT DISTINCT slot FROM procedure_versions "
                                                                "WHERE state=? AND work_id=?", (CANDIDATE, origin))]:
-                    # #1600: an owner skill is never used by the continuation (only current versions are
-                    # offered), so its candidate is saved only by the outcome of the Work that wrote it.
-                    inherited = None if slot in own or slot.startswith(SKILL_PREFIX) else self._inherited(db, slot, work_id, self.current(slot, db))
+                    # #2072: an owner skill too.  A Work that sets up a line (an ongoing request) is rarely judged
+                    # reached, while the line's runs carry the method it adopted; a run that reached its outcome
+                    # saves the method it continued.  Owner replay (#1601) still holds it for the night's check.
+                    inherited = None if slot in own else self._inherited(db, slot, work_id, self.current(slot, db))
                     if inherited:
                         candidates.append(inherited)
             for candidate in candidates:
