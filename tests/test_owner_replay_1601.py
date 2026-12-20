@@ -904,3 +904,18 @@ def test_replay_grading_text_is_redacted_whole_before_it_is_cut():
     except Exception:
         pass
     assert seen and all(secret[:5] not in value for value in seen.values())
+
+
+def test_a_reached_line_run_holds_the_setup_works_skill_once_2072(store):
+    """#2072 review: with replay on, a run that reached its outcome queues the skill of the Work that set it up."""
+    from unittest.mock import patch
+    OwnerSkills(store).propose('w-setup', 'line-method', 'A line method.', METHOD)
+    library = ProcedureLibrary(store)
+    with patch('personal_agent.procedures.continued_work', return_value='w-setup'):
+        assert library.settle('w-run-1', True, hold_skills=True) == []
+        assert OwnerReplay(store).hold_skills('w-run-1') == [SKILL_PREFIX + 'line-method']
+        # A later run of the same line does not queue it again.
+        assert OwnerReplay(store).hold_skills('w-run-2') == []
+    [held] = OwnerReplay(store).held()
+    assert (held['payload']['slot'], held['payload']['work_id']) == (SKILL_PREFIX + 'line-method', 'w-setup')
+    assert OwnerSkills(store).version('line-method') is None
