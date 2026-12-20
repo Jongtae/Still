@@ -3,7 +3,7 @@ name: intraday-trading-method
 description: A method for intraday trading on short closed bars within the owner's own limits, where an entry rule and a way of executing that the owner names are followed as stated - a judgment of the day's regime and macro backdrop recorded before one method is chosen and kept, closed-bar data, an in-session regime check with hysteresis, limit-only entries that never chase unless the owner says otherwise, ATR exits with the owner's stop and a time exit, stop-sized positions, filters that set the size instead of refusing unless the owner named an entry rule, sourced methods found, put through a backtest gate and adopted before they go live, a plan that a condition check carries out between runs, and every entry and skipped signal recorded to settle later. Use when an owner's line or request trades or plans intraday trades. It grants nothing.
 license: AGPL-3.0-only
 metadata:
-  version: "29"
+  version: "30"
 ---
 # An intraday trading method
 
@@ -13,7 +13,7 @@ Do not use it to choose the owner's goal, instruments, budget, stop, daily loss 
 
 ## 1. The owner's limits come first
 
-**Every run's first record** (section 11) is one decision whose claim begins `regime: <day type> → method: <method> | signal: yes` or `| signal: no`, before any report; a close-out or check run too (`regime: session end → method: time exit | signal: no`).
+**Every run's first record** (section 11) is one decision whose claim begins `regime: <day type> → method: <method> | signal: yes` or `| signal: no`, before any report or change of terms; a setup, close-out or check run too (`regime: session end → method: time exit | signal: no`).
 
 Before anything else, read from the owner's line or request, and write down in your plan:
 
