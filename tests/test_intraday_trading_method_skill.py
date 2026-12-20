@@ -50,7 +50,7 @@ class IntradayMethodContent(unittest.TestCase):
         self.assertEqual((record['status'], record['licence']), (['supported_as_is'], 'AGPL-3.0-only'))
         self.assertEqual(sorted(record['files']), ['SKILL.md', GATE, SEARCH], 'text only: no scripts Still would refuse')
         frontmatter, _body = parse_frontmatter(self.text)
-        self.assertEqual(frontmatter['metadata']['version'], '22')
+        self.assertEqual(frontmatter['metadata']['version'], '23')
         listed = {row['name']: row for row in reference_skills()}
         # #1291: pinned to one exact commit and its content digest.
         self.assertRegex(listed[NAME]['address'], rf'^github\.com/{REPO}/tree/[0-9a-f]{{40}}/skills/{NAME}$')
@@ -240,6 +240,8 @@ class IntradayMethodContent(unittest.TestCase):
         for phrase in ('**A signal places its order in the run that sees it.**', 'record which',
                        "A fee the account does not show is no reason to hold", 'the limit is the current ask, once'):
             self.assertIn(phrase, entries)
+        first = self.text[self.text.index('## 1. The owner'):self.text.index('## 2.')]
+        self.assertIn("**Every run's first record** (section 11)", first)
         record = self.text[self.text.index('## 11. Record each decision'):self.text.index('## 12.')]
         for phrase in ('`regime: <day type> → method: <method> | signal: yes`', '`| signal: no`',
                        'Every run, a check-woken one too, makes this its first decision', '`stand aside`'):
