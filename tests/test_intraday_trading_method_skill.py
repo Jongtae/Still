@@ -50,7 +50,7 @@ class IntradayMethodContent(unittest.TestCase):
         self.assertEqual((record['status'], record['licence']), (['supported_as_is'], 'AGPL-3.0-only'))
         self.assertEqual(sorted(record['files']), ['SKILL.md', GATE, SEARCH], 'text only: no scripts Still would refuse')
         frontmatter, _body = parse_frontmatter(self.text)
-        self.assertEqual(frontmatter['metadata']['version'], '28')
+        self.assertEqual(frontmatter['metadata']['version'], '29')
         listed = {row['name']: row for row in reference_skills()}
         # #1291: pinned to one exact commit and its content digest.
         self.assertRegex(listed[NAME]['address'], rf'^github\.com/{REPO}/tree/[0-9a-f]{{40}}/skills/{NAME}$')
@@ -236,6 +236,7 @@ class IntradayMethodContent(unittest.TestCase):
                        'a method adopted for the line replaces its row for that day type', '"no verified method yet" is never a reason for cash'):
             self.assertIn(phrase, choose)
         self.assertIn('**A schedule you write states when and what to check, never a hold.**', self.text)
+        self.assertIn('asks for the section 11 form as its first record', self.text)
         entries = self.text[self.text.index('## 7. Entries'):self.text.index('## 8.')]
         for phrase in ('**A signal places its order in the run that sees it.**', 'record which',
                        "A fee the account does not show is no reason to hold", 'the limit is the current ask, once'):
