@@ -1,0 +1,40 @@
+{
+ "kind": "failure",
+ "cause": {
+  "id": "changed-premise-note-does-not-say-what-to-do",
+  "text": "The note on a changed premise asks the run to judge the effect and does not say what to do in either case."
+ },
+ "failure": {
+  "state": "failing",
+  "checks": {
+   "evaluator": "ok",
+   "installation": "ok",
+   "tool": "ok",
+   "state": "unknown",
+   "order": "unknown",
+   "routing": "unknown",
+   "text": "unknown"
+  }
+ },
+ "target": {
+  "path": "src/personal_agent/messages.json",
+  "lines": [
+   2145,
+   2148
+  ]
+ },
+ "case": "bundled",
+ "depends_on": [
+  {
+   "path": "src/personal_agent/premise_changes.py"
+  },
+  {
+   "path": "evals/scenarios/premise-change-later.json"
+  }
+ ],
+ "versions": {
+  "note": "sha256:bd3ab844c1da0ecb22488a7140bd345f5a0c08b9b62d37645a43b2d0ef75e49f",
+  "worker": "gpt-6.2-sol-medium",
+  "cli": "codex-0.172.0"
+ }
+}

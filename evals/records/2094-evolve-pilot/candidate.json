@@ -1,0 +1,14 @@
+{
+ "schema": "revision-candidate/1",
+ "label": "candidate",
+ "scope": "general",
+ "target_path": "src/personal_agent/messages.json",
+ "lines": [
+  2145,
+  2148
+ ],
+ "base_digest": "sha256:bd3ab844c1da0ecb22488a7140bd345f5a0c08b9b62d37645a43b2d0ef75e49f",
+ "candidate_digest": "sha256:83c5e0e892f0061d5e6e6eb9e4e2ce250d9215396599e0a574434f460c52159c",
+ "summary": "say what to do in each of the two cases: use the current value, or leave the change out",
+ "parents": []
+}
