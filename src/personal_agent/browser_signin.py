@@ -299,12 +299,14 @@ class BrowserSignin:
             service._put_browser_request(job['id'],None,expected=row)
         return True
 
-    def _request_browser_step(self, job, binding, description, *, loss_unknown=False):
+    def _request_browser_step(self, job, binding, description, *, loss_unknown=False, declared_effect=None):
         """Record the refused step for the owner's approval surfaces (web Settings, Telegram).
 
         #619: a scheduled run (no owner present) records nothing and raises ``unattended_run``.
         #662: every caller tries payment autonomy before asking, so a step it kept out of the
         mode (a card, password or one-time-code field) still gets the owner's approval request here.
+        #2110: ``declared_effect`` is kept for a press the worker declared as only looking and no judgment
+        found to change anything; only such a request may be withdrawn (``withdraw_unneeded_step``).
         """
         service=self.service
         if service.unattended_work(job) and not (loss_unknown or binding.get('action')=='self_set_write' and service.self_set_write_wait(job)):
@@ -321,6 +323,8 @@ class BrowserSignin:
              'generation':service._owner_generation(service.issuer_owner_id(job))}
         if loss_unknown:
             row['loss_unknown']=True
+        if declared_effect:
+            row['declared_effect']=declared_effect
         if binding.get('action')=='self_set_write':
             row['source_action']=binding.get('source_action')
             preparation_id=prep.preparation_of(job.get('request_key'))
@@ -345,6 +349,30 @@ class BrowserSignin:
         service=self.service
         row=service._browser_request(job_id) or {}
         return row.get('state')=='requested' and time.time()<=float(row.get('requested_at',0))+PAYMENT_APPROVAL_SECONDS
+
+    def withdrawable_step(self, job_id):
+        """The pending request a finished answer may make moot (#2110), or None.
+
+        Only a press the worker itself declared ``read`` or ``navigate`` and no judgment found to change
+        anything (``declared_effect``), still undecided.  An unattended run's request keeps its own rules.
+        """
+        service=self.service
+        row=service._browser_request(job_id)
+        if (not row or row.get('state')!='requested' or row.get('source_action')!='browser_click'
+                or row.get('declared_effect') not in ('read','navigate') or row.get('loss_unknown')
+                or service.unattended_work(service.store.job(job_id))):return None
+        return row
+
+    def withdraw_step(self, job_id, row):
+        """Withdraw exactly ``row`` (#2110): nothing is pressed or approved, and its queued notice is no longer shown."""
+        service=self.service
+        if not service._put_browser_request(job_id,None,expected=row):return False
+        with service.store.db() as db:
+            db.execute('INSERT INTO tool_events(job_id,tool,status,detail,created) VALUES (?,?,?,?,?)',
+                       (job_id,'action_continuation','withheld',
+                        json.dumps({'resumed':False,'reason':'answered-without-step','withdrawn':'step-approval',
+                                    'ref':row.get('offer_digest')}),time.time()))
+        return True
 
     def browser_step_prompt(self, work_id):
         service=self.service

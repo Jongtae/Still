@@ -2150,7 +2150,8 @@ class BrowserSession:
                  note=' '.join(summary.splitlines()),
                  values=self._press_values(snapshot, element, url=snapshot['_page'], target=key, state=state),
                  form_method=self._form_method(snapshot, element),
-                 **({'link': True} if link else {}), **({'href': href} if href else {}))
+                 **({'link': True} if link else {}), **({'href': href} if href else {}),
+                 **({'declared': effect} if effect in ('read', 'navigate') else {}))   # #2110
             if write_ticket == FOLLOW_LINK:
                 return self._follow_link(element, snapshot)
         try:

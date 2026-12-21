@@ -668,6 +668,8 @@ CONNECTOR_EFFECT_QUESTION = prompt('connector_effect')
 PRESS_EFFECT_QUESTION = prompt('press_effect')
 #: #1158 (owner decision 2026-11-23): did the owner's own message ask for this irreversible press?
 PRESS_REQUESTED_PROPOSITION = prompt('press_requested')
+#: #2110: does the owner's request still depend on a held step after this reply?
+REPLY_NEEDS_STEP_PROPOSITION = prompt('reply_needs_step')
 UNSUPPORTED_QUESTION = prompt('unsupported_capability').format(
     capabilities='; '.join(f'{key} = {label}' for key, label in UNSUPPORTED_CAPABILITIES.items()))
 CAPABILITY_NEED_QUESTION = prompt('capability_need').format(
@@ -948,6 +950,19 @@ class ConversationJudgments:
                                                     'values': values or 'none'},
                                 uncut=('owner_message', 'values'), work_id=work_id)
         decision = self.engine.judge(context, PRESS_REQUESTED_PROPOSITION)
+        verdict = self.policy.binary(decision)
+        return Judgment(JUDGMENT_UNAVAILABLE if verdict == 'unknown' else verdict,
+                        source=decision.confidence.provider or decision.outcome)
+
+    def reply_needs_step(self, owner_message, reply, step, work_id=None):
+        """Does the owner's request still depend on ``step``, a press held for approval, after ``reply`` (#2110)?
+
+        Only a confident no lets the request be withdrawn.  It approves and presses nothing.
+        """
+        context = self._context('reply-needs-step', {'owner_message': owner_message or '', 'reply': reply or 'none',
+                                                     'held_step': step or 'unknown'},
+                                uncut=('owner_message', 'reply'), work_id=work_id)
+        decision = self.engine.judge(context, REPLY_NEEDS_STEP_PROPOSITION)
         verdict = self.policy.binary(decision)
         return Judgment(JUDGMENT_UNAVAILABLE if verdict == 'unknown' else verdict,
                         source=decision.confidence.provider or decision.outcome)
