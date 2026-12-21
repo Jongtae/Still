@@ -658,7 +658,9 @@ def evaluate(candidate, result, *, repo=REPO, revision='origin/main', pull=None,
         pull_state = pull['state']
         if pull_state == 'open' and source and not merged:
             try:
-                head = _state(_content(repo, resolve(repo, pull['head']), candidate['path']), candidate, text)
+                proposed = resolve(repo, pull['head'])
+                head = _state(_content(repo, proposed, candidate['path']), candidate, text)
+                stale += [f'{name} changed in the pull request' for name in _dependencies(candidate, repo, source, proposed)]
             except ValueError:
                 head = None
             if head != 'candidate':

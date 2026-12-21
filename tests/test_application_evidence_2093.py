@@ -290,6 +290,17 @@ def test_an_unrelated_commit_is_not_stale(bench):
     assert found['stale'] == [] and found['next']['status'] == 'ready'
 
 
+def test_a_dependency_changed_only_in_the_pull_request_is_stale(bench):
+    candidate = bench.candidate(depends_on=[{'path': CODE, 'symbol': 'LIMIT'}])
+    result = bench.result(candidate)
+    git(bench.repo, 'checkout', '-q', '-b', 'fix')
+    bench.write(CODE, (bench.repo / CODE).read_text().replace('LIMIT = 3', 'LIMIT = 4'))
+    pull = {'number': 7, 'state': 'open', 'head': bench.apply(candidate), 'checks': 'passed'}
+    git(bench.repo, 'checkout', '-q', 'main')
+    found = bench.evaluate(candidate, result, pull=pull)
+    assert found['stale'] == [f'{CODE}::LIMIT changed in the pull request'] and found['next']['status'] == 'stopped'
+
+
 # --- authority -------------------------------------------------------------------------------------------
 
 def test_a_preferred_result_without_authority_is_a_resumable_handoff(bench):
