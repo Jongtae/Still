@@ -176,6 +176,11 @@ def _uses(target_path):
     return eval_home() / 'heldout-uses' / _slug(target_path)
 
 
+def looked_at(target_path, idents):
+    """Which of these cases an earlier held-out result for the same target text already showed, in any version."""
+    return {ident for entry in _entries(_uses(target_path)) for ident in entry['cases']} & set(idents)
+
+
 def heldout_use(arms, meta, *, now=None):
     """Record that these arms' held-out results were looked at, and say whether they were still unseen.
 

@@ -152,10 +152,36 @@ def test_only_unseen_cases_for_the_same_text_continue_a_handed_over_candidate(be
     waiting = 'another_experiment_is_open: ' + handoff(bench)[0]['id']
     ticks.refused(bench, bench.write(text(bench, DEV, note='the same cases'), 'same.json'), waiting)
     ticks.refused(bench, bench.write(text(bench, HELD_OUT, BETTER + 'more\n'), 'other.json'), waiting)
-    path = bench.write(text(bench, HELD_OUT), 'final.json')
+    spec = text(bench, HELD_OUT)
+    path = bench.write(spec, 'final.json')
+    # The same words for another place, or cases another experiment already looked at, are no confirmation.
+    place = bench.tmp / 'inputs/general.json'
+    whole = place.read_text()
+    place.write_text(json.dumps({**json.loads(whole), 'lines': [1, 1]}))
+    ticks.refused(bench, path, waiting)
+    place.write_text(whole)
+    folder = experiment._uses(TARGET)
+    folder.mkdir(parents=True)
+    look = folder / 'earlier.json'
+    look.write_text(json.dumps({'cases': {HELD_OUT: 'sha256:x'}, 'runs': ['r'], 'status': 'fresh', 'earlier_looks': 0}))
+    ticks.refused(bench, path, waiting)
+    look.unlink()
     assert ticks.finish(bench, path)[-1]['verdict'] == 'preferred'
     confirmed = 'another_experiment_is_open: ' + handoff(bench)[0]['id']
     ticks.refused(bench, bench.write(text(bench, HELD_OUT, note='once more'), 'more.json'), confirmed)
+
+
+def test_a_candidate_its_confirmation_does_not_bear_out_is_not_handed_over_again(bench):
+    """The waiting result ends with its confirmation: unseen cases cannot be looked at twice."""
+    dev, final = text(bench, DEV), text(bench, HELD_OUT)
+    assert verdict(bench, dev, 'dev.json')['verdict'] == 'preferred'
+    plan = json.loads(Path(final['registration']).read_text())
+    Path(final['registration']).write_text(json.dumps(experiment.register(
+        {key: plan[key] for key in experiment.FIELDS} | {'effect': 5.0}, registered_at='2026-01-02T00:00:00Z')))
+    assert verdict(bench, final, 'final.json')['verdict'] == 'insufficient_evidence'
+    assert [state['state'] for state in ticks.rt.experiments()] == ['closed', 'closed']
+    assert intake.lookup(dev['finding'])['disposition'] == 'defer'
+    ticks.refused(bench, bench.write(text(bench, HELD_OUT), 'again.json'), 'unchanged: the earlier decision stands')
 
 
 def test_a_replay_is_confirmed_by_a_test_of_the_same_commit(bench):

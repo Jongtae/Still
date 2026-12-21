@@ -815,7 +815,7 @@ def _select(setup, scope, spec, pins, files, ident):
     if not mine:
         for other in experiments():
             if other['state'] in ('open', 'blocked', 'handoff') and \
-                    intake._key(other['spec']['finding']) == intake._key(spec['finding']) and not _confirms(other, spec, pins):
+                    intake._key(other['spec']['finding']) == intake._key(spec['finding']) and not _confirms(other, spec, pins, files):
                 raise Refused('another_experiment_is_open: ' + other['id'])
     folder = _folder(ident) / 'files'
     folder.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -828,7 +828,7 @@ def _select(setup, scope, spec, pins, files, ident):
     state['record'] = _file(state, _outcome(state, 'experiment', 'selected', spec['note'], 'design'), repo=setup.repo)
     # Before this experiment's own checkpoint, so a tick that dies here does it again.
     for other in experiments():
-        if other['id'] != ident and _confirms(other, spec, pins):
+        if other['id'] != ident and _confirms(other, spec, pins, files):
             other.update(state='closed', reason=f'closed: its confirmation is {ident}')
             _save(other)
     _save(state)
@@ -904,19 +904,24 @@ def _unconfirmed(state):
     return None if any(attempt['kind'] == 'tests' for attempt in done) else 'a repository test of the same commit beside its replays'
 
 
-def _confirms(other, spec, pins):
+def _confirms(other, spec, pins, files):
     """Whether ``spec`` tests again, on more evidence, the candidate an unconfirmed handoff left waiting."""
     if other['state'] != 'handoff' or intake._key(other['spec']['finding']) != intake._key(spec['finding']) or \
             other['spec']['paths'] != spec['paths'] or not _unconfirmed(other):
         return False
-    if 'registration' in spec:
-        found = next((attempt['evidence']['pins'] for attempt in other['attempts']
-                      if attempt['kind'] == 'compare' and attempt['state'] == 'done'), {'candidates': {}})
-        waiting = {other['pins'][label] for label, verdict in found['candidates'].items() if verdict == 'preferred'}
-        tested = {pins[step['id']] for step in spec['steps'] if step.get('role') == 'candidate'}
-        return bool(tested) and tested <= waiting and set(experiment.load(spec['registration'])['splits']) == {'heldout'}
-    commits = [{step.get('commit') for step in item['steps']} - {'base'} for item in (other['spec'], spec)]
-    return commits[0] == commits[1] and any(step['kind'] == 'tests' for step in spec['steps'])
+    if 'registration' not in spec:
+        commits = [{step.get('commit') for step in item['steps']} - {'base'} for item in (other['spec'], spec)]
+        return commits[0] == commits[1] and any(step['kind'] == 'tests' for step in spec['steps'])
+    found = next((attempt['evidence']['pins'] for attempt in other['attempts']
+                  if attempt['kind'] == 'compare' and attempt['state'] == 'done'), {'candidates': {}})
+    # The same words in another place are another change.
+    waiting = {(other['pins'][label], str(revise._read_json(_folder(other['id']) / 'files' / f'{label}.json').get('lines')))
+               for label, verdict in found['candidates'].items() if verdict == 'preferred'}
+    tested = {(pins[step['id']], str(revise._read_json(files[f'{step["id"]}.json']).get('lines')))
+              for step in spec['steps'] if step.get('role') == 'candidate'}
+    plan = experiment.load(spec['registration'])
+    return bool(tested) and tested <= waiting and plan['splits'] == ['heldout'] and \
+        not experiment.looked_at(plan['target_path'], plan['scenario_ids'])
 
 
 def _handoff(state, verdict, strongest):
