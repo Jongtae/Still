@@ -106,11 +106,24 @@ def turn_seconds(record):
             if isinstance(turn, dict) and _finite_number(turn.get('elapsed'))]
 
 
+def work_families(record):
+    """One measurement per Work family.
+
+    The runner keys them by the task id each turn reported, and every entry holds its whole family's events, so a
+    retry or continuation repeats them. An entry without a ``root`` is kept, since nothing says whose it is.
+    """
+    families = {}
+    for task, work in (record.get('work') or {}).items():
+        work = work or {}
+        families.setdefault(('task', task) if work.get('root') is None else ('root', work['root']), work)
+    return list(families.values())
+
+
 def worker_tokens(record):
     """Summed engine usage of one run's Works."""
     total = Counter()
-    for work in (record.get('work') or {}).values():
-        for engine in (work or {}).get('engine') or []:
+    for work in work_families(record):
+        for engine in work.get('engine') or []:
             usage = engine.get('usage') if isinstance(engine, dict) else None
             for key, value in (usage or {}).items():
                 if type(value) is int:
@@ -126,11 +139,13 @@ def objective(target):
 
 def _all_worker_tokens(record):
     """Input and output tokens of the whole run, or None when any worker launch did not report them."""
-    works, total = record.get('work') or {}, 0
-    if not works:
+    works, total = [work or {} for work in (record.get('work') or {}).values()], 0
+    families = work_families(record)
+    # Without a root, launches may be missing or repeated. Entries of one root that disagree were partly read.
+    if not works or any(work.get('root') is None or not any(work == family for family in families) for work in works):
         return None
-    for work in works.values():
-        rows, tools = (work or {}).get('engine') or [], (work or {}).get('tools')
+    for work in families:
+        rows, tools = work.get('engine') or [], work.get('tools')
         used = [row['usage'] for row in rows if isinstance(row.get('usage'), dict) and
                 all(_finite_number(row['usage'].get(key)) for key in ('input_tokens', 'output_tokens'))]
         ended = [row for row in tools or [] if row.get('tool') == 'subscription_engine' and row.get('status') != 'running']

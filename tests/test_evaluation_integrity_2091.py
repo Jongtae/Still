@@ -19,7 +19,7 @@ import test_arm_compare_1278 as arms  # noqa: E402
 import test_eval_arm_run_1298 as runs  # noqa: E402
 import test_eval_revise_loop_1355 as loops  # noqa: E402
 from agentos_eval import (arm_compare as ac, arm_run, cli, experiment, grader_check, merge_cells, report,  # noqa: E402
-                          revise, revise_loop, scenarios)
+                          revise, revise_loop, runner, scenarios)
 from evals.live_twin import acceptance  # noqa: E402
 from evals.live_twin.config import kst  # noqa: E402
 from evals.live_twin.profiles import kis  # noqa: E402
@@ -255,7 +255,7 @@ def test_nothing_to_grade_is_not_a_failed_grader_call():
 def with_seconds(arm, seconds):
     for record in arm['records']:
         record['turns'] = [{'elapsed': seconds}]
-        record['work'] = {'w': {'engine': [{'usage': {'input_tokens': int(seconds), 'output_tokens': 1}}]}}
+        record['work'] = {'w': {'root': 'w', 'engine': [{'usage': {'input_tokens': int(seconds), 'output_tokens': 1}}]}}
     return arm
 
 
@@ -295,11 +295,57 @@ def test_a_partly_missing_measurement_is_not_a_saving(measure, drop):
     assert row['verdict'] == 'insufficient_evidence'
 
 
+def observed_family(folder, launches, ids, *, jobs=True):
+    """A Work and its retry in a real store, read back by the runner under every task id a turn reported."""
+    (folder / 'private').mkdir(parents=True)
+    with sqlite3.connect(folder / 'private/quickstart.db') as db:
+        db.executescript('CREATE TABLE config(key TEXT, value TEXT);'
+                         'CREATE TABLE tool_events(id INTEGER PRIMARY KEY,job_id TEXT,tool TEXT,status TEXT,detail TEXT,created REAL);')
+        if jobs:
+            db.executescript('CREATE TABLE jobs(id TEXT, relation_kind TEXT, related_job_id TEXT, request_key TEXT, channel TEXT, chat_id TEXT);'
+                             "INSERT INTO jobs VALUES('first','',NULL,'owner','web','1');"
+                             "INSERT INTO jobs VALUES('again','retry','first','k','web','1');")
+        for job, status, tokens in launches:
+            detail = {'model': 'm-1', **({'usage': {'input_tokens': tokens, 'output_tokens': 0}} if tokens else {})}
+            db.execute('INSERT INTO tool_events(job_id,tool,status,detail,created) VALUES(?,?,?,?,1)',
+                       (job, 'subscription_engine', status, json.dumps(detail)))
+    return runner.work_measurements(folder, ids)
+
+
+FAMILY = [('first', 'running', 0), ('first', 'succeeded', 40), ('again', 'running', 0), ('again', 'succeeded', 60)]
+
+
+def test_a_family_seen_under_several_task_ids_counts_its_launches_once(tmp_path):
+    from agentos_eval import route_compare
+    twice = observed_family(tmp_path / 'a', FAMILY, ['first', 'again'])
+    assert twice['first'] == twice['again'] and len(twice['first']['engine']) == 4  # the runner repeats the family
+    assert ac._less({'work': twice}, 'less_worker_tokens', {}) == -100
+    assert ac.worker_tokens({'work': twice}) == {'input_tokens': 100, 'output_tokens': 0}
+    assert route_compare.routes({'work': twice}) == ['m-1/(default)'] * 4 and route_compare.work_seconds({'work': twice}) == ([], 1)
+    base, cand, retries = arms.arm(1.0), arms.arm(1.0, digest=NEW), arms.arm(1.0)
+    dearer = observed_family(tmp_path / 'b', [('first', 'succeeded', 150)], ['first'])
+    for arm, work in ((base, twice), (retries, twice), (cand, dearer)):
+        for record in arm['records']:
+            record['work'] = work
+    # 150 tokens against 100 is no saving, however often the 100 were observed.
+    assert arms.verdict(base, cand, retries, target='less_worker_tokens', tolerances=GUARDS) == 'rejected'
+
+
+def test_an_unfinished_launch_or_an_unknown_family_leaves_the_tokens_unknown(tmp_path):
+    lost_end = observed_family(tmp_path / 'a', FAMILY[:3], ['first', 'again'])
+    no_family = observed_family(tmp_path / 'b', FAMILY, ['first'], jobs=False)
+    assert no_family['first']['root'] is None and no_family['first']['engine']
+    uneven = observed_family(tmp_path / 'c', FAMILY, ['first', 'again'])
+    uneven['again']['engine'] = None
+    for work in (lost_end, no_family, uneven):
+        assert ac._less({'work': work}, 'less_worker_tokens', {}) is None
+
+
 def test_a_launch_start_without_usage_does_not_hide_the_tokens_its_end_reported():
-    record = {'work': {'w': {'engine': [{'model': 'm'}, {'usage': {'input_tokens': 5, 'output_tokens': 2}}],
+    record = {'work': {'w': {'root': 'w', 'engine': [{'model': 'm'}, {'usage': {'input_tokens': 5, 'output_tokens': 2}}],
                              'tools': [{'tool': 'subscription_engine', 'status': 'running'},
                                        {'tool': 'subscription_engine', 'status': 'succeeded'}]},
-                       'direct': {'engine': None, 'tools': [{'tool': 'orchestrator', 'status': 'evaluated'}]}}}
+                       'direct': {'root': 'direct', 'engine': None, 'tools': [{'tool': 'orchestrator', 'status': 'evaluated'}]}}}
     assert ac._less(record, 'less_worker_tokens', {}) == -7
 
 

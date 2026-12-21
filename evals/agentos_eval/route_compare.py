@@ -12,7 +12,7 @@ import statistics
 from collections import Counter, defaultdict
 
 from .arm_compare import (DECISION_SPLITS, _DIGEST, _run_scores, _valid_cost, comparability, gate, record_refused, score,
-                          turn_seconds, worker_tokens)
+                          turn_seconds, work_families, worker_tokens)
 from .report import INFRASTRUCTURE, SIMULATOR, outcome
 from .continuity import stats
 from .report import judge_provenance, require_same_judge
@@ -44,7 +44,7 @@ def timeouts(record):
 def work_seconds(record):
     """Per-Work seconds from Still's own `response_timing` finished event; unfinished Works are counted apart."""
     finished, unfinished = [], 0
-    for work in (record.get('work') or {}).values():
+    for work in work_families(record):
         totals = [row.get('total_ms') for row in (work.get('tools') or []) if isinstance(row, dict)
                   and row.get('tool') == 'response_timing' and row.get('stage') == 'finished'
                   and type(row.get('total_ms')) in (int, float)]
@@ -58,7 +58,7 @@ def work_seconds(record):
 def routes(record):
     """The (model, effort) pairs the run's Works recorded."""
     seen = []
-    for work in (record.get('work') or {}).values():
+    for work in work_families(record):
         for engine in work.get('engine') or []:
             if isinstance(engine, dict) and engine.get('model'):
                 seen.append(f"{engine['model']}/{engine.get('effort') or '(default)'}")
