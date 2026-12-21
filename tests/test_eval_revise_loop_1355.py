@@ -87,7 +87,7 @@ class Sweep:
                    for s in ran for e in range(1, epochs + 1)]
         return {'exit_code': 0, 'records': records,
                 'run': {'id': f'run-{len(self.calls)}', 'worker': 'codex', 'judge': 'subscription-cli:codex',
-                        'scenario_ids': ran, 'seed_digest': 's0'}}
+                        'scenario_ids': ran, 'seed_digest': 's0', 'tools': {'codex': '1'}}}
 
 
 class Proposer:

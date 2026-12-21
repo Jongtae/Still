@@ -275,8 +275,9 @@ PYTHONPATH=src:evals python -m agentos_eval revise grader-check --log <sweep.eva
 ```
 
 **Same versions, or no promotion.** An arm records `pins`: `source` (commit), `harness` (git tree of
-`evals/agentos_eval`: scorer, rubric, sandbox), `simulator` (`none` in a sweep), `seed` (digest of the seed's files), `sweep`
-(every other run option) and `scenarios` (digest of each case). A comparison reports `comparability`: `matched`,
+`evals/agentos_eval`: scorer, rubric, sandbox), `simulator` (`none` in a sweep), `seed` (digest of the seed's files), `measures`
+(digest of the judged-measures rubric, `none` without one), `tools` (installed worker CLI, Inspect and server Python
+versions), `sweep` (every other run option) and `scenarios` (digest of each case). A comparison reports `comparability`: `matched`,
 `mismatched` or `unknown`.
 
 | Status | Effect on `verdict` |
@@ -285,6 +286,10 @@ PYTHONPATH=src:evals python -m agentos_eval revise grader-check --log <sweep.eva
 | `mismatched` | `insufficient_evidence` in both directions |
 | `unknown` (arms from before #2091) | `preferred` becomes `insufficient_evidence`; a rejection stays |
 
+`arm_run.PINNED_INPUTS` and `IGNORED_INPUTS` list every sweep option and `AGENTOS_EVAL_*` variable: which field of the arm
+holds it, or why none does. A test fails for an option in neither. A sweep that was cancelled, failed or logged fewer runs
+than it started makes no arm.
+
 What the rule said without this check stays in each candidate's `diagnostic`. Recorded evidence is not rewritten.
 
 **One category per run** (`report.outcome`, counted per arm in `outcomes`):
@@ -292,7 +297,7 @@ What the rule said without this check stays in each candidate's `diagnostic`. Re
 | Category | Example | In a comparison |
 | --- | --- | --- |
 | `passed`, `behavioral_failure` | failed check, timeout, no reply | counts |
-| `infrastructure_failure` | harness error, provider limit, sign-in | missing evidence |
+| `infrastructure_failure` | harness error, provider limit, sign-in, a worker launch the eval budget refused | missing evidence |
 | `simulator_failure` | the simulated world gave no result | missing evidence |
 | `grader_call_failure` | the judge call failed | missing evidence, unless a deterministic check already failed |
 | `unknown_evidence` | no score recorded | missing evidence |
@@ -343,7 +348,8 @@ and again when an arm is built, because an arm's code runs in the process that h
 - The proposer has no tools and is given no held-out case. A worker or a person that can read the repository can read
   the bundled held-out scenarios. A look at raw records outside these commands is not counted.
 - A string literal can still be used as data by the code around it. Review it like any other product change.
-- The provider can change a model behind the same name, and the worker CLI's version is not in `pins`.
+- The provider can change a model behind the same name. The account and its plan, the Python packages the sandbox server
+  finds beside its version, and the load and time of day of the machine are not in `pins`.
 
 ## Route-choice comparison (`agentos_eval/route_compare.py`, #1399)
 

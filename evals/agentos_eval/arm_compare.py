@@ -17,8 +17,9 @@ DECISION_SPLITS = ('dev', 'heldout')
 PARTITIONS = (*DECISION_SPLITS, 'owner_store_check')
 #: The versions that must match across arms besides `settings` and the scenario ids (#2091). `source` is the
 #: commit, `harness` the scorer, rubric and sandbox code, `simulator` the simulated world or live twin
-#: (`none` when there is none), `seed` the seed's content and `sweep` every other run option.
-PINS = ('source', 'harness', 'simulator', 'seed', 'sweep')
+#: (`none` when there is none), `seed` the seed's content, `measures` the judged-measures rubric file, `tools` the
+#: installed worker CLI, grader library and Python versions, and `sweep` every other run option.
+PINS = ('source', 'harness', 'simulator', 'seed', 'measures', 'tools', 'sweep')
 #: Measures where less is better, negated so that the shared rule's "higher is better" holds.
 EFFICIENCY = ('less_turn_seconds', 'less_worker_tokens')
 SIMPLIFICATION = ('less_text_chars',)
@@ -187,6 +188,9 @@ def comparability(arms, meta):
     pins = [arm.get('pins') if isinstance(arm.get('pins'), dict) else {} for arm in arms.values()]
     for name in PINS:
         check(name, [pin.get(name) for pin in pins])
+    resolved = [judge_provenance(arm['records'], {}).get('judge_model_resolved') for arm in arms.values()]
+    if any(resolved) and not all(resolved):
+        unknown.append('resolved judge model')  # two different ones are refused before this
     commits = {arm['git_head'] for arm in arms.values() if arm.get('git_head')}
     if len(commits) > 1 and 'source' not in differences:
         differences.append('source')

@@ -79,7 +79,7 @@ def sweep(records=None, *, exit_code=0, run=None, seen=None):
                              for p in copy_root.rglob('*') if p.is_file()}
         return {'exit_code': exit_code, 'records': records,
                 'run': {'id': 'run-1', 'worker': 'codex', 'judge': 'subscription-cli:codex', 'seed': 'synthetic',
-                        'seed_digest': 's0',
+                        'seed_digest': 's0', 'tools': {'codex': '1'},
                         'scenario_ids': sorted({r['scenario'] for r in records}), **(run or {})}}
     return runner
 

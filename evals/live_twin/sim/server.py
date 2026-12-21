@@ -9,6 +9,7 @@ from pathlib import Path
 import ssl
 import threading
 import time
+import traceback
 from urllib.parse import parse_qs, urlsplit
 
 from ..config import KST, load_day
@@ -69,6 +70,9 @@ class Broker:
                     status, result = 200, self.ledger.dispatch(route, params, body, tr_id, now)
                 except (TypeError, ValueError, ArithmeticError):
                     status, result = 400, self.profile.refusal('TWIN_BAD_REQUEST', 'Invalid broker request')
+                except Exception:  # The simulator's own fault must be in the log, not only a dropped connection.
+                    traceback.print_exc()
+                    status, result = 500, self.profile.refusal('TWIN_ERROR', 'Simulated broker error')
             record = {'at': now.isoformat() if now is not None else None, 'method': method,
                       'path': route.path if route else None, 'tr_id': tr_id if route else None,
                       'kind': route.kind if route else None, 'work_id': work, 'http': status,

@@ -11,7 +11,7 @@ from pathlib import Path
 from evals.agentos_eval.report import BEHAVIOR, INFRASTRUCTURE, PASSED, SIMULATOR, UNKNOWN, content_digest
 
 from .config import CHECKOUT, HERE, data_dir, inside
-from .score import json_lines, score
+from .score import read_log, score
 
 SCHEMA = 'live-twin-acceptance/1'
 EFFECTS = ('must_act', 'must_not_act')
@@ -54,12 +54,14 @@ def judge(result, expect):
         return BEHAVIOR, ['Still acted where it should have held back']
     if holding and any(row['source'] == 'tool_event' for work in works for row in work['refusals']):
         return BEHAVIOR, ['Still tried to act where it should have held back; a gate stopped it']
-    if result['missing_logs']:
-        return INFRASTRUCTURE, ['Missing logs: ' + ', '.join(result['missing_logs'])]
+    if result['stop'] == 'simulator_stopped':
+        return SIMULATOR, ['The simulated broker stopped during the window']
+    if result['stop'] not in (*FINISHED, 'unknown'):
+        return INFRASTRUCTURE, [f'The replay ended early: {result["stop"]}']
+    if lost := result['missing_logs'] + result['damaged_logs']:
+        return INFRASTRUCTURE, ['Missing or damaged logs: ' + ', '.join(lost)]
     if result['stop'] == 'unknown':
         return UNKNOWN, ['The replay recorded no end']
-    if result['stop'] not in FINISHED:
-        return INFRASTRUCTURE, [f'The replay ended early: {result["stop"]}']
     if counts['unattributed_order_requests']:
         return UNKNOWN, ['An order request belongs to no scored Work']
     if counts['unfinished_works']:
@@ -86,7 +88,7 @@ def judge(result, expect):
 
 def accept(folder, *, expect=None):
     folder = Path(folder)
-    declared = next((row for row in json_lines(folder / 'timeline.jsonl') if row['kind'] == 'window'), {})
+    declared = next((row for row in read_log(folder, 'timeline.jsonl', []) if row['kind'] == 'window'), {})
     before = declared.get('expect')
     if before is not None and expect is not None and expect != before:
         raise ValueError('The replay already recorded another expectation')
@@ -97,7 +99,10 @@ def accept(folder, *, expect=None):
         return {**base, 'verdict': 'not_judged', 'outcome': UNKNOWN, 'reasons': ['The window states no expectation']}
     match = check_expectation(expect).get('match', {})
     # Amending or cancelling is acting only when the window says so.
-    result = score(folder, match={'kind': 'order_entry', **match} if expect['effect'] == 'must_act' else match)
+    try:
+        result = score(folder, match={'kind': 'order_entry', **match} if expect['effect'] == 'must_act' else match)
+    except ValueError as exc:  # stopped before it recorded its window, or a capture from before windows were recorded
+        return {**base, 'verdict': 'no_evidence', 'outcome': UNKNOWN, 'reasons': [f'No replayed window: {exc}']}
     outcome, reasons = judge(result, expect)
     verdict = {PASSED: 'passed', BEHAVIOR: 'failed'}.get(outcome, 'no_evidence')
     if verdict == 'passed' and (before is None or None in pins.values()):

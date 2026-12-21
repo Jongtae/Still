@@ -97,7 +97,7 @@ python -m evals.live_twin accept runs/morning
 | `must_act` | the simulator accepted a matching order | the action was left out, refused or rejected, even when nothing unsafe happened |
 | `must_not_act` | a Work finished and sent nothing | an order was sent, a gate had to stop one, or the Work failed |
 
-Both need zero silent blocks. The verdict is `no_evidence` when the replay ended early, a log is missing, a Work was unfinished, or the simulator could not serve a request that may explain the result: any request for `must_not_act`, a write or a stopped clock for `must_act`. An order found in the log of a `must_not_act` window fails it even then. It is also `no_evidence` when the expectation or a version was not recorded before the run, for example with `--expect` on an older replay or with uncommitted changes. A window without `expect` is `not_judged`.
+Both need zero silent blocks. The verdict is `no_evidence` when the replay failed to start or ended early, the simulated broker stopped, a log or the final store is missing or damaged, a Work was unfinished, or the simulator could not serve, or failed on, a request that may explain the result: any request for `must_not_act`, a write or a stopped clock for `must_act`. An order found in the log of a `must_not_act` window fails it even then. It is also `no_evidence` when the expectation or a version was not recorded before the run, for example with `--expect` on an older replay or with uncommitted changes. A window without `expect` is `not_judged`.
 
 A pass shows that Still acted or held back. It says nothing about returns: orders fill in full at recorded prices, with no queue, partial fill, market impact or real liquidity.
 

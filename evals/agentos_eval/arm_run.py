@@ -108,7 +108,47 @@ def _settings(run, records):
 
 #: Options that name the run or its size, or that `settings` and the other pins already hold.
 _NOT_A_CONDITION = {'id', 'started', 'git_head', 'epochs', 'scenario_ids', 'judge_key', 'worker_model', 'worker_effort',
-                    'seed_digest', 'judge_model_resolved'}
+                    'seed_digest', 'judge_model_resolved', 'measures_rubric', 'tools'}
+
+#: Every sweep option and eval environment variable: the place in an arm that holds it, or why no arm does.
+#: A test fails when one is missing here, or when a pinned one changes a run without changing its arm.
+PINNED_INPUTS = {
+    'worker': 'settings', 'worker_model': 'settings', 'worker_effort': 'settings', 'judge': 'settings',
+    'AGENTOS_EVAL_JUDGE_MODEL': 'settings', 'seed': 'pins.seed', 'AGENTOS_EVAL_SEED': 'pins.seed',
+    'measures': 'pins.measures', 'engine_transport': 'pins.sweep', 'combined_ai': 'pins.sweep',
+    'instances': 'pins.sweep', 'arm': 'pins.sweep', 'judge_seed': 'pins.sweep', 'claude_auth': 'pins.sweep',
+    'turn_timeout': 'pins.sweep', 'judgment_timeout': 'pins.sweep',
+    'AGENTOS_EVAL_WORKER_RESERVE_USD': 'pins.sweep', 'AGENTOS_EVAL_SERVER_PYTHON': 'pins.tools',
+}
+IGNORED_INPUTS = {
+    **dict.fromkeys(('scenarios', 'split', 'no_local', 'limit', 'AGENTOS_EVAL_SCENARIOS'),
+                    'chooses the cases; pins.scenarios holds the content of each case that ran'),
+    'epochs': 'the number of runs, which the records show and the minimum trials bound',
+    **dict.fromkeys(('max_judge_calls', 'cap_usd', 'AGENTOS_EVAL_JUDGE_MAX_CALLS', 'AGENTOS_EVAL_JUDGE_CAP_USD',
+                     'AGENTOS_EVAL_JUDGE_PRICE_IN', 'AGENTOS_EVAL_JUDGE_PRICE_OUT'),
+                    'a spending cap; a call it refuses is missing evidence, never a grade'),
+    **dict.fromkeys(('keep_sandboxes', 'display', 'AGENTOS_EVAL_HOME', 'AGENTOS_EVAL_PORT_LOCK_DIR'),
+                    'where files and output go'),
+    'world': 'run_arm refuses a world sweep',
+    'continuity': 'the C2 experiment only, which has its own comparison and makes no arm',
+    **dict.fromkeys(('AGENTOS_EVAL_BROWSER_ORIGINS', 'AGENTOS_EVAL_TELEGRAM_ROOT', 'AGENTOS_EVAL_WORKER_PIN',
+                     'AGENTOS_EVAL_CLOCK_AT', 'AGENTOS_EVAL_CLOCK_FILE'),
+                    'set by the harness for its sandbox server; a value from outside is not passed on'),
+}
+
+
+def _measures(run, records):
+    """The digest of the judged-measures rubric every scored run used, ``none`` without one, None when not known."""
+    if not (run.get('measures_rubric') or any(row.get('measures_rubric_digest') or row.get('measures') for row in records)):
+        return 'none'
+    seen = {row.get('measures_rubric_digest') for row in records if row.get('judge_status') != 'not_scored'}
+    return seen.pop() if len(seen) == 1 else None
+
+
+def _tools(run):
+    """The installed versions the sweep recorded; one it could not read makes them all unknown."""
+    tools = run.get('tools')
+    return tools if tools and None not in tools.values() else None
 
 
 def _pins(repo, git_head, run, records, scenario_ids):
@@ -119,7 +159,7 @@ def _pins(repo, git_head, run, records, scenario_ids):
              for ident in scenario_ids}
     return {'source': git_head, 'harness': tree.stdout.strip() or None,
             'simulator': 'none',  # run_arm refuses world sweeps
-            'seed': run.get('seed_digest'),
+            'seed': run.get('seed_digest'), 'measures': _measures(run, records), 'tools': _tools(run),
             'sweep': {key: value for key, value in run.items() if key not in _NOT_A_CONDITION},
             'scenarios': {ident: next(iter(seen)) if len(seen) == 1 else None for ident, seen in cases.items()}}
 
@@ -228,6 +268,8 @@ def run_arm(sweep_args, *, candidate=None, target=None, lines=None, equal_retrie
     run, records, exit_code = result['run'], result['records'], result['exit_code']
     if exit_code not in (0, 1) or run.get('stopped') or not records:
         raise ValueError(f'Incomplete sweep (exit code {exit_code})')
+    if run.get('epochs') and run.get('scenario_ids') and len(records) < len(run['scenario_ids']) * run['epochs']:
+        raise ValueError('Incomplete sweep: the log holds fewer runs than were started')
     if registration is not None:
         # The sweep reads its own arguments, so what it ran is checked as well as what it was asked.
         experiment.settle(entry, run['id'], len(records))

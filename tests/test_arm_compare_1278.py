@@ -20,7 +20,8 @@ OLD, NEW, OTHER = ac.text_digest('current text'), ac.text_digest('revised text')
 
 def pins(ids):
     """The versions every arm ran on (#2091); a comparison without them is diagnostic only."""
-    return {'source': 'c0', 'harness': 'h0', 'simulator': 'none', 'seed': 's0', 'sweep': {'turn_timeout': 900},
+    return {'source': 'c0', 'harness': 'h0', 'simulator': 'none', 'seed': 's0',
+            'measures': 'none', 'tools': {'codex': '1'}, 'sweep': {'turn_timeout': 900},
             'scenarios': {ident: f'case {ident}' for ident in ids}}
 
 

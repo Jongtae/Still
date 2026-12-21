@@ -32,6 +32,9 @@ _JUDGE_CALLS = {('infra', 'judge'), ('infra', 'measures_judge')}
 
 
 def _environment_failed(record):
+    passed = (record.get('value') or {}).get('passed')
+    if (record.get('worker_api') or {}).get('refused') and not passed:
+        return True  # the eval's own budget refused a worker launch
     turns = [turn for turn in record.get('turns') or [] if isinstance(turn, dict)]
     ended = ([(turn.get('status'), turn.get('failure_class')) for turn in turns] or
              list(zip(record.get('statuses') or [], record.get('failure_classes') or [])))

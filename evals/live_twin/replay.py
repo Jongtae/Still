@@ -410,7 +410,10 @@ def replay(args, begin, until, sample, manifest, data, rt, root):
         box.start(rows)
         box.wait_healthy(AgentOSClient(box.url))
         note('started', cap=short_time(until))
+        reason = 'aborted'  # until the window ends, whatever stops it is not a failure to start
         reason = run_events(box, telegram, events, begin, until, sample, note, deadline, rt, control)
+        if broker.poll() is not None:
+            reason = 'simulator_stopped'  # nothing Still did after that was answered or logged
     finally:
         sandbox.PASS_ENV = passed
         for key, value in inherited.items():

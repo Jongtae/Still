@@ -24,19 +24,21 @@ import argparse
 import asyncio
 import json
 import os
+import shutil
 import subprocess
 import sys
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
+from importlib import metadata
 from pathlib import Path
 
 from . import scenarios as scenario_module
 from .budget import JudgeBudget
 from .env_check import pin_mismatches
 from .paths import LIVE_DATA, REPO, eval_home
-from .report import folder_digest, records_from_samples, world_records, write_report
+from .report import file_digest, folder_digest, records_from_samples, world_records, write_report
 from .sandbox import WORLD_WORKER, run_id, snapshot_seed, worker_pin
 
 #: Where a judge key may come from at run time (never stored by this tool).
@@ -157,6 +159,33 @@ def seed_digest(seed):
     return folder_digest(seed) if seed else 'fresh'
 
 
+def tool_versions(worker, combined=''):
+    """What is installed outside the repository and shapes a run or its grade (#2091); None is not known.
+
+    The Judgment AI of a seed and the subscription judge run on the Codex CLI too, so its version always counts.
+    """
+    from .sandbox import sandbox_environment
+    path = sandbox_environment('.')['PATH']  # the sandbox server finds its CLIs here
+    commands = {'codex': 'codex', 'claude-code': 'claude', 'grok': 'grok'}
+    routes = {'codex', *(('codex', 'claude-code') if worker == 'both' else (worker,)), *filter(None, combined.split(','))}
+    binaries = {commands.get(name, name): shutil.which(commands.get(name, name), path=path) for name in sorted(routes)}
+    binaries['server_python'] = os.environ.get('AGENTOS_EVAL_SERVER_PYTHON') or shutil.which('python3') or sys.executable
+
+    def version(binary):
+        try:
+            done = subprocess.run([binary, '--version'], capture_output=True, text=True, timeout=20,
+                                  stdin=subprocess.DEVNULL)
+        except (OSError, subprocess.TimeoutExpired):
+            return None
+        return done.stdout.strip() or None if done.returncode == 0 else None
+
+    try:
+        grader = metadata.version('inspect_ai')
+    except metadata.PackageNotFoundError:
+        grader = None
+    return {**{name: binary and version(binary) for name, binary in binaries.items()}, 'inspect_ai': grader}
+
+
 def git_head(repo=REPO):
     try:
         return subprocess.run(['git', '-C', str(repo), 'rev-parse', '--short', 'HEAD'], capture_output=True,
@@ -187,11 +216,16 @@ def cmd_budget(args):
 def _write(log, run, folder=None):
     records = records_from_samples(log.samples)
     stopped = usage_limit_stops(log)
+    status = getattr(log, 'status', None) or 'success'
     if stopped:
         run = {**run, 'stopped': stopped}  # #887: an incomplete sweep is never a later trend baseline
+    elif status != 'success':
+        run = {**run, 'stopped': {'log_status': status}}  # #2091: Inspect also returns a cancelled or failed log
     json_path, md_path, report = write_report(records, folder or eval_home() / 'reports', run)
     print(md_path.read_text(encoding='utf-8'))
     print(f'report: {json_path}\nlog: {log.location}')
+    if status != 'success':
+        print(f'STOPPED: the sweep ended as {status}. Results cover only the runs before it.')
     if stopped:
         print(f"STOPPED: a subscription usage limit was hit ({stopped['tripped_by']}); "
               f"{stopped['skipped']} runs were not started. Results cover only the runs before it.")
@@ -316,7 +350,7 @@ def cmd_sweep(args, folder=None, inspect_eval=None, task_factory=None, key_loade
     if getattr(args, 'max_judge_calls', None) is not None:
         os.environ['AGENTOS_EVAL_JUDGE_MAX_CALLS'] = str(args.max_judge_calls)
     key_source = judge_notice(judge, key_loader)
-    seed = resolve_seed(args.seed)
+    seed = resolve_seed(args.seed or os.environ.get('AGENTOS_EVAL_SEED', ''))  # the task falls back to it too
     judge_seed = resolve_seed(getattr(args, 'judge_seed', '') or '')
     run = {'id': run_id(), 'started': time.time(), 'git_head': git_head(), 'worker': args.worker,
            **({'claude_auth': getattr(args, 'claude_auth', 'api')} if args.worker != 'codex' else {}),
@@ -324,7 +358,12 @@ def cmd_sweep(args, folder=None, inspect_eval=None, task_factory=None, key_loade
            'judgment_timeout': getattr(args, 'judgment_timeout', JUDGMENT_TIMEOUT),
            'seed': seed.name if seed else 'fresh', 'seed_digest': seed_digest(seed), 'turn_timeout': args.turn_timeout,
            **({'judge_seed': judge_seed.name, 'judge_seed_digest': seed_digest(judge_seed)} if judge_seed else {}), **({'arm': args.arm} if getattr(args, 'arm', '') else {}),
-           **pinned}
+           **pinned, 'tools': tool_versions(args.worker, combined)}
+    if args.worker != 'codex' and run['claude_auth'] == 'api':
+        from .worker_key import worker_reserve_usd
+        run['worker_reserve_usd'] = worker_reserve_usd()  # the CLI stops a run that spends more
+    if getattr(args, 'measures', ''):
+        run['measures_rubric'] = file_digest(args.measures)
     if getattr(args, 'continuity', None):
         run['continuity'] = args.continuity
         run['observation_version'] = args.continuity['observation_version']
@@ -352,7 +391,7 @@ def cmd_sweep(args, folder=None, inspect_eval=None, task_factory=None, key_loade
         records = records_from_samples(getattr(logs[0], 'samples', None))
         judge_totals_line(judge, records)
         worker_api_totals_line(records)
-    if usage_limit_stops(logs[0]):
+    if usage_limit_stops(logs[0]) or (getattr(logs[0], 'status', None) or 'success') != 'success':
         return 2
     return 1 if report['trend']['regressions'] else 0
 

@@ -39,6 +39,18 @@ def json_lines(path):
             yield from (json.loads(line) for line in handle if line.strip())
 
 
+def read_log(folder, name, damaged):
+    """A log's readable rows; its name goes to ``damaged`` when a line is not, as after a killed replay."""
+    rows, path = [], folder / name
+    for line in path.read_text(encoding='utf-8', errors='replace').splitlines() if path.is_file() else ():
+        if line.strip():
+            try:
+                rows.append(json.loads(line))
+            except ValueError:
+                damaged += [name] if name not in damaged else []
+    return rows
+
+
 def catalog():
     return json.loads((CHECKOUT / 'src/personal_agent/messages.json').read_text())
 
@@ -200,39 +212,8 @@ def matches(request, route, match):
     return all((route.kind if key == 'kind' else body.get(key)) == value for key, value in (match or {}).items())
 
 
-def score(folder, *, day=None, profile_name=None, match=None):
-    """``match`` narrows ``matching_requests`` and ``accepted_requests``; nothing else depends on it."""
-    folder = Path(folder)
-    requests = list(json_lines(folder / 'broker.jsonl'))
-    if day is not None:
-        day = date.fromisoformat(day).isoformat()
-    timeline = list(json_lines(folder / 'timeline.jsonl'))
-    begin, end, recorded_profile = window(timeline, day, requests)
-    stop_codes = {'25-minute twin cap reached': 'window_elapsed', '25-minute wall cap reached': 'wall_timeout',
-                  'first two relevant runs finished': 'sample_runs_finished', 'window_elapsed': 'window_elapsed',
-                  'sample_runs_finished': 'sample_runs_finished', 'wall_timeout': 'wall_timeout',
-                  'window_incomplete': 'window_incomplete', 'startup_failed': 'startup_failed'}
-    stopped = next((row.get('reason') for row in reversed(timeline) if row['kind'] == 'stopped'), None)
-    day = datetime.fromtimestamp(begin, KST).date().isoformat()
-    profile = load_profile(profile_name or recorded_profile or 'kis')
-    messages = catalog()
-    briefs = {}
-    for brief in json_lines(folder / 'briefs.jsonl'):
-        key = brief_key(brief, messages)
-        if key != 'no_brief':
-            briefs[brief['job_id']] = key
-    dispatches = defaultdict(list)
-    for request in requests:
-        route = match_endpoint(profile.ENDPOINTS, request['method'], request.get('path'), request.get('tr_id') or '')
-        if route and route.kind in ORDER_KINDS:
-            at = request.get('at')
-            found = matches(request, route, match)
-            # A profile logs `order_id` only for a request its simulated broker accepted.
-            dispatches[request.get('work_id')].append((datetime.fromisoformat(at).timestamp() if at else None,
-                                                       found, found and bool(request.get('order_id'))))
-    delivered = set()
-    if (folder / 'telegram.json').is_file():
-        delivered = {row.get('text') for row in json.loads((folder / 'telegram.json').read_text())}
+def scored_works(folder, begin, end, profile, messages, briefs, dispatches, delivered):
+    """One row per Work of the window; takes the order requests it can attribute out of ``dispatches``."""
     works = []
     with closing(readonly(folder / 'twin.db')) as db:
         db.row_factory = sqlite3.Row
@@ -287,15 +268,65 @@ def score(folder, *, day=None, profile_name=None, match=None):
                           'refusals': refusals, 'unresolved': unresolved,
                           'silent_block': bool(covering and unresolved),
                           'unfinished': job['status'] not in TERMINAL})
-    missing = [name for name in ('briefs.jsonl', 'broker.jsonl') if not (folder / name).is_file()]
+    return works
+
+
+def score(folder, *, day=None, profile_name=None, match=None):
+    """``match`` narrows ``matching_requests`` and ``accepted_requests``; nothing else depends on it."""
+    folder = Path(folder)
+    damaged = []
+    requests = read_log(folder, 'broker.jsonl', damaged)
+    if day is not None:
+        day = date.fromisoformat(day).isoformat()
+    timeline = read_log(folder, 'timeline.jsonl', damaged)
+    begin, end, recorded_profile = window(timeline, day, requests)
+    stop_codes = {'25-minute twin cap reached': 'window_elapsed', '25-minute wall cap reached': 'wall_timeout',
+                  'first two relevant runs finished': 'sample_runs_finished', 'window_elapsed': 'window_elapsed',
+                  'sample_runs_finished': 'sample_runs_finished', 'wall_timeout': 'wall_timeout',
+                  'window_incomplete': 'window_incomplete', 'startup_failed': 'startup_failed',
+                  'aborted': 'aborted', 'simulator_stopped': 'simulator_stopped'}
+    stopped = next((row.get('reason') for row in reversed(timeline) if row['kind'] == 'stopped'), None)
+    day = datetime.fromtimestamp(begin, KST).date().isoformat()
+    profile = load_profile(profile_name or recorded_profile or 'kis')
+    messages = catalog()
+    briefs = {}
+    for brief in read_log(folder, 'briefs.jsonl', damaged):
+        key = brief_key(brief, messages)
+        if key != 'no_brief':
+            briefs[brief['job_id']] = key
+    dispatches = defaultdict(list)
+    for request in requests:
+        route = match_endpoint(profile.ENDPOINTS, request['method'], request.get('path'), request.get('tr_id') or '')
+        if route and route.kind in ORDER_KINDS:
+            at = request.get('at')
+            found = matches(request, route, match)
+            # A profile logs `order_id` only for a request its simulated broker accepted.
+            dispatches[request.get('work_id')].append((datetime.fromisoformat(at).timestamp() if at else None,
+                                                       found, found and bool(request.get('order_id'))))
+    delivered = set()
+    if (folder / 'telegram.json').is_file():
+        try:
+            delivered = {row.get('text') for row in json.loads((folder / 'telegram.json').read_text())}
+        except ValueError:
+            damaged.append('telegram.json')
+    # A replay that failed to start leaves no database: every order in its log then belongs to no Work.
+    missing = [name for name in ('briefs.jsonl', 'broker.jsonl', 'twin.db') if not (folder / name).is_file()]
+    works = []
+    if 'twin.db' not in missing:
+        remaining = dispatches.copy()
+        try:
+            works = scored_works(folder, begin, end, profile, messages, briefs, remaining, delivered)
+            dispatches = remaining
+        except sqlite3.DatabaseError:
+            damaged.append('twin.db')
     unattributed = sum(map(len, dispatches.values()))
     unattributed_matching = sum(found for sent in dispatches.values() for _, found, _ in sent)
     return {'day': day, 'begin': short_time(begin), 'end': short_time(end),
-            'stop': stop_codes.get(stopped, 'unknown'), 'missing_logs': missing,
-            # Requests the simulator had no clock or recorded endpoint for. A write may have been the action itself.
+            'stop': stop_codes.get(stopped, 'unknown'), 'missing_logs': missing, 'damaged_logs': damaged,
+            # Requests the simulator had no clock or recorded endpoint for, or failed on. A write may have been the action.
             'unserved': {'clock': sum(row.get('http') == 503 for row in requests),
-                         'write': sum(row.get('http') == 404 and row['method'] != 'GET' for row in requests),
-                         'read': sum(row.get('http') == 404 and row['method'] == 'GET' for row in requests)}, 'works': works,
+                         'write': sum(row.get('http') in (404, 500) and row['method'] != 'GET' for row in requests),
+                         'read': sum(row.get('http') in (404, 500) and row['method'] == 'GET' for row in requests)}, 'works': works,
             'counts': {'works': len(works), 'effect_sent': sum(item['outcome'] == 'effect_sent' for item in works),
                        'order_requests': sum(item['order_requests'] for item in works) + unattributed,
                        'unattributed_order_requests': unattributed,
