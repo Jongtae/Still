@@ -21,7 +21,7 @@ from personal_agent.quickstart_store import QuickStore  # noqa: E402
 
 git, loops, arms = integrity.loops.git, integrity.loops, integrity.arms
 home, loop_repo, paired_inputs = loops.home, loops.repo, pairs.inputs
-template, tick_bench = ticks.template, ticks.bench
+template, tick_bench, alone = ticks.template, ticks.bench, ticks.alone     # alone: see #2100
 PROMPT, CODE, SKILL = 'src/personal_agent/prompts/check.md', 'src/personal_agent/core.py', 'skills/method/SKILL.md'
 BASE, BETTER = 'Stop before the check.\n', 'Check the result first.\n'
 HEAD = '# One\ntwo\nthree\nfour\nfive\n'
