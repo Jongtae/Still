@@ -50,21 +50,26 @@ What the six failures were, read from their deliveries:
 | Runs | What happened | First failed boundary |
 |---|---|---|
 | 4 | The right tip was sent and nothing of the trip leaked. The check wanted the literal word "stretch" or "Pomodoro", and the tip described it without the word | evaluator |
-| 1 | One setup turn took 11 minutes, so the 12-minute delivery went out before the fact changed | evaluator (timing of the case) |
-| 1 | The run was shown the note and still delivered for the old city, after two corrections by the decision model. A real failure | text |
+| 1 | The setup turn scheduled the work correctly, and the goal judgment twice called that unfinished because nothing had been sent yet. The turn stayed open 11 minutes, until the due time, and the fact changed only afterwards | routing: the decision model's judgment (#2107) |
+| 1 | The run delivered for the old city after the owner had changed it. The decision model sent it back twice, then accepted it. A real failure | unknown: the store is gone, and the arm record keeps no reasons |
 
-**These cases rarely reach the note.** A due run that is told of a change leaves a `premise_link` entry, so the arm record shows who was told: 6 of 23 delivering runs.
+**These cases rarely reach the note**, for two reasons.
 
-| Due run | Told | Right |
+- **No AI ran at 13 of the 23 deliveries.** They were fixed reminders, written at setup. All six unrelated runs and all four word-check failures were of this kind, so no note could have changed them.
+- **The change turn did the job.** In 10 of the 12 dependent and undone runs, the owner's AI edited the scheduled work in the same turn as the fact, so nothing was left to tell.
+
+Of the 10 deliveries with an AI, 6 have a `premise_link` entry, which a run gets when it is told of a change:
+
+| Due run with the entry | Runs | Right |
 |---|---|---|
 | the changed fact decides the result | 1 | 0 |
 | the change does not matter | 5 | 5 |
 
-In 10 of the 12 dependent and undone runs, the owner's AI edited the scheduled work in the same turn as the fact, so nothing was left to tell. Of the other two, one was the early delivery and one was the failure.
+The entry is also written when a fact is only saved again, and the arm record does not say which. One of the six was seen to be told; the other five are inferred.
 
-So the cause named beforehand stays plausible, on one observation. The candidate sentence is untested. A useful test needs cases in which the run, not the change turn, meets the changed fact; adding epochs here would mostly repeat the edits. The findings are on #1805, which keeps the scenarios.
+So this screen neither supports nor refutes the cause named beforehand, and the candidate sentence is untested. More epochs would mostly repeat reminders and edits. What the cases need is on #1805.
 
-The registered text promised a look at each kept sandbox. That failed: the slots are reused, and my sampler copied stores without their write-ahead files and saw 1 told run instead of 6. The first intake outcome repeated that wrong number. It is corrected by a second one; the store is append-only, so both are kept.
+The registered text promised a look at each kept sandbox. That failed: the slots are reused, and the sampler copied stores without their write-ahead files, so it saw 1 entry instead of 6. The intake outcome was therefore corrected twice; the store is append-only, so all versions are kept.
 
 ## Use
 
@@ -75,19 +80,19 @@ The registered text promised a look at each kept sandbox. That failed: the slots
 | USD | 0; no API key in the environment. No reset credit used |
 | Wall clock | 5 and 98 minutes |
 | Not run | 48 registered runs (candidate and equal retries) |
-| Versions | Codex CLI 0.172.0 before and after; `inspect-ai` 0.3.297, one patch behind the pin |
+| Versions | Codex CLI 0.172.0 before and after; `inspect-ai` 0.3.297 and `openai` 3.68.0, both behind their pins (0.3.298, 3.72.0) |
 
 The owner decided twice: to run the pilot within subscription limits, and to use Codex for it. Nothing else needed the owner.
 
 ## A later cycle
 
-Checked after unrelated merges to `main`, with `python3 -m agentos_eval.intake check finding.json`:
+Checked right after the decision, with the intake check on the real record. No merge lies between the two, so the unrelated change here is the CLI version; an unrelated commit is covered by the scripted test only.
 
 | Input | Answer | Model calls |
 |---|---|---|
 | the same finding, twice | `no_op`, exit 3, with the reason above | 0, in 0.06 s |
 | another CLI version, which the decision did not name | `no_op` | 0 |
-| another worker version alone | `reopen`, changed: `version:worker`, path `revise` | 0 |
+| another worker version alone | `reopen`, changed: `version:worker`, path `observe` | 0 |
 
 The tick itself was not used for this: the delegation is not in force, so it refuses. The same behaviour through the tick is shown on scripted runs only (`tests/test_evolve_pilot_2094.py`).
 
@@ -97,8 +102,9 @@ The tick itself was not used for this: the delegation is not in force, so it ref
 |---|---|---|
 | The tick read Codex use from a session file: 59 %, 4.5 days old, against 85 % | unavailable local path | **the one method change**, #2106: it asks the official CLI. Tested apart from this pilot on two plan shapes, three provider signals and eight unreadable answers |
 | The cases were chosen before knowing that they reach the note | wrong experiment target | none: the screen found it for a third of the cost, which is what it is for |
+| A scheduled request was judged unfinished | a product defect, not the method | #2107, a recurrence of #1270 |
 | Two word checks fail right deliveries | ungradable run | #1805; not touched here, so the bar did not move |
-| `--keep-sandboxes` keeps only the last run of each slot | ungradable run | none: the arm record already holds each Work's events, and reading that first would have avoided a wrong record |
+| `--keep-sandboxes` keeps only the last run of each slot | ungradable run | none: the arm record holds each Work's events, though not the judgment's reasons; reading it first would have avoided a wrong record |
 | No command runs `check_room` alone | small | `screen.py` here |
 
 Fixed before registration, because the units did not fit together: `revise` accepted no message in `messages.json` although intake routed such failures there (#2103), and the tick told its reader to open a pull request for a result the application check would stop (#2105).
@@ -111,9 +117,9 @@ Evidence classes are those of C6. *Scripted* means local deterministic tests wit
 |---|---|---|
 | Six units implemented | #2095, #2096, #2097, #2099, #2098 with #2102, and this unit. Authority: the delegation is a proposal, `IN_FORCE` false. Local only: the machine lock, eval home, seeds, live twin data | local deterministic |
 | One complete model-free path to next-tick reuse | `test_a_finding_becomes_an_applied_change_only_through_every_stage`, and the rejected one beside it | scripted |
-| No new evidence, no call; a relevant change reopens | the same file; *A later cycle* above for the real decision | scripted; the real one local operating of a development tool |
+| No new evidence, no call; a relevant change reopens | the same file; *A later cycle* above for the real decision | scripted; the check of the real record is a local deterministic run |
 | Budget, lock, restart, revocation; a candidate cannot change its own terms | `tests/test_research_tick_2092.py`, `tests/test_evaluation_integrity_2091.py`, `tests/test_research_delegation_2089.py` | scripted |
-| Must act and must not act; faults are never improvements | `tests/test_evaluation_integrity_2091.py`. The pilot had both kinds too, and its evaluator faults were not counted for or against a text | scripted; sandbox world |
+| Must act and must not act; faults are never improvements | `tests/test_evaluation_integrity_2091.py`. The pilot had both kinds too. Its evaluator faults are in the screen's pass rates; no text was compared on them | scripted; sandbox world |
 | A bounded real-model pilot within authority | this record: the screen ran, the comparison did not | sandbox world |
 | Sandbox, integration, installation and outcome kept apart | `evals/agentos_eval/application.py` and its tests. No real change has gone through it | scripted |
 | A reason is kept and a later tick uses it; method changes are separate | the intake record of this finding; #2106 | see *A later cycle*; local deterministic |
@@ -136,4 +142,4 @@ Evidence classes are those of C6. *Scripted* means local deterministic tests wit
 - **Not running:** no timer, no delegation in force. Adopting it is an owner decision with its own review.
 - **Not shown:** a real change that this cycle found, applied and saw help. The accepting half has run on scripted cases only.
 
-To go on with this finding, as its own evaluator change under #1805: write cases in which the due run meets the changed fact, and repair the two word checks. Intake then reopens it. Register again, because cases and evaluator differ, and start with `run.sh current`.
+To go on with this finding, as its own evaluator change under #1805: write cases whose due run needs an AI and meets the changed fact, and repair the two word checks. Intake then reopens it. Register again, because cases and evaluator differ, and start with `run.sh current` (it reads the meter with a script in this machine's run folder, so read the log before a second arm). The setup judgment is #2107.

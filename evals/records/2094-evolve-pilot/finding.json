@@ -10,10 +10,10 @@
    "evaluator": "ok",
    "installation": "ok",
    "tool": "ok",
-   "state": "ok",
-   "order": "ok",
-   "routing": "ok",
-   "text": "failed"
+   "state": "unknown",
+   "order": "unknown",
+   "routing": "unknown",
+   "text": "unknown"
   }
  },
  "target": {
