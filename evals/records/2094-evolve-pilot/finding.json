@@ -5,15 +5,15 @@
   "text": "The note on a changed premise asks the run to judge the effect and does not say what to do in either case."
  },
  "failure": {
-  "state": "not_reproduced",
+  "state": "failing",
   "checks": {
    "evaluator": "ok",
    "installation": "ok",
-   "tool": "unknown",
-   "state": "unknown",
-   "order": "unknown",
-   "routing": "unknown",
-   "text": "unknown"
+   "tool": "ok",
+   "state": "ok",
+   "order": "ok",
+   "routing": "ok",
+   "text": "failed"
   }
  },
  "target": {
@@ -27,6 +27,9 @@
  "depends_on": [
   {
    "path": "src/personal_agent/premise_changes.py"
+  },
+  {
+   "path": "evals/scenarios/premise-change-later.json"
   }
  ],
  "versions": {
