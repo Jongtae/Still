@@ -54,7 +54,7 @@ import time
 from typing import Callable
 import xml.etree.ElementTree as ElementTree
 
-from . import research_delegation as delegation
+from . import bounded_run, research_delegation as delegation
 from .delivery import DeliveryError, DeliveryPlan
 
 ROOT = delegation.ROOT
@@ -316,16 +316,21 @@ def usage(program):
     return total
 
 
-def _settle(attempt, observed, minutes):
+def _settle(attempt, observed, minutes, floor=False):
     """Replace a reservation by what was observed. What was not observed keeps the worst case and is named.
 
     A twin replay is the one runner nothing holds to its reserved worker runs, so there an unseen number is unknown.
+    With ``floor`` the runs and calls observed are only the least that were made.
     """
     observed = {'api_usd': 0, 'wall_clock_minutes': minutes, **observed}
     if attempt['kind'] not in SPENDS:
         observed.update(worker_runs=0, model_calls=0)
+    elif floor:
+        attempt['at_least'] = {key: observed.pop(key) for key in ('worker_runs', 'model_calls') if observed.get(key) is not None}
     attempt['unobserved'] = [key for key in KEYS if observed.get(key) is None]
     attempt['used'] = {key: attempt['reserved'][key] if key in attempt['unobserved'] else observed[key] for key in KEYS}
+    for key, least in attempt.get('at_least', {}).items():
+        attempt['used'][key] = max(attempt['used'][key], least)
     if attempt['kind'] == 'twin' and 'worker_runs' in attempt['unobserved']:
         attempt['used']['worker_runs'] = None
 
@@ -459,7 +464,8 @@ def _environment(clone):
     env = {key: value for key, value in os.environ.items()
            if not re.search(r'API_?KEY|TOKEN|SECRET|PASSWORD', key, re.I) and not key.startswith('AGENTOS_')}
     return {**env, 'AGENTOS_EVAL_HOME': str(eval_home()), 'PYTHONPATH': os.pathsep.join(
-        (str(clone / 'src'), str(clone / 'evals'), str(clone))), 'PYTHONDONTWRITEBYTECODE': '1'}
+        (str(clone / 'src'), str(clone / 'evals'), str(clone))), 'PYTHONDONTWRITEBYTECODE': '1',
+        bounded_run.RUN_PREFIX + 'TICK': '1'}
 
 
 def _artifact(state, step, number):
@@ -630,7 +636,11 @@ def _collect(setup, state, attempt, *, ended, minutes=None):
     observed = dict(evidence['observed']) if evidence and not evidence['wrong'] else {}
     if step['kind'] == 'twin':
         observed['worker_runs'] = _twin_jobs(artifact)
-    _settle(attempt, observed, minutes)
+    left = _marker(state, attempt).with_suffix('.left')
+    left = set(left.read_text().split()) if left.exists() else set()
+    loose = 'done' not in left or 'unplaced' in left        # something of it may still run
+    # What ran on after the runner had counted makes its count the least it cost. A twin is counted after the clean-up.
+    _settle(attempt, observed, minutes, floor=loose or 'stopped' in left and step['kind'] != 'twin')
     attempt['ended_at'] = setup.now().isoformat()
     text = log.read_text(encoding='utf-8', errors='replace') if log.is_file() else ''
     if evidence and not evidence['wrong']:
@@ -648,6 +658,9 @@ def _collect(setup, state, attempt, *, ended, minutes=None):
         why = 'evidence does not match: ' + ', '.join(evidence['wrong']) if evidence else 'the runner recorded no result'
         attempt.update(state='failed', reason=ended if ended == 'time_limit' else why)
         state.update(state='blocked', reason=f'{step["id"]}: {attempt["reason"]}')
+    if loose:
+        # It may still spend, so nothing else of this experiment starts until somebody has looked.
+        state.update(state='blocked', reason=f'{step["id"]}: a process that may have come from it may still run')
     _save(state)
 
 
@@ -704,7 +717,7 @@ def _attempt(setup, state, step, lock):
     marker, begun, ended = _marker(state, attempt), None, None
     checked = time.monotonic()
     here = [sys.executable, str(Path(__file__).with_name('bounded_run.py'))]
-    inner = [*here, '--started', str(marker), str(seconds), '--', *command]
+    inner = [*here, '--started', str(marker), '--left', str(marker.with_suffix('.left')), str(seconds), '--', *command]
     longest = min(seconds + QUEUE_SECONDS, max(0.0, left.total_seconds()))
     with (folder / f'attempt-{number}.log').open('w') as log:
         child = subprocess.Popen(
@@ -925,12 +938,12 @@ def _take(setup, scope, state, lock):
 
 def _after(setup, state, attempt, did):
     result = {'did': did, 'step': attempt['step'], 'attempt': attempt['state'], 'notice': None}
-    if attempt['state'] == 'done' and _next(state) is None:
-        return {**result, **_decide(setup, state), 'did': did}
-    if attempt['state'] != 'done':
+    if state['state'] == 'blocked':
+        result.update(reasons=[attempt['reason'] or state['reason']], notice=f'{state["id"]} is blocked: {state["reason"]}')
+    elif attempt['state'] != 'done':
         result['reasons'] = [attempt['reason']]
-        if state['state'] == 'blocked':
-            result['notice'] = f'{state["id"]} is blocked: {state["reason"]}'
+    elif _next(state) is None:
+        return {**result, **_decide(setup, state), 'did': did}
     return result
 
 
@@ -1101,7 +1114,8 @@ def settle(setup, ident, worker_runs, note):
         state, settled = _checkpoint(ident), 0
         for attempt in state['attempts']:
             if attempt['used'] and attempt['used']['worker_runs'] is None:
-                _need(worker_runs >= attempt['reserved']['worker_runs'], 'An unseen number is not less than its reservation')
+                least = max(attempt['reserved']['worker_runs'], attempt.get('at_least', {}).get('worker_runs', 0))
+                _need(worker_runs >= least, 'An unseen number is not less than its reservation or what was seen')
                 attempt['used']['worker_runs'], attempt['stated'] = worker_runs, note
                 settled += 1
         _need(settled, f'{ident} has no unknown worker runs')
