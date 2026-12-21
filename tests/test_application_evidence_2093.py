@@ -21,7 +21,7 @@ from personal_agent.quickstart_store import QuickStore  # noqa: E402
 
 git, loops, arms = integrity.loops.git, integrity.loops, integrity.arms
 home, loop_repo, paired_inputs = loops.home, loops.repo, pairs.inputs
-template, tick_bench = ticks.template, ticks.bench
+template, tick_bench, alone = ticks.template, ticks.bench, ticks.alone     # alone: see #2100
 PROMPT, CODE, SKILL = 'src/personal_agent/prompts/check.md', 'src/personal_agent/core.py', 'skills/method/SKILL.md'
 BASE, BETTER = 'Stop before the check.\n', 'Check the result first.\n'
 HEAD = '# One\ntwo\nthree\nfour\nfive\n'
@@ -443,6 +443,21 @@ def test_the_same_work_counts_once_and_other_installed_changes_make_it_uncertain
         -1] == 'uncertain_attribution'
 
 
+def test_a_later_installation_does_not_clear_the_works_of_an_earlier_one(bench):
+    candidate = bench.candidate()
+    result = bench.result(candidate)
+    plain = (bench.repo / CODE).read_text()
+    bench.write(CODE, plain + '\n\nOTHER = 1\n')
+    mixed = bench.install(candidate, bench.apply(candidate))
+    before = [used(bench, 'a'), used(bench, 'b')]
+    bench.write(CODE, plain)
+    clean = bench.install(candidate, bench.commit('revert the other change'), started=6000.0)
+    after = [used(bench, 'c'), used(bench, 'd')]
+    for works, label in ((before, 'uncertain_attribution'), (after, 'observed_improvement'),
+                         (before + after, 'uncertain_attribution')):
+        assert bench.evaluate(candidate, result, installations=[mixed, clean], works=works)['labels'][-1] == label
+
+
 def test_another_edit_in_the_same_file_is_another_cause(bench):
     candidate = bench.candidate()
     result = bench.result(candidate)
@@ -533,6 +548,22 @@ def test_a_work_shows_use_only_from_its_own_record(bench, tmp_path):
 
 
 # --- removal ---------------------------------------------------------------------------------------------
+
+def test_a_skill_resource_is_used_only_by_a_work_that_read_it(tmp_path):
+    store = QuickStore(tmp_path / 'data')
+    loaded, read, other = (('skill_load', {'digest': 'd1'}), ('skill_resource', {'digest': 'd1', 'path': 'references/check.md'}),
+                           ('skill_resource', {'digest': 'd1', 'path': 'references/else.md'}))
+    with store.db() as db:
+        for name, events in {'loaded': [loaded], 'read': [loaded, read], 'other': [loaded, other]}.items():
+            for tool, evidence in events:
+                db.execute('INSERT INTO tool_events(job_id,tool,status,detail,created) VALUES (?,?,?,?,?)',
+                           (name, tool, 'succeeded', json.dumps({'evidence': evidence}), 1.0))
+    shape = {'id': 'resource', 'lines': None, 'base_text': 'a\n', 'text': 'b\n', 'evidence_class': MOCK, 'ref': 'r',
+             'use': {'kind': 'skill'}, 'minimum': 2, 'escalated': False}
+    seen = {path: [app.work_use(tmp_path / 'data', name, {**shape, 'path': f'skills/method/{path}'}, source='x')['skills']
+                   for name in ('loaded', 'read', 'other')] for path in ('references/check.md', 'SKILL.md')}
+    assert seen == {'references/check.md': [[], ['d1'], []], 'SKILL.md': [['d1']] * 3}
+
 
 def test_a_removal_takes_the_same_path(bench):
     candidate = bench.candidate(text='')
@@ -775,6 +806,22 @@ def test_a_change_beside_a_waiting_candidate_reopens_it(bench, tmp_path):
     assert look()['action'] == 'no_op' and look()['unobserved'] == [f'file:{PROMPT}']
     path = note()
     assert json.loads(path.read_text())['disposition'] == 'defer' and look()['action'] == 'reopen'
+
+
+def test_a_named_dependency_changed_after_the_adoption_reopens_it(bench, tmp_path):
+    candidate, result = bench.candidate(), bench.result(bench.candidate())
+    item = finding(depends_on=[{'path': CODE, 'symbol': 'LIMIT'}])
+
+    def look():
+        return intake.evaluate(item, store=tmp_path / 'intake', repo=bench.repo, experience=tmp_path / 'e')
+
+    bench.apply(candidate)
+    app.record_application(look(), bench.evaluate(candidate, result), implementation='Adapt', store=tmp_path / 'intake',
+                           repo=bench.repo)
+    bench.write(PROMPT, (bench.repo / PROMPT).read_text() + 'Another rule.\n')
+    assert look()['action'] == 'no_op'      # the target itself is not a named dependency
+    bench.write(CODE, (bench.repo / CODE).read_text().replace('LIMIT = 3', 'LIMIT = 4'))
+    assert look()['action'] == 'reopen'
 
 
 def test_a_recorded_adoption_survives_a_finding_with_more_parts(bench, tmp_path):

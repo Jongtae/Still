@@ -5,6 +5,7 @@ The repository holds this checkout's own evaluation code. Only the two commands 
 what would have called a model.
 """
 from datetime import datetime, timedelta, timezone
+import fcntl
 import json
 import os
 from pathlib import Path
@@ -12,6 +13,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import tempfile
 import time
 
 import pytest
@@ -50,6 +52,12 @@ if mode == 'stubborn':
     signal.signal(signal.SIGTERM, signal.SIG_IGN)
     (home / 'deaf').touch()
     time.sleep(600)
+if mode == 'leaves':
+    import subprocess
+    left = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(600)'], start_new_session=True, env={},
+                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    (home / 'left').write_text(str(left.pid))
+    time.sleep(2)       # long enough to be seen
 if mode == 'slow':
     time.sleep(3)
 if mode == 'lie':
@@ -247,6 +255,19 @@ class Bench:
 
 def needs(runs=0, calls=0, minutes=5):
     return {'worker_runs': runs, 'model_calls': calls, 'wall_clock_minutes': minutes, 'api_usd': 0}
+
+
+@pytest.fixture(autouse=True)
+def alone(request):
+    """A process without a trace is reported by every run on this machine, so tests that make one run by themselves."""
+    with (Path(tempfile.gettempdir()) / 'research-tick-2092-tests.lock').open('w') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX if 'untraceable' in request.fixturenames else fcntl.LOCK_SH)
+        yield
+
+
+@pytest.fixture
+def untraceable(alone):
+    """Marks a test that makes such a process."""
 
 
 @pytest.fixture
@@ -640,12 +661,12 @@ def test_two_ticks_never_own_one_experiment_and_a_killed_one_releases_it(bench):
     first = subprocess.Popen([*bench.command(), str(path)], stdout=subprocess.PIPE, text=True)
     try:
         wait_for((bench.home / 'deaf').exists)
-        second = subprocess.run([*bench.command(), str(path)], capture_output=True, text=True)
+        second = subprocess.run([*bench.command(), str(path)], capture_output=True, text=True, timeout=60)
         assert json.loads(second.stdout)['reasons'] == ['owned_by_another_tick'], second.stderr
         # The reservation is on disk while the runner works.
         assert rt.usage('SYNTHETIC-RESEARCH-01')['worker_runs'] == 3 and len(bench.calls) == 1
-        runner = next(pid for pid in bounded_run.tree(first.pid)[1:])
-        started = bounded_run.tree(runner)
+        runner = bounded_run.Family(first.pid).update()[0]
+        started = [runner, *bounded_run.Family(runner).update()]
         assert len(started) >= 4        # both supervisors, arm, sweep
     finally:
         first.send_signal(signal.SIGKILL)
@@ -694,6 +715,7 @@ def test_a_step_cut_off_twice_waits_for_a_named_change(bench):
                                   'used': None, 'artifact': str(bench.tmp / 'none')})
         rt._save(state)
         (rt._folder(state['id']) / f'attempt-{len(state["attempts"])}.started').touch()
+        (rt._folder(state['id']) / f'attempt-{len(state["attempts"])}.left').write_text('done\n')
         bench.mode('lie')
         if len(state['attempts']) == 3:
             told = bench.tick(path)       # the tick that finds the second one says so
@@ -982,6 +1004,84 @@ def test_capacity_is_kept_for_the_live_still(bench):
     assert len(bench.calls) == 1
 
 
+APP_SERVER = """
+import json, sys, time
+for line in sys.stdin:
+    asked = json.loads(line)
+    if asked['method'] == 'initialize':
+        print(json.dumps({'method': 'configWarning', 'params': {}}), flush=True)
+        print(json.dumps({'id': asked['id'], 'result': {}}), flush=True)
+    if asked['method'] == 'account/rateLimits/read':
+        %s
+"""
+
+
+def capacity(meter):
+    try:
+        rt._capacity(rt.Setup(repo=ROOT, in_force=delegation.IN_FORCE, main=None, now=lambda: datetime.now(timezone.utc),
+                              meter=meter, python=None))
+    except rt.Refused as exc:
+        return exc.reasons
+    return []
+
+
+@pytest.mark.parametrize('minutes, reasons', [(0, []), (-6, ['capacity_unknown']), (1, ['capacity_unknown'])])
+def test_a_reading_is_as_old_as_its_own_end_and_never_from_the_future(tmp_path, monkeypatch, minutes, reasons):
+    monkeypatch.setenv('AGENTOS_EVAL_HOME', str(tmp_path))
+
+    def meter():
+        time.sleep(0.05)
+        return {'read_at': datetime.now(timezone.utc) + timedelta(minutes=minutes),
+                'windows': [{'minutes': 10080, 'used_percent': 1, 'resets_at': None}]}
+    assert capacity(meter) == reasons
+
+
+@pytest.mark.parametrize('answer, reasons', [
+    # One weekly window, as on this machine, and two windows, as on other plans.
+    ({'primary': (10080, 40)}, []), ({'primary': (10080, 85)}, ['live_reserve_10080_minutes']),
+    ({'primary': (300, 10), 'secondary': (10080, 20)}, []), ({'primary': (300, 81), 'secondary': (10080, 20)}, ['live_reserve_300_minutes']),
+    ({'primary': (300, 10), 'secondary': (10080, 99)}, ['live_reserve_10080_minutes']),
+    # A limit the provider names holds at any percentage, also after the time it would reset.
+    *[({'primary': (10080, 1), **said}, ['live_reserve_10080_minutes']) for said in (
+        {'rateLimitReachedType': 'workspace_member_usage_limit_reached'}, {'spendControlReached': True}, {'ordinaryUsageAllowed': False})],
+    # Nothing readable is not free capacity: signed out, an older CLI, a silent or a broken one, a renamed field.
+    ('error', ['capacity_unknown']), ('silent', ['capacity_unknown']), ('closed', ['capacity_unknown']),
+    ('far', ['capacity_unknown']), ('wrapped', ['capacity_unknown']),
+    ('garbled', ['capacity_unknown']), ('renamed', ['capacity_unknown']), ('no window', ['capacity_unknown'])])
+def test_the_account_is_asked_for_its_use_now(tmp_path, monkeypatch, answer, reasons):
+    """#2094: a session file told of another day; a live Still that writes none left the tick without a reading."""
+    monkeypatch.setenv('AGENTOS_EVAL_HOME', str(tmp_path))
+    if isinstance(answer, dict):
+        limits = {name: {'usedPercent': said[1], 'windowDurationMins': said[0], 'resetsAt': int(time.time()) + 9000}
+                  if isinstance(said, tuple) else said for name, said in answer.items()}
+        if len(answer) == 2 and 'primary' in answer and 'secondary' not in answer:
+            limits['primary']['resetsAt'] = 1
+    else:
+        limits = {'renamed': {'primary': {'used': 1}}, 'far': {'primary': {'usedPercent': 1, 'resetsAt': 10 ** 20}}}.get(answer, {})
+    allowed = limits.pop('ordinaryUsageAllowed', True)
+    reply = {'error': "print(json.dumps({'id': 2, 'error': {'code': -32601}}), flush=True)", 'silent': 'time.sleep(60)',
+             'closed': 'sys.exit(1)', 'garbled': "print('{', flush=True)",
+             'wrapped': "import subprocess; subprocess.run([sys.executable, '-c', 'import time; time.sleep(30)'])"}.get(
+                 str(answer), f"print(json.dumps({{'id': 2, 'result': {{'rateLimits': {limits!r}, 'ordinaryUsageAllowed': {allowed}}}}}), flush=True)")
+    server = tmp_path / 'server.py'
+    server.write_text(APP_SERVER % reply)
+    begun = time.monotonic()
+    # Through the callback, as a tick asks: the reading ends after the check has begun.
+    assert capacity(lambda: rt._codex_meter((sys.executable, str(server)), seconds=2)) == reasons
+    assert time.monotonic() - begun < 15        # also when the process that holds the pipe is a child of the command
+    assert rt._codex_meter((str(tmp_path / 'missing'),)) is None
+
+
+def test_a_limit_the_provider_names_keeps_its_reset(tmp_path, monkeypatch):
+    monkeypatch.setenv('AGENTOS_EVAL_HOME', str(tmp_path))
+    at, server = int(time.time()) + 9000, tmp_path / 'server.py'
+    limits = {'primary': {'usedPercent': 99, 'windowDurationMins': 10080, 'resetsAt': at}, 'rateLimitReachedType': 'x'}
+    server.write_text(APP_SERVER % f"print(json.dumps({{'id': 2, 'result': {{'rateLimits': {limits!r}}}}}), flush=True)")
+    rt._record_limit(rt.Setup(repo=ROOT, in_force=delegation.IN_FORCE, main=None, now=lambda: datetime.now(timezone.utc),
+                              meter=lambda: rt._codex_meter((sys.executable, str(server))), python=None), 'one')
+    assert datetime.fromisoformat(json.loads((rt._home() / 'limit.json').read_text())['resets_at']).timestamp() == at
+
+
 def test_an_unchanged_failure_is_not_retried(bench):
     path = bench.write(bench.text())
     bench.mode('lie')
@@ -1132,6 +1232,142 @@ def test_the_supervisor_leaves_no_process_behind_even_in_another_session(how):
     code = done.wait(40)
     assert {'time': code == 124, 'caller': code == 125, 'terminate': code != 0, 'ended': code == 0}[how]
     wait_for(lambda: not alive(grandchild), 5)
+
+
+#: Each ends in a sleeping process whose parent is already gone. ``{0}`` starts the sleeper, which writes its pid.
+SLEEPER = "import os, sys, time; open(sys.argv[1], 'w').write(str(os.getpid())); time.sleep(600)"
+ESCAPES = {
+    'the command itself exits at once': "subprocess.Popen(sleeper, start_new_session=True{env})",
+    'double fork': "os.fork() or (os.fork() and os._exit(0)) or os.execve(sleeper[0], sleeper, env)",
+    'double fork into a new session': "os.fork() or os.setsid() or (os.fork() and os._exit(0)) or os.execve(sleeper[0], sleeper, env)",
+    'a parent that exits while the command goes on':
+        "os.fork() and (os.wait(), time.sleep(3)) or os.setsid() or (os.fork() and os._exit(0)) or os.execve(sleeper[0], sleeper, env)",
+}
+
+
+def escape(tmp_path, how, *, clear=False, session=False, extra=()):
+    """Run one escaping command under the supervisor; returns its exit code and the sleeper's pid."""
+    body = ESCAPES[how].replace('{env}', ', env=env')
+    code = (f'import os, subprocess, sys, time\nsleeper = [sys.executable, "-c", {SLEEPER!r}, sys.argv[1]]\n'
+            f'env = {"{}" if clear else "dict(os.environ)"}\ntime.sleep(0.3)\n{body}\n')
+    done = subprocess.Popen([sys.executable, bounded_run.__file__, *extra, '60', '--', sys.executable, '-c', code,
+                             str(tmp_path / 'pid')], stdin=subprocess.PIPE, start_new_session=session)
+    code = done.wait(60)
+    return code, int((tmp_path / 'pid').read_text() or 0) if (tmp_path / 'pid').exists() else None
+
+
+@pytest.mark.parametrize('how', ESCAPES)
+def test_a_child_that_lost_its_parent_between_two_looks_is_still_stopped(tmp_path, how):
+    code, sleeper = escape(tmp_path, how)
+    try:
+        assert code == 0 and (sleeper is None or not alive(sleeper))
+        time.sleep(1)       # a sleeper that had not written its pid yet would do it now
+        assert sleeper or not (tmp_path / 'pid').exists()
+    finally:
+        put_away(tmp_path)
+
+
+def put_away(tmp_path):
+    text = (tmp_path / 'pid').read_text() if (tmp_path / 'pid').exists() else ''
+    if text and alive(int(text)):
+        os.kill(int(text), signal.SIGKILL)
+
+
+@pytest.mark.parametrize('how,session,found', [
+    ('the command itself exits at once', False, True),             # by the id of its parent, which was seen
+    ('double fork', True, True),                                   # by the session this run has for itself
+    ('double fork into a new session', True, not bounded_run.MAC),
+    ('a parent that exits while the command goes on', True, not bounded_run.MAC)])
+def test_an_orphan_that_cleared_its_environment_is_stopped_or_reported(tmp_path, untraceable, how, session, found):
+    """Linux takes in every orphan. macOS cannot place the last two, and says so instead of ending quietly."""
+    left = tmp_path / 'left'
+    try:
+        code, sleeper = escape(tmp_path, how, clear=True, session=session, extra=('--left', str(left)))
+        assert code == 0 and sleeper
+        assert alive(sleeper) is not found
+        assert left.read_text().split() == ['stopped' if found else 'unplaced', 'done']
+    finally:
+        put_away(tmp_path)
+
+
+def test_a_command_that_leaves_nothing_behind_reports_nothing(tmp_path):
+    left = tmp_path / 'left'
+    command = [sys.executable, '-c', 'import subprocess; subprocess.Popen(["/bin/sleep", "0.5"])']     # a helper that soon ends
+    done = subprocess.Popen([sys.executable, bounded_run.__file__, '--left', str(left), '60', '--', *command], stdin=subprocess.PIPE)
+    assert done.wait(60) == 0
+    assert left.read_text() == 'done\n'
+
+
+def test_a_report_that_cannot_be_written_does_not_skip_the_clean_up(tmp_path):
+    try:
+        code, sleeper = escape(tmp_path, 'the command itself exits at once', extra=('--left', str(tmp_path / 'no/folder')))
+        assert code != 0 and sleeper and not alive(sleeper)
+    finally:
+        put_away(tmp_path)
+
+
+def test_one_failed_look_does_not_end_a_run_and_no_look_ends_the_clean_up(monkeypatch):
+    family, looks = bounded_run.Family(), []
+
+    def update():
+        looks.append(1)
+        if len(looks) < 3:
+            raise RuntimeError
+        return []
+    monkeypatch.setattr(family, 'update', update)
+    bounded_run._try(family.update)
+    assert family._look() == [] and len(looks) == 4       # one failure, then two looks that agree
+
+
+@pytest.mark.skipif(not bounded_run.MAC, reason='Linux takes in its own orphans only')
+def test_an_orphan_of_an_older_program_is_neither_stopped_nor_reported(tmp_path, untraceable):
+    """Something else on this machine lets go of a process while a run is going on."""
+    other = subprocess.Popen([sys.executable, '-c', 'import os, sys, time; time.sleep(2); pid = os.fork()\n'
+                              'if pid: open(sys.argv[1], "w").write(str(pid)); os._exit(0)\ntime.sleep(600)', str(tmp_path / 'pid')],
+                             env={}, start_new_session=True)
+    time.sleep(0.5)
+    try:
+        run = subprocess.Popen([sys.executable, bounded_run.__file__, '--left', str(tmp_path / 'left'), '60', '--', '/bin/sleep', '4'],
+                               stdin=subprocess.PIPE)
+        assert run.wait(60) == 0
+        assert alive(int((tmp_path / 'pid').read_text())) and (tmp_path / 'left').read_text() == 'done\n'
+    finally:
+        other.wait()
+        put_away(tmp_path)
+
+
+def test_what_outlived_its_runner_leaves_the_cost_at_the_reservation(bench):
+    bench.mode('leaves')
+    assert bench.tick(bench.write(bench.text()))['attempt'] == 'done'
+    attempt = bench.state()['attempts'][0]
+    assert attempt['used']['worker_runs'] == 3 and attempt['unobserved'] == ['worker_runs', 'model_calls']
+    assert attempt['at_least'] == {'worker_runs': 3} and bench.state()['state'] == 'open'
+    assert not alive(int((bench.home / 'left').read_text()))
+
+
+def test_a_count_that_is_only_a_floor_is_never_lowered():
+    text, twin = ({'kind': kind, 'reserved': needs(5, 5)} for kind in ('arm', 'twin'))
+    rt._settle(text, {'worker_runs': 9}, 1, floor=True)
+    rt._settle(twin, {'worker_runs': 9}, 1, floor=True)
+    assert text['used']['worker_runs'] == 9 and twin['used']['worker_runs'] is None and twin['at_least'] == {'worker_runs': 9}
+
+
+@pytest.mark.parametrize('report', ['unplaced\ndone\n', 'stopped\n', None])
+def test_an_unplaced_process_or_an_unfinished_clean_up_blocks_the_experiment_until_somebody_looked(bench, monkeypatch, report):
+    path, collect = bench.write(bench.text()), rt._collect
+
+    def reported(setup, state, attempt, **found):
+        file = rt._marker(state, attempt).with_suffix('.left')
+        file.write_text(report) if report else file.unlink()
+        collect(setup, state, attempt, **found)
+    monkeypatch.setattr(rt, '_collect', reported)
+    result = bench.tick(path)
+    monkeypatch.setattr(rt, '_collect', collect)
+    assert result['attempt'] == 'done' and 'may still run' in result['notice']
+    assert 'worker_runs' in bench.state()['attempts'][0]['unobserved']
+    refused(bench, path, 'blocked: current: a process that may have come from it may still run')
+    rt.resume(bench.setup(), 'session', 'nothing of it runs any more', bench.state()['id'])
+    assert bench.tick(path)['step'] == 'general'
 
 
 def test_this_change_installs_no_schedule():

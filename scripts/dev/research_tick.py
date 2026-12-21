@@ -35,26 +35,27 @@ The base is the reviewed commit the tick ran from when it selected the experimen
 clone of an exact commit. State is one JSON checkpoint per experiment under ``$AGENTOS_EVAL_HOME/research-ticks/``.
 """
 import argparse
-from contextlib import closing, contextmanager
+from contextlib import closing, contextmanager, suppress
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 import fcntl
-import importlib.util
 import json
 import math
 import os
 from pathlib import Path
 import re
 import shutil
+import signal
 import sqlite3
 import subprocess
 import sys
 from tempfile import NamedTemporaryFile, TemporaryDirectory
+import threading
 import time
 from typing import Callable
 import xml.etree.ElementTree as ElementTree
 
-from . import research_delegation as delegation
+from . import bounded_run, research_delegation as delegation
 from .delivery import DeliveryError, DeliveryPlan
 
 ROOT = delegation.ROOT
@@ -86,7 +87,7 @@ SWEEP_FLAGS = {'--worker', '--worker-model', '--worker-effort', '--engine-transp
                '--scenarios', '--judge', '--judge-seed', '--max-judge-calls', '--turn-timeout', '--judgment-timeout'}
 #: Percent of each Codex plan window left to the live Still, by window length in minutes (the lane rule: 80 % and 85 %).
 LIVE_RESERVE = {300: 20, 10080: 15}
-METER_MAX_AGE = timedelta(days=1)
+METER_MAX_AGE = timedelta(minutes=5)
 RECHECK_SECONDS = 300
 #: A step cut off by a crash runs again once by itself; after that somebody has to say what changed.
 MAX_CRASHES = 2
@@ -316,16 +317,21 @@ def usage(program):
     return total
 
 
-def _settle(attempt, observed, minutes):
+def _settle(attempt, observed, minutes, floor=False):
     """Replace a reservation by what was observed. What was not observed keeps the worst case and is named.
 
     A twin replay is the one runner nothing holds to its reserved worker runs, so there an unseen number is unknown.
+    With ``floor`` the runs and calls observed are only the least that were made.
     """
     observed = {'api_usd': 0, 'wall_clock_minutes': minutes, **observed}
     if attempt['kind'] not in SPENDS:
         observed.update(worker_runs=0, model_calls=0)
+    elif floor:
+        attempt['at_least'] = {key: observed.pop(key) for key in ('worker_runs', 'model_calls') if observed.get(key) is not None}
     attempt['unobserved'] = [key for key in KEYS if observed.get(key) is None]
     attempt['used'] = {key: attempt['reserved'][key] if key in attempt['unobserved'] else observed[key] for key in KEYS}
+    for key, least in attempt.get('at_least', {}).items():
+        attempt['used'][key] = max(attempt['used'][key], least)
     if attempt['kind'] == 'twin' and 'worker_runs' in attempt['unobserved']:
         attempt['used']['worker_runs'] = None
 
@@ -355,7 +361,7 @@ def _capacity(setup):
             raise Refused('subscription_limit_reset_unknown')
         if now < datetime.fromisoformat(limit['resets_at']):
             raise Refused('subscription_limit_until ' + limit['resets_at'])
-    meter = setup.meter()
+    meter, now = setup.meter(), setup.now()     # in this order: a reading takes time and is stamped when it ends
     if not meter or not meter['windows'] or not timedelta(0) <= now - meter['read_at'] <= METER_MAX_AGE:
         raise Refused('capacity_unknown')
     for window in meter['windows']:
@@ -459,7 +465,8 @@ def _environment(clone):
     env = {key: value for key, value in os.environ.items()
            if not re.search(r'API_?KEY|TOKEN|SECRET|PASSWORD', key, re.I) and not key.startswith('AGENTOS_')}
     return {**env, 'AGENTOS_EVAL_HOME': str(eval_home()), 'PYTHONPATH': os.pathsep.join(
-        (str(clone / 'src'), str(clone / 'evals'), str(clone))), 'PYTHONDONTWRITEBYTECODE': '1'}
+        (str(clone / 'src'), str(clone / 'evals'), str(clone))), 'PYTHONDONTWRITEBYTECODE': '1',
+        bounded_run.RUN_PREFIX + 'TICK': '1'}
 
 
 def _artifact(state, step, number):
@@ -630,7 +637,11 @@ def _collect(setup, state, attempt, *, ended, minutes=None):
     observed = dict(evidence['observed']) if evidence and not evidence['wrong'] else {}
     if step['kind'] == 'twin':
         observed['worker_runs'] = _twin_jobs(artifact)
-    _settle(attempt, observed, minutes)
+    left = _marker(state, attempt).with_suffix('.left')
+    left = set(left.read_text().split()) if left.exists() else set()
+    loose = 'done' not in left or 'unplaced' in left        # something of it may still run
+    # What ran on after the runner had counted makes its count the least it cost. A twin is counted after the clean-up.
+    _settle(attempt, observed, minutes, floor=loose or 'stopped' in left and step['kind'] != 'twin')
     attempt['ended_at'] = setup.now().isoformat()
     text = log.read_text(encoding='utf-8', errors='replace') if log.is_file() else ''
     if evidence and not evidence['wrong']:
@@ -648,6 +659,9 @@ def _collect(setup, state, attempt, *, ended, minutes=None):
         why = 'evidence does not match: ' + ', '.join(evidence['wrong']) if evidence else 'the runner recorded no result'
         attempt.update(state='failed', reason=ended if ended == 'time_limit' else why)
         state.update(state='blocked', reason=f'{step["id"]}: {attempt["reason"]}')
+    if loose:
+        # It may still spend, so nothing else of this experiment starts until somebody has looked.
+        state.update(state='blocked', reason=f'{step["id"]}: a process that may have come from it may still run')
     _save(state)
 
 
@@ -704,7 +718,7 @@ def _attempt(setup, state, step, lock):
     marker, begun, ended = _marker(state, attempt), None, None
     checked = time.monotonic()
     here = [sys.executable, str(Path(__file__).with_name('bounded_run.py'))]
-    inner = [*here, '--started', str(marker), str(seconds), '--', *command]
+    inner = [*here, '--started', str(marker), '--left', str(marker.with_suffix('.left')), str(seconds), '--', *command]
     longest = min(seconds + QUEUE_SECONDS, max(0.0, left.total_seconds()))
     with (folder / f'attempt-{number}.log').open('w') as log:
         child = subprocess.Popen(
@@ -978,12 +992,12 @@ def _take(setup, scope, state, lock):
 
 def _after(setup, state, attempt, did):
     result = {'did': did, 'step': attempt['step'], 'attempt': attempt['state'], 'notice': None}
-    if attempt['state'] == 'done' and _next(state) is None:
-        return {**result, **_decide(setup, state), 'did': did}
-    if attempt['state'] != 'done':
+    if state['state'] == 'blocked':
+        result.update(reasons=[attempt['reason'] or state['reason']], notice=f'{state["id"]} is blocked: {state["reason"]}')
+    elif attempt['state'] != 'done':
         result['reasons'] = [attempt['reason']]
-        if state['state'] == 'blocked':
-            result['notice'] = f'{state["id"]} is blocked: {state["reason"]}'
+    elif _next(state) is None:
+        return {**result, **_decide(setup, state), 'did': did}
     return result
 
 
@@ -1154,7 +1168,8 @@ def settle(setup, ident, worker_runs, note):
         state, settled = _checkpoint(ident), 0
         for attempt in state['attempts']:
             if attempt['used'] and attempt['used']['worker_runs'] is None:
-                _need(worker_runs >= attempt['reserved']['worker_runs'], 'An unseen number is not less than its reservation')
+                least = max(attempt['reserved']['worker_runs'], attempt.get('at_least', {}).get('worker_runs', 0))
+                _need(worker_runs >= least, 'An unseen number is not less than its reservation or what was seen')
                 attempt['used']['worker_runs'], attempt['stated'] = worker_runs, note
                 settled += 1
         _need(settled, f'{ident} has no unknown worker runs')
@@ -1212,26 +1227,54 @@ def _reviewed_main():
     return text, _git(ROOT, 'rev-parse', 'FETCH_HEAD')
 
 
-def _codex_meter():
-    """The account-wide reading the parallel-lanes skill already takes from Codex's own session files."""
-    source = MACHINE / 'codex_usage.py'
-    if not source.is_file():
-        return None
-    module_spec = importlib.util.spec_from_file_location('codex_usage', source)
-    module = importlib.util.module_from_spec(module_spec)
-    module_spec.loader.exec_module(module)
-    limits, read_at = module.latest_snapshot()
-    if not limits:
+def _codex_meter(command=('codex', 'app-server'), seconds=30):
+    """The account's use now, asked of the official CLI without a model call; ``None`` when it does not answer."""
+    try:
+        process = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True,
+                                   start_new_session=True)
+    except OSError:
         return None
 
-    def moment(value):
-        return datetime.fromtimestamp(value, timezone.utc) if value else None
-    windows = [limits[key] for key in ('primary', 'secondary') if limits.get(key)]
-    if any(type(window.get('used_percent')) not in (int, float) for window in windows):
+    def end():
+        with suppress(ProcessLookupError, PermissionError):
+            os.killpg(process.pid, signal.SIGKILL)      # the CLI may be a wrapper around the process that answers
+    watchdog = threading.Timer(seconds, end)
+    watchdog.start()
+    try:
+        def ask(ident, method, params):
+            process.stdin.write(json.dumps({'id': ident, 'method': method, 'params': params}) + '\n')
+            process.stdin.flush()
+            for line in process.stdout:     # notifications come between the answers
+                answer = json.loads(line)
+                if answer.get('id') == ident:
+                    return answer['result']
+            raise ValueError('no answer')
+        ask(1, 'initialize', {'clientInfo': {'name': 'still_research_tick', 'version': '1'}})
+        process.stdin.write('{"method": "initialized"}\n')
+        account = ask(2, 'account/rateLimits/read', None)
+        limits = account['rateLimits']
+        # The provider's own word that a limit holds counts before any percentage or reset time.
+        held = account.get('ordinaryUsageAllowed') is False or limits.get('rateLimitReachedType') or limits.get('spendControlReached')
+        windows = [limits[key] for key in ('primary', 'secondary') if limits.get(key)]
+        if any(type(window['usedPercent']) not in (int, float) for window in windows):
+            return None
+        now = datetime.now(timezone.utc)
+
+        def reset(window):
+            at = datetime.fromtimestamp(window['resetsAt'], timezone.utc) if window.get('resetsAt') else None
+            return None if held and at and at <= now else at     # a limit that still holds has not reset
+        return {'read_at': now, 'windows': [
+            {'minutes': window.get('windowDurationMins'), 'used_percent': 100 if held else window['usedPercent'],
+             'resets_at': reset(window)} for window in windows]}
+    except (ArithmeticError, OSError, ValueError, KeyError, TypeError, AttributeError):
         return None
-    return {'read_at': moment(read_at), 'windows': [
-        {'minutes': window.get('window_minutes'), 'used_percent': window['used_percent'],
-         'resets_at': moment(window.get('resets_at'))} for window in windows]}
+    finally:
+        watchdog.cancel()
+        end()
+        process.wait()
+        process.stdout.close()
+        with suppress(OSError):
+            process.stdin.close()
 
 
 def real_setup():

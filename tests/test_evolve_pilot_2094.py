@@ -17,7 +17,8 @@ import test_research_tick_2092 as ticks  # noqa: E402
 from agentos_eval import application as app, experiment, intake  # noqa: E402
 from agentos_eval.arm_compare import text_digest  # noqa: E402
 
-template, tick_bench = ticks.template, ticks.bench
+# ``alone``: a test elsewhere that leaves an unplaceable process would block these runs too (#2100).
+template, tick_bench, alone = ticks.template, ticks.bench, ticks.alone
 DEV, HELD_OUT, TARGET, CODE = ticks.CASE, stages.HELD_OUT, ticks.TARGET, ticks.CODE
 BASE, BETTER, WORSE = ticks.BASE, ticks.BETTER, ticks.WORSE
 
