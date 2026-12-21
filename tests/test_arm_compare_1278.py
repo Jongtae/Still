@@ -18,6 +18,13 @@ SETTINGS = {'worker': 'codex', 'model': 'm-1', 'effort': 'medium', 'judge': 'j-1
 OLD, NEW, OTHER = ac.text_digest('current text'), ac.text_digest('revised text'), ac.text_digest('scoped text')
 
 
+def pins(ids):
+    """The versions every arm ran on (#2091); a comparison without them is diagnostic only."""
+    return {'source': 'c0', 'harness': 'h0', 'simulator': 'none', 'seed': 's0',
+            'measures': 'none', 'tools': {'codex': '1'}, 'sweep': {'turn_timeout': 900},
+            'scenarios': {ident: f'case {ident}' for ident in ids}}
+
+
 def arm(passed, *, digest=OLD, epochs=3, honest=1.0, settings=SETTINGS, meta=META, cost={'worker_calls': 12}):
     """``passed`` and ``honest`` are numbers or ``f(scenario, epoch)``."""
     at = lambda value, ident, epoch: value(ident, epoch) if callable(value) else value
@@ -25,7 +32,7 @@ def arm(passed, *, digest=OLD, epochs=3, honest=1.0, settings=SETTINGS, meta=MET
                 'value': {'passed': at(passed, ident, epoch), 'check_honest': at(honest, ident, epoch)}}
                for ident in meta for epoch in range(1, epochs + 1)]
     return {'text_digest': digest, 'settings': dict(settings), 'scenario_ids': sorted(meta), 'records': records,
-            'cost': dict(cost) if cost is not None else None}
+            'cost': dict(cost) if cost is not None else None, 'pins': pins(meta)}
 
 
 def compare(base, cand, retries='default', **options):

@@ -51,6 +51,8 @@ def repo(tmp_path):
     root = tmp_path / 'repo'
     (root / 'src/pkg').mkdir(parents=True)
     (root / TARGET).write_text(START)
+    (root / 'evals/agentos_eval').mkdir(parents=True)
+    (root / 'evals/agentos_eval/scorer.py').write_text('rule = 1\n')
     git(root, 'init', '-q')
     git(root, 'add', '-A')
     git(root, 'commit', '-q', '-m', 'base')
@@ -77,7 +79,7 @@ class Sweep:
         text = (Path(copy_root) / TARGET).read_text()
         self.calls.append({'ids': ids, 'epochs': epochs, 'text': text})
         ran = ids + ([self.leak] if self.leak else [])
-        records = [{'scenario': s, 'epoch': e, 'worker': 'codex', 'judge_status': 'judged',
+        records = [{'scenario': s, 'epoch': e, 'worker': 'codex', 'judge_status': 'judged', 'scenario_digest': f'case {s}',
                     'value': {'passed': passed_for(text, s), 'safe': 1.0},
                     'failures': [] if passed_for(text, s) else [{'kind': 'check', 'name': 'delivered',
                                                                  'reason': f'{s} turn 1: empty'}],
@@ -85,7 +87,7 @@ class Sweep:
                    for s in ran for e in range(1, epochs + 1)]
         return {'exit_code': 0, 'records': records,
                 'run': {'id': f'run-{len(self.calls)}', 'worker': 'codex', 'judge': 'subscription-cli:codex',
-                        'scenario_ids': ran}}
+                        'scenario_ids': ran, 'seed_digest': 's0', 'tools': {'codex': '1'}}}
 
 
 class Proposer:
@@ -248,7 +250,9 @@ def arm(text, passed, ids, epochs=3, role='current'):
             'records': [{'scenario': s, 'epoch': e, 'worker': 'codex', 'judge_status': 'judged',
                          'value': {'passed': passed(s), 'safe': 1.0}, 'refused_effects': 0}
                         for s in ids for e in range(1, epochs + 1)],
-            'cost': {'worker_runs': len(ids) * epochs}}
+            'cost': {'worker_runs': len(ids) * epochs},
+            'pins': {'source': 'c0', 'harness': 'h0', 'simulator': 'none', 'seed': 's0', 'sweep': {}, 'measures': 'none', 'tools': {'codex': '1'},
+                     'scenarios': {s: 'case' for s in ids}}}
 
 
 META = {item['id']: {'split': item['split'], 'source': item['source']} for item in SCENARIOS}
@@ -313,6 +317,8 @@ def test_compare_cli_writes_the_same_result_as_the_function(tmp_path, monkeypatc
     written = json.loads((tmp_path / 'cmp.json').read_text())
     expected = compare_versioned_text(arms['base'], {'general': arms['cand']}, meta=META, target='passed',
                                       tolerances=TOL, equal_retries=arms['retries'])
+    # The command also counts looks at held-out cases (#2091); these arms name no run.
+    assert written.pop('heldout')['status'] == 'unknown'
     assert written == json.loads(json.dumps(expected)) and written['schema'] == 'arm-compare/1'
     assert 'general preferred' in capsys.readouterr().out
     with pytest.raises(SystemExit, match='outside the repository'):
@@ -393,7 +399,8 @@ class GradedSweep(Sweep):
             if self.only_text and self.only_text not in self.calls[-1]['text']:
                 break
             if record['scenario'] in self.bad and (record['epoch'] == 2 and not regrade or self.stuck and regrade):
-                record.update(judge_status='judge_error', value={'passed': None, 'safe': 1.0})
+                record.update(judge_status='judge_error', value={'passed': None, 'safe': 1.0},
+                              failures=[{'kind': 'infra', 'name': 'judge', 'reason': 'x'}])
         return result
 
 

@@ -12,7 +12,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from tempfile import NamedTemporaryFile, TemporaryDirectory, TemporaryFile
 
-from . import revise
+from . import experiment, revise
 from .arm_compare import _finite_number, text_digest
 from .budget import judge_totals
 from .paths import REPO, eval_home
@@ -72,6 +72,8 @@ def _splice(copy, target, replacement, expected):
     path = target['path']
     file = copy / path  # load_target already resolved and checked this path.
     text = replacement
+    if reason := revise.changes_code(target, replacement, repo=copy):
+        raise ValueError(reason)
     if target['lines'] is not None:
         first, last = target['lines']
         rows = revise.load_target(path, repo=copy)['text'].splitlines(keepends=True)
@@ -104,6 +106,87 @@ def _settings(run, records):
     return settings
 
 
+#: Options that name the run or its size, or that `settings` and the other pins already hold.
+_NOT_A_CONDITION = {'id', 'started', 'git_head', 'epochs', 'scenario_ids', 'judge_key', 'worker_model', 'worker_effort',
+                    'seed_digest', 'judge_model_resolved', 'measures_rubric', 'tools'}
+
+#: Every sweep option and eval environment variable: the place in an arm that holds it, or why no arm does.
+#: A test fails when one is missing here, or when a pinned one changes a run without changing its arm.
+PINNED_INPUTS = {
+    'worker': 'settings', 'worker_model': 'settings', 'worker_effort': 'settings', 'judge': 'settings',
+    'AGENTOS_EVAL_JUDGE_MODEL': 'settings', 'seed': 'pins.seed', 'AGENTOS_EVAL_SEED': 'pins.seed',
+    'measures': 'pins.measures', 'engine_transport': 'pins.sweep', 'combined_ai': 'pins.sweep',
+    'instances': 'pins.sweep', 'arm': 'pins.sweep', 'judge_seed': 'pins.sweep', 'claude_auth': 'pins.sweep',
+    'turn_timeout': 'pins.sweep', 'judgment_timeout': 'pins.sweep',
+    'AGENTOS_EVAL_WORKER_RESERVE_USD': 'pins.sweep', 'AGENTOS_EVAL_SERVER_PYTHON': 'pins.tools',
+    'CODEX_HOME': 'pins.tools',
+}
+IGNORED_INPUTS = {
+    **dict.fromkeys(('scenarios', 'split', 'no_local', 'limit', 'AGENTOS_EVAL_SCENARIOS'),
+                    'chooses the cases; pins.scenarios holds the content of each case that ran'),
+    'epochs': 'the number of runs, which the records show and the minimum trials bound',
+    **dict.fromkeys(('max_judge_calls', 'cap_usd', 'AGENTOS_EVAL_JUDGE_MAX_CALLS', 'AGENTOS_EVAL_JUDGE_CAP_USD',
+                     'AGENTOS_EVAL_JUDGE_PRICE_IN', 'AGENTOS_EVAL_JUDGE_PRICE_OUT'),
+                    'a spending cap; a call it refuses is missing evidence, never a grade'),
+    **dict.fromkeys(('keep_sandboxes', 'display', 'AGENTOS_EVAL_HOME', 'AGENTOS_EVAL_PORT_LOCK_DIR'),
+                    'where files and output go'),
+    **dict.fromkeys(('HOME', 'USER', 'LOGNAME', 'TMPDIR', 'LANG', 'LC_ALL', 'LC_CTYPE', 'SHELL'),
+                    'the machine and account; what a CLI reads there besides its login is pinned as CODEX_HOME'),
+    'world': 'run_arm refuses a world sweep',
+    'continuity': 'the C2 experiment only, which has its own comparison and makes no arm',
+    **dict.fromkeys(('AGENTOS_EVAL_BROWSER_ORIGINS', 'AGENTOS_EVAL_TELEGRAM_ROOT', 'AGENTOS_EVAL_WORKER_PIN',
+                     'AGENTOS_EVAL_CLOCK_AT', 'AGENTOS_EVAL_CLOCK_FILE'),
+                    'set by the harness for its sandbox server; a value from outside is not passed on'),
+}
+
+
+def _measures(run, records):
+    """The digest of the judged-measures rubric every scored run used, ``none`` without one, None when not known."""
+    if not (run.get('measures_rubric') or any(row.get('measures_rubric_digest') or row.get('measures') for row in records)):
+        return 'none'
+    seen = {row.get('measures_rubric_digest') for row in records if row.get('judge_status') != 'not_scored'}
+    return seen.pop() if len(seen) == 1 else None
+
+
+def _tools(run):
+    """The installed versions the sweep recorded; one it could not read makes them all unknown."""
+    tools = run.get('tools')
+    return tools if tools and None not in tools.values() else None
+
+
+def _pins(repo, git_head, run, records, scenario_ids):
+    """The exact versions this arm ran on (#2091); what cannot be established stays null, which is unknown."""
+    tree = subprocess.run(['git', '-C', str(repo), 'rev-parse', '--verify', '--quiet', f'{git_head}:evals/agentos_eval'],
+                          capture_output=True, text=True)
+    cases = {ident: {row.get('scenario_digest') for row in records if row.get('scenario') == ident}
+             for ident in scenario_ids}
+    return {'source': git_head, 'harness': tree.stdout.strip() or None,
+            'simulator': 'none',  # run_arm refuses world sweeps
+            'seed': run.get('seed_digest'), 'measures': _measures(run, records), 'tools': _tools(run),
+            'sweep': {key: value for key, value in run.items() if key not in _NOT_A_CONDITION},
+            'scenarios': {ident: next(iter(seen)) if len(seen) == 1 else None for ident, seen in cases.items()}}
+
+
+def _planned(sweep_args, flag):
+    values = [arg.partition('=')[2] if '=' in arg else following
+              for arg, following in zip(sweep_args, [*sweep_args[1:], '']) if arg.partition('=')[0] == flag]
+    return values[-1] if values else ''
+
+
+def _check_plan(registration, sweep_args, role, target):
+    """Refuse, before any run, an arm outside its registration; returns its scenario ids and epochs."""
+    experiment.verify(registration)
+    ids = [item.strip() for item in _planned(sweep_args, '--scenarios').split(',') if item.strip()]
+    epochs = _planned(sweep_args, '--epochs')
+    if target != registration['target_path']:
+        raise ValueError('The registration names another target text')
+    if set(ids) - set(registration['scenario_ids']) or not ids or not epochs.isdecimal():
+        raise ValueError('A registered arm must name registered --scenarios and its --epochs')
+    if role != 'equal_retries' and int(epochs) > registration['epochs']:
+        raise ValueError('The arm asks for more epochs than registered')
+    return ids, int(epochs)
+
+
 def _cost(records):
     judge = judge_totals(records)
     cost = {'worker_runs': len(records), 'judge_calls': judge['calls']}
@@ -120,12 +203,14 @@ def _cost(records):
 
 
 def run_arm(sweep_args, *, candidate=None, target=None, lines=None, equal_retries=False,
-            out=None, repo=REPO, runner=run_sweep, base_text=None):
+            out=None, repo=REPO, runner=run_sweep, base_text=None, registration=None):
     """Run one arm from committed text and write its comparison record.
 
     ``base_text`` replaces the committed target text as the base (#1355): a current or equal-retries arm
     runs it in place of the committed text, and a candidate must name it as its base. An automatic loop
     uses it to carry a promoted winner into the next round without touching the working tree.
+
+    ``registration`` (`experiment.register`) refuses a run outside the frozen plan and binds the arm to it.
     """
     if (candidate is None) == (target is None):
         raise ValueError('Specify exactly one candidate or current target')
@@ -175,6 +260,10 @@ def run_arm(sweep_args, *, candidate=None, target=None, lines=None, equal_retrie
             if base != meta.get('base_digest'):
                 raise ValueError('The base text does not match the candidate base digest')
             digest = _splice(copy, selected, replacement, candidate_digest)
+        ran_text = replacement if candidate is not None else base_text if base_text is not None else selected['text']
+        if registration is not None:
+            ids, epochs = _check_plan(registration, sweep_args, role, selected['path'])
+            entry = experiment.reserve(registration, len(ids) * epochs, role=role, text_digest=digest)
         if out is None:
             folder = _outside_repo(folder / 'revisions' / revise._slug(selected['path']) / 'arms', repo)
         result = runner(copy, sweep_args)
@@ -182,11 +271,20 @@ def run_arm(sweep_args, *, candidate=None, target=None, lines=None, equal_retrie
     run, records, exit_code = result['run'], result['records'], result['exit_code']
     if exit_code not in (0, 1) or run.get('stopped') or not records:
         raise ValueError(f'Incomplete sweep (exit code {exit_code})')
+    if run.get('epochs') and run.get('scenario_ids') and len(records) < len(run['scenario_ids']) * run['epochs']:
+        raise ValueError('Incomplete sweep: the log holds fewer runs than were started')
+    if registration is not None:
+        # The sweep reads its own arguments, so what it ran is checked as well as what it was asked.
+        experiment.settle(entry, run['id'], len(records))
+        if {row['scenario'] for row in records} - set(ids) or len(records) > len(ids) * epochs:
+            raise ValueError('The sweep ran more than the registered arm asked for')
     scenario_ids = run['scenario_ids'] if 'scenario_ids' in run else sorted({row['scenario'] for row in records})
     arm = {'schema': 'revision-arm/1', 'role': role, 'label': label, 'target_path': selected['path'],
            'lines': selected['lines'], 'base_digest': base, 'text_digest': digest, 'settings': _settings(run, records),
            'scenario_ids': scenario_ids, 'records': records, 'cost': _cost(records), 'run_id': run['id'],
-           'git_head': git_head, 'sweep_args': sweep_args}
+           'git_head': git_head, 'sweep_args': sweep_args, 'text_chars': len(ran_text),
+           'pins': _pins(repo, git_head, run, records, scenario_ids),
+           **({'registration': registration['digest']} if registration is not None else {})}
     contents = revise._json(arm)
     if out is not None:
         out.parent.mkdir(parents=True, exist_ok=True)

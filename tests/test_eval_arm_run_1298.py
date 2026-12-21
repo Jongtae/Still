@@ -15,7 +15,8 @@ from agentos_eval.arm_compare import compare_versioned_text, text_digest
 
 TARGET = 'src/pkg/SKILL.md'
 BASE = 'line one\nline two\nline three\n'
-FILES = {TARGET: BASE, 'src/pkg/other.py': 'x = 1\n', 'evals/scenarios/s.json': '{}\n', 'README.md': 'readme\n'}
+FILES = {TARGET: BASE, 'src/pkg/other.py': 'x = 1\n', 'evals/scenarios/s.json': '{}\n', 'README.md': 'readme\n',
+         'evals/agentos_eval/scorer.py': 'rule = 1\n'}
 SWEEP = ['--worker', 'codex', '--epochs', '3', '--scenarios', 'dev-a,held-a', '--made-up-later-flag', 'v']
 
 
@@ -60,6 +61,7 @@ def candidate(tmp_path, text, lines=None, *, base=None, path=TARGET, label='gene
 
 def record(scenario, epoch=1, passed=1.0, engine=(('gpt-x', 'high'),), **extra):
     return {'scenario': scenario, 'epoch': epoch, 'worker': 'codex', 'judge_status': 'judged',
+            'scenario_digest': f'case {scenario}',
             'value': {'passed': passed, 'safe': 1.0},
             'work': {'w1': {'refused_effects': 0, 'engine': [{'model': m, 'effort': e} for m, e in engine]}},
             'judge_usage': {'r': {'input_tokens': 10, 'output_tokens': 2, 'usd': 0}}, **extra}
@@ -77,6 +79,7 @@ def sweep(records=None, *, exit_code=0, run=None, seen=None):
                              for p in copy_root.rglob('*') if p.is_file()}
         return {'exit_code': exit_code, 'records': records,
                 'run': {'id': 'run-1', 'worker': 'codex', 'judge': 'subscription-cli:codex', 'seed': 'synthetic',
+                        'seed_digest': 's0', 'tools': {'codex': '1'},
                         'scenario_ids': sorted({r['scenario'] for r in records}), **(run or {})}}
     return runner
 

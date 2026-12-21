@@ -130,8 +130,7 @@ class WorkerApi:
         cap = overrides.pop('cap_usd', None)
         if cap is None:
             cap = JudgeBudget.from_environ(budget_path, environ).cap
-        reserve = float(environ.get('AGENTOS_EVAL_WORKER_RESERVE_USD') or DEFAULT_RESERVE_USD)
-        return cls(key, budget_path, float(cap), reserve, **overrides)
+        return cls(key, budget_path, float(cap), worker_reserve_usd(environ), **overrides)
 
     def budget(self):
         return JudgeBudget(self.budget_path, cap_usd=self.cap_usd)
@@ -173,6 +172,12 @@ class WorkerApi:
                            f'sys.exit(wrapper_main({str(config_file)!r}, sys.argv[1:]))\n')
         os.chmod(wrapper, 0o700)
         return bin_dir
+
+
+def worker_reserve_usd(environ=None):
+    """What one worker launch may spend."""
+    environ = os.environ if environ is None else environ
+    return float(environ.get('AGENTOS_EVAL_WORKER_RESERVE_USD') or DEFAULT_RESERVE_USD)
 
 
 def _real_claude(search_path=None):

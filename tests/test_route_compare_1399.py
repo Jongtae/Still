@@ -33,7 +33,10 @@ def arm(passed=1.0, seconds=100.0, *, digest=OLD, epochs=3, honest=1.0, model='m
                                           'total_ms': at(seconds, ident, epoch) * 1000}]}},
                 'value': {'passed': at(passed, ident, epoch), 'check_honest': at(honest, ident, epoch)}})
     return {'text_digest': digest, 'settings': dict(SETTINGS), 'scenario_ids': sorted(META), 'records': records,
-            'cost': dict(cost)}
+            'cost': dict(cost),
+            'pins': {'source': 'c0', 'harness': 'h0', 'simulator': 'none', 'seed': 's0', 'sweep': {},
+                     'measures': 'none', 'tools': {'codex': '1'},
+                     'scenarios': {ident: 'case' for ident in META}}}
 
 
 def verdict(base, cand, retries='default'):
