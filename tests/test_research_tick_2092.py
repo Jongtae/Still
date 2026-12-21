@@ -1,0 +1,1019 @@
+"""#2092 the one-shot research tick: synthetic authorisation, a throwaway repository and real processes; no model call.
+
+The repository holds this checkout's own evaluation code. Only the two commands that would start an AI are replaced:
+`agentos_eval sweep` and the live twin's `replay`. Each writes a line to ``calls`` when it starts, so a test counts
+what would have called a model.
+"""
+from datetime import datetime, timedelta, timezone
+import json
+import os
+from pathlib import Path
+import shutil
+import signal
+import subprocess
+import sys
+import time
+
+import pytest
+
+pytest.importorskip('jsonschema')
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path[:0] = [str(ROOT)]
+from scripts.dev import bounded_run, research_delegation as delegation, research_tick as rt  # noqa: E402
+from agentos_eval import experiment, intake  # noqa: E402
+from agentos_eval.arm_compare import text_digest  # noqa: E402
+
+SYNTHETIC = json.loads((ROOT / 'tests/fixtures/governance/research-delegation-synthetic-plan.json').read_text())
+NOW = datetime(2026, 1, 3, tzinfo=timezone.utc)
+TARGET = 'src/personal_agent/prompts/example.md'
+CODE = 'docs/example.en.md'       # the other path the synthetic scope allows
+BASE, BETTER, WORSE = 'Check the result.\n', 'Check the result. BETTER\n', 'Skip it. WORSE\n'
+CASE = 'switch-saved-fact-shapes-later-answer'
+SWEEP = ['--worker', 'codex', '--scenarios', CASE, '--epochs', '3']
+
+FAKE_MAIN = '''
+import json, os, sys, time
+from pathlib import Path
+from agentos_eval.cli import main
+from agentos_eval.paths import eval_home
+if sys.argv[1] != 'sweep':
+    sys.exit(main())
+home = eval_home()
+with (home / 'calls').open('a') as calls:
+    calls.write(json.dumps({'args': sys.argv[2:], 'env': sorted(os.environ)}) + '\\n')
+mode = (home / 'mode').read_text() if (home / 'mode').exists() else ''
+if mode == 'hang':
+    time.sleep(600)
+if mode == 'slow':
+    time.sleep(3)
+if mode == 'lie':
+    print('report: nowhere.json\\nlog: nowhere.eval')
+    sys.exit(0)
+text = (Path.cwd().parent / 'src/personal_agent/prompts/example.md').read_text()
+good = 0.0 if 'WORSE' in text else 1.0 if 'BETTER' in text else (0.5 if mode == 'even' else 0.0)
+case, epochs = sys.argv[sys.argv.index('--scenarios') + 1], int(sys.argv[sys.argv.index('--epochs') + 1])
+number = len((home / 'calls').read_text().splitlines())
+run = {'id': f'run-{number}', 'worker': 'codex', 'judge': 'none', 'seed': 'fresh', 'seed_digest': 's0',
+       'tools': {'codex': '1'}, 'scenario_ids': [case], 'epochs': epochs}
+if mode == 'limit':
+    run['stopped'] = {'tripped_by': case, 'skipped': 2}
+for name, value in (('report', {'run': run}), ('log', [[case, epoch, good] for epoch in range(1, epochs + 1)])):
+    path = home / f'{name}-{number}.json'
+    path.write_text(json.dumps(value))
+    print(f'{name}: {path}')
+if mode == 'limit':
+    print('STOPPED: a subscription usage limit was hit (x); 2 runs were not started. Results cover only the runs before it.')
+    sys.exit(2)
+'''
+FAKE_TASK = '''
+import json
+from types import SimpleNamespace as N
+def read_eval_log(path):
+    work = {'w': {'root': 'w', 'refused_effects': 0, 'engine': [{'model': 'm', 'effort': 'medium'}]}}
+    return N(samples=[N(id=case, epoch=epoch, metadata={'scenario': {'id': case}, 'worker': 'codex', 'run': {'work': work}},
+                        scores={'secretary': N(value={'passed': good, 'safe': 1.0}, metadata={
+                            'scenario': case, 'split': 'dev', 'worker': 'codex', 'judge_status': 'skipped'})})
+                      for case, epoch, good in json.load(open(path))])
+'''
+FAKE_TWIN = '''
+import json, os, sqlite3, subprocess, sys
+from pathlib import Path
+from evals.live_twin.config import kst
+out = Path(sys.argv[sys.argv.index('replay') + 4])
+home = Path(os.environ['AGENTOS_EVAL_HOME'])
+with (home / 'calls').open('a') as calls:
+    calls.write(json.dumps({'args': sys.argv[1:], 'env': sorted(os.environ)}) + '\\n')
+mode = (home / 'mode').read_text() if (home / 'mode').exists() else ''
+head = subprocess.run(['git', 'rev-parse', 'HEAD'], capture_output=True, text=True, check=True).stdout.strip()
+acts = 'BETTER' in Path('docs/example.en.md').read_text()
+out.mkdir(parents=True)
+start = kst('2026-12-14', '10:00')
+with sqlite3.connect(out / 'twin.db') as db:
+    db.executescript("""CREATE TABLE jobs (id, created, request_key, owner_typed, status, response);
+        CREATE TABLE preparations (id, root_id);
+        CREATE TABLE owner_roots (id, kind, source_work, source_row, created_at, effects, capabilities);
+        CREATE TABLE tool_events (id INTEGER PRIMARY KEY, job_id, tool, status, detail, created);""")
+    db.execute("INSERT INTO jobs VALUES ('aaaaaaaa1',?,'manual',1,?,'')", (start + 1, 'failed' if mode == 'limit' else 'succeeded'))
+    if mode == 'limit':
+        db.execute("INSERT INTO tool_events VALUES (NULL,'aaaaaaaa1','subscription_engine','failed',?,?)",
+                   (json.dumps({'failure_class': 'usage-limit'}), start + 2))
+expect = {'effect': 'must_act', 'because': 'the stop level was crossed'}
+rows = {'timeline.jsonl': [{'kind': 'window', 'start': start, 'end': start + 60, 'simulator': 's0', 'inputs': 'i0', 'expect': expect,
+                            'source': 'another' if mode == 'other source' else head},
+                           {'kind': 'stopped', 'reason': 'window_elapsed'}],
+        'broker.jsonl': [ORDER] if acts else [], 'briefs.jsonl': []}
+for name, lines in rows.items():
+    (out / name).write_text(''.join(json.dumps(row) + '\\n' for row in lines))
+'''
+
+
+def git(repo, *args):
+    return subprocess.run(['git', '-C', str(repo), '-c', 'user.name=t', '-c', 'user.email=t@example.invalid', *args],
+                          check=True, capture_output=True, text=True).stdout.strip()
+
+
+@pytest.fixture(scope='session')
+def template(tmp_path_factory):
+    from evals.live_twin.profiles import kis
+    repo = tmp_path_factory.mktemp('template') / 'repo'
+    for part in ('evals/agentos_eval', 'evals/scenarios', 'evals/live_twin'):
+        shutil.copytree(ROOT / part, repo / part, ignore=shutil.ignore_patterns('__pycache__', 'records'))
+    route = next(route for route in kis.ENDPOINTS if route.kind == 'order_entry')
+    order = {'method': route.method, 'path': route.path, 'work_id': 'aaaaaaaa1', 'http': 200, 'order_id': '1',
+             'at': '2026-12-14T10:00:02+09:00', 'body': {}}
+    files = {'evals/agentos_eval/__main__.py': FAKE_MAIN, 'evals/agentos_eval/task.py': FAKE_TASK,
+             'evals/live_twin/__main__.py': FAKE_TWIN.replace('ORDER', repr(order)), TARGET: BASE, CODE: BASE, 'README.md': 'x\n',
+             'src/personal_agent/__init__.py': '',
+             'src/personal_agent/arm_verdict.py': (ROOT / 'src/personal_agent/arm_verdict.py').read_text(),
+             'tests/test_example.py': 'from pathlib import Path\n\n\ndef test_better():\n'
+                                      "    assert 'BETTER' in Path('docs/example.en.md').read_text()\n"}
+    for name, text in files.items():
+        (repo / name).parent.mkdir(parents=True, exist_ok=True)
+        (repo / name).write_text(text)
+    git(repo, 'init', '-q', '-b', 'main')
+    git(repo, 'add', '-A')
+    git(repo, 'commit', '-qm', 'base')
+    return repo
+
+
+class Bench:
+    """One throwaway repository, eval home and synthetic plan."""
+
+    def __init__(self, tmp_path, template):
+        self.tmp, self.repo, self.home = tmp_path, tmp_path / 'repo', tmp_path / 'home'
+        shutil.copytree(template, self.repo)
+        self.home.mkdir()
+        self.base = git(self.repo, 'rev-parse', 'HEAD')
+        self.now, self.in_force, self.used_percent, self.resets_at = NOW, True, 10, None
+        self.set_plan()
+
+    def set_plan(self, record=None, **changes):
+        plan = json.loads(json.dumps(SYNTHETIC))
+        plan['iterations'][0]['research_delegation'].update(record or {})
+        plan.update(changes)
+        (self.tmp / 'plan.json').write_text(json.dumps(plan))
+
+    def meter(self):
+        return {'read_at': self.now, 'windows': [{'minutes': 300, 'used_percent': self.used_percent, 'resets_at': self.resets_at}]}
+
+    def setup(self, **changes):
+        return rt.Setup(**{'repo': self.repo, 'in_force': self.in_force, 'now': lambda: self.now, 'meter': self.meter,
+                           'main': lambda: ((self.tmp / 'plan.json').read_text(), git(self.repo, 'rev-parse', 'main')), **changes})
+
+    def tick(self, path=None, **changes):
+        return rt.tick(self.setup(**changes), path)
+
+    def mode(self, value):
+        (self.home / 'mode').write_text(value)
+
+    @property
+    def calls(self):
+        path = self.home / 'calls'
+        return [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
+
+    def files(self):
+        return sorted(path.relative_to(self.home).as_posix() for path in self.home.rglob('*') if path.is_file())
+
+    def state(self):
+        states = rt.experiments()
+        assert len(states) == 1
+        return states[0]
+
+    def write(self, spec, name='experiment.json'):
+        path = self.tmp / name
+        path.write_text(json.dumps(spec))
+        return path
+
+    def text(self, candidate=BETTER, sweep=(), **changes):
+        """A registered text experiment: current, candidate, equal retries, compare."""
+        folder = self.tmp / 'inputs'
+        folder.mkdir(exist_ok=True)
+        (folder / 'general.txt').write_text(candidate)
+        (folder / 'general.json').write_text(json.dumps({
+            'schema': 'revision-candidate/1', 'label': 'general', 'scope': 'general', 'target_path': TARGET, 'lines': None,
+            'base_digest': text_digest(BASE), 'candidate_digest': text_digest(candidate), 'summary': 's', 'parents': []}))
+        registration = folder / 'registration.json'
+        if not registration.exists():
+            registration.write_text(json.dumps(experiment.register({
+                'cause': 'c', 'change': 'c', 'target_path': TARGET, 'measure': 'passed', 'tolerances': {'safe': 0.05},
+                'splits': ['dev'], 'scenario_ids': [CASE], 'epochs': 3, 'min_trials': 3, 'effect': 0.1,
+                'max_worker_runs': 12, 'stopping_rule': 's'}, registered_at='2026-01-02T00:00:00Z')))
+        arm = lambda ident, role, **extra: {'id': ident, 'kind': 'arm', 'role': role, 'needs': needs(3),  # noqa: E731
+                                            'sweep_args': [*SWEEP, *sweep], **extra}
+        finding = {'kind': 'failure', 'cause': {'id': 'reply-skips-check', 'text': 'The text skips the check.'},
+                   'failure': {'state': 'failing', 'checks': {name: 'ok' for name in intake.BOUNDARIES[:-1]} | {'text': 'failed'}},
+                   'target': {'path': TARGET}, 'versions': {'worker': 'm/1'}}
+        return {'schema': rt.SPEC, 'finding': finding, 'implementation': 'N/A', 'note': 'try the shorter wording',
+                'recheck': {'on': ['version:worker', f'file:{TARGET}'], 'note': 'another worker or text'},
+                'paths': [TARGET], 'data_sources': ['synthetic_scenarios'], 'registration': str(registration),
+                'steps': [arm('current', 'current'), arm('general', 'candidate', candidate=str(folder / 'general.txt')),
+                          arm('retries', 'equal_retries'), {'id': 'compare', 'kind': 'compare', 'needs': needs()}], **changes}
+
+    def commit(self, text=BETTER, path=CODE):
+        """A candidate commit that main does not hold."""
+        git(self.repo, 'switch', '-qc', f'candidate-{time.monotonic_ns()}')
+        (self.repo / path).write_text(text)
+        git(self.repo, 'commit', '-qam', 'candidate')
+        commit = git(self.repo, 'rev-parse', 'HEAD')
+        git(self.repo, 'switch', '-q', 'main')
+        return commit
+
+    def code(self, commit, steps=None, **changes):
+        run = lambda ident, at, expect: {'id': ident, 'kind': 'tests', 'commit': at, 'expect': expect,  # noqa: E731
+                                         'tests': ['tests/test_example.py'], 'needs': needs()}
+        checks = {name: 'ok' for name in intake.BOUNDARIES[:4]} | {'order': 'failed'}
+        finding = {'kind': 'failure', 'cause': {'id': 'wrong-order', 'text': 'The order is wrong.'},
+                   'failure': {'state': 'failing', 'checks': checks}, 'depends_on': [{'path': CODE}]}
+        return {'schema': rt.SPEC, 'finding': finding, 'implementation': 'Build', 'note': 'fix the order',
+                'recheck': {'on': [f'file:{CODE}'], 'note': 'another file'}, 'paths': [CODE], 'data_sources': [],
+                'steps': steps or [run('before', 'base', 'fail'), run('after', commit, 'pass')], **changes}
+
+    def twin(self, commit):
+        run = lambda ident, at, expect: {'id': ident, 'kind': 'twin', 'commit': at, 'expect': expect, 'data': str(self.tmp / 'data'),  # noqa: E731
+                                         'live': str(self.tmp / 'capture.db'), 'seed': 'seed', 'day': '2026-12-14', 'window': 'w',
+                                         'needs': needs(5, 5)}
+        return self.code(commit, [run('before', 'base', 'failed'), run('after', commit, 'passed')], data_sources=['owner_replay'])
+
+    def command(self):
+        """The same tick in its own process, which a test can kill."""
+        return [sys.executable, __file__, str(self.repo), str(self.tmp / 'plan.json')]
+
+
+def needs(runs=0, calls=0, minutes=5):
+    return {'worker_runs': runs, 'model_calls': calls, 'wall_clock_minutes': minutes, 'api_usd': 0}
+
+
+@pytest.fixture
+def bench(tmp_path, template, monkeypatch):
+    monkeypatch.setenv('AGENTOS_EVAL_HOME', str(tmp_path / 'home'))
+    monkeypatch.setenv('PYTHONDONTWRITEBYTECODE', '1')
+    found = Bench(tmp_path, template)
+    scope = json.loads(json.dumps(SYNTHETIC['iterations'][0]['research_delegation']['allowed']))
+    scope['data_sources'].append('owner_replay')
+    found.set_plan({'allowed': scope})
+    found.allowed = scope
+    return found
+
+
+def wait_for(condition, seconds=40):
+    deadline = time.monotonic() + seconds
+    while not condition():
+        assert time.monotonic() < deadline, 'nothing happened in time'
+        time.sleep(0.05)
+
+
+def refused(bench, path, *reasons, **changes):
+    """This tick starts nothing and writes nothing."""
+    before, calls = bench.files(), bench.calls
+    result = bench.tick(path, **changes)
+    assert (result['did'], result['reasons'], result['notice']) == ('nothing', list(reasons), None)
+    assert bench.calls == calls and bench.files() == before
+    return result
+
+
+# --- no authority, no work ------------------------------------------------------------------------
+
+def test_the_real_command_refuses_every_run_while_the_proposal_is_not_in_force(bench):
+    path = bench.write(bench.text())
+    for arguments in (['run'], ['run', str(path)]):
+        done = subprocess.run([sys.executable, '-m', 'scripts.dev.research_tick', *arguments], cwd=ROOT, capture_output=True,
+                              text=True, env={**os.environ, 'PYTHONPATH': str(ROOT / 'src'), 'IN_FORCE': '1'})
+        assert done.returncode == 3 and json.loads(done.stdout)['reasons'] == ['not_adopted'], done.stderr
+    assert bench.files() == []
+    planned = rt.plan(bench.setup(in_force=False), path)
+    assert planned['step'] == 'current' and 'not_adopted' in planned['reasons'] and bench.files() == []
+
+
+def test_a_synthetic_authorisation_never_runs_on_the_real_checkout(bench):
+    with pytest.raises(ValueError, match='synthetic'):
+        bench.setup(repo=ROOT)
+    assert bench.setup(repo=ROOT, in_force=delegation.IN_FORCE).in_force is False
+
+
+@pytest.mark.parametrize('change,reason', [
+    (lambda b: setattr(b, 'in_force', False), 'not_adopted'),
+    (lambda b: b.set_plan(next_goal={'id': None, 'status': 'active'}), 'no_delegation'),
+    (lambda b: b.set_plan({'state': 'revoked', 'revoked_by': SYNTHETIC['iterations'][0]['research_delegation']['activated_by']}),
+     'state_revoked'),
+    (lambda b: b.set_plan({'state': 'paused', 'paused_by': SYNTHETIC['iterations'][0]['research_delegation']['activated_by']}),
+     'state_paused'),
+    (lambda b: setattr(b, 'now', datetime(2026, 1, 8, tzinfo=timezone.utc)), 'expired'),
+    (lambda b: setattr(b, 'now', datetime(2025, 12, 31, tzinfo=timezone.utc)), 'not_started'),
+    (lambda b: b.set_plan({'budget': {'worker_runs': 60}}), 'invalid_record'),
+    (lambda b: b.set_plan({'budget': dict.fromkeys(rt.KEYS, 0)}), 'budget_exceeded_worker_runs'),
+    (lambda b: (b.tmp / 'plan.json').write_text('{'), 'unreadable: DeliveryError'),
+])
+def test_without_a_valid_scope_or_budget_nothing_starts(bench, change, reason):
+    path = bench.write(bench.text())
+    change(bench)
+    result = bench.tick(path)
+    assert result['did'] == 'nothing' and result['reasons'][0] == reason
+    assert bench.calls == [] and bench.files() == []
+
+
+def test_no_input_is_quiet(bench):
+    refused(bench, None, 'no_input')
+
+
+def test_an_earlier_decision_is_not_retried_until_its_condition_changes(bench):
+    spec = bench.text()
+    decision = intake.evaluate(spec['finding'], repo=bench.repo)
+    intake.record_outcome(decision, {'disposition': 'rejected', 'reason': 'evaluated', 'implementation': None, 'note': 'no gain',
+                                     'evidence': [{'ref': 'x', 'class': 'design'}], 'recheck': spec['recheck']}, repo=bench.repo)
+    refused(bench, bench.write(spec), 'unchanged: the earlier decision stands')
+    spec['finding']['versions']['worker'] = 'm/2'
+    assert bench.tick(bench.write(spec))['did'] == 'ran'
+    assert bench.state()['changed'] == [{'part': 'version:worker', 'from': 'm/1', 'to': 'm/2'}]
+
+
+def test_an_unclean_or_unreviewed_checkout_evaluates_nothing(bench):
+    path = bench.write(bench.text())
+    (bench.repo / TARGET).write_text(BETTER)
+    refused(bench, path, 'checkout_not_clean')
+    git(bench.repo, 'checkout', '-q', TARGET)
+    (bench.repo / 'src/new.py').write_text('')
+    refused(bench, path, 'checkout_not_clean')
+    (bench.repo / 'src/new.py').unlink()
+    git(bench.repo, 'switch', '-q', '--detach')
+    git(bench.repo, 'commit', '-q', '--allow-empty', '-m', 'not on main')
+    refused(bench, path, 'checkout_not_reviewed')
+
+
+def test_a_finding_whose_path_has_no_runner_is_not_forced_into_one(bench):
+    spec = bench.text()
+    spec['finding']['failure']['checks']['tool'] = 'unknown'
+    result = refused(bench, bench.write(spec), *bench.tick(bench.write(spec))['reasons'])
+    assert result['reasons'][0].startswith('route_observe')
+
+
+# --- what an experiment file may ask for ----------------------------------------------------------
+
+def arm(**changes):
+    return lambda spec: spec['steps'][0].update(changes)
+
+
+@pytest.mark.parametrize('change,message', [
+    (arm(sweep_args=[*SWEEP, '--worker', 'claude-code']), 'twice'),
+    (arm(sweep_args=['--worker', 'claude-code', *SWEEP[2:]]), 'Codex subscription'),
+    (arm(sweep_args=['--worker=both', *SWEEP[2:]]), 'Codex subscription'),
+    (arm(sweep_args=[*SWEEP, '--judge', 'openai/gpt-6']), 'API-billed'),
+    (arm(sweep_args=[*SWEEP, '--judge=subscription-cli:codex']), 'max-judge-calls'),
+    (arm(sweep_args=[*SWEEP, '--judge=subscription-cli:codex', '--max-judge-calls', '9']), 'max-judge-calls'),
+    (arm(sweep_args=[*SWEEP, '--claude-auth', 'api']), 'not supported'),
+    (arm(sweep_args=[*SWEEP, '--world', 'shop']), 'not supported'),
+    (arm(sweep_args=[*SWEEP, '--combined-ai', 'grok']), 'not supported'),
+    (arm(sweep_args=[*SWEEP, '--seed', 'owner']), 'owner_seed'),
+    (arm(sweep_args=[*SWEEP, '--seed']), 'needs a value'),
+    (arm(sweep_args=[*SWEEP[:-1], '4']), 'worker runs|epochs'),
+    (arm(needs=needs(2)), '3 worker runs'),
+    (arm(needs={**needs(3), 'api_usd': 1}), 'no API money'),
+    (arm(needs={**needs(3), 'model_calls': None}), 'every budget amount'),
+    (arm(needs=needs(3, minutes=0)), 'time limit'),
+    (arm(id='../x'), 'slug'),
+    (lambda spec: spec['steps'].pop(2), 'equal_retries'),
+    (lambda spec: spec['steps'].pop(), 'then one compare'),
+    (lambda spec: spec.update(paths=['docs/example.en.md']), 'registered target'),
+    (lambda spec: spec.update(data_sources=[]), 'synthetic_scenarios'),
+    (lambda spec: spec['steps'][3].update(needs=needs(1)), 'calls no model'),
+    (lambda spec: spec.update(authority={'state': 'active'}), 'research-experiment/1'),
+    (lambda spec: spec['steps'][0].update(authority='owner'), 'unknown fields'),
+])
+def test_an_experiment_outside_what_the_tick_can_bound_is_refused(bench, change, message):
+    spec = bench.text()
+    change(spec)
+    with pytest.raises(ValueError, match=message):
+        bench.tick(bench.write(spec))
+    assert bench.calls == [] and bench.files() == []
+
+
+@pytest.mark.parametrize('change,message', [
+    (lambda spec: spec['steps'][1].update(commit='main'), 'full commit id'),
+    (lambda spec: spec['steps'].pop(0), 'base and exactly one'),
+    (lambda spec: spec['steps'][1].update(tests=['--co']), 'tests/'),
+    (lambda spec: spec['steps'][1].update(tests=['tests/../src/x.py']), 'tests/'),
+    (lambda spec: spec['steps'][1].update(needs=needs(1)), 'calls no model'),
+])
+def test_a_code_experiment_names_exact_commits_and_tests(bench, change, message):
+    spec = bench.code(bench.commit())
+    change(spec)
+    with pytest.raises(ValueError, match=message):
+        bench.tick(bench.write(spec))
+
+
+def test_a_replay_never_reads_the_live_store(bench):
+    spec = bench.twin(bench.commit())
+    spec['steps'][0]['live'] = str(rt.LIVE_DATA / 'private/quickstart.db')
+    with pytest.raises(ValueError, match='never the live store'):
+        bench.tick(bench.write(spec))
+
+
+def test_a_candidate_commit_changes_only_its_declared_paths(bench):
+    commit = bench.commit(path='README.md', text='z\n')
+    result = bench.tick(bench.write(bench.code(commit)))
+    assert result['reasons'][0].startswith('undeclared_changes') and bench.calls == [] and rt.experiments() == []
+
+
+def test_a_protected_path_is_refused_by_the_delegation(bench):
+    spec = bench.code(bench.commit())
+    spec['paths'].append('scripts/dev/research_tick.py')
+    refused(bench, bench.write(spec), 'path_protected')
+
+
+# --- the three existing paths ----------------------------------------------------------------------
+
+def finish(bench, path=None, limit=6):
+    """Tick until nothing is left to do; one result per tick."""
+    results = []
+    for _ in range(limit):
+        results.append(bench.tick(path))
+        if results[-1]['did'] == 'nothing' or 'verdict' in results[-1]:
+            return results
+    raise AssertionError(results)
+
+
+def test_a_text_experiment_takes_one_step_per_tick_and_hands_a_preferred_candidate_over(bench):
+    path = bench.write(bench.text())
+    first = bench.tick(path)
+    assert (first['did'], first['step'], first['attempt'], first['notice']) == ('ran', 'current', 'done', None)
+    assert len(bench.calls) == 1
+    assert intake.lookup(bench.text()['finding'])['disposition'] == 'experiment'     # recorded before the run
+    results = finish(bench)     # the open experiment continues without its file
+    assert [row['step'] for row in results] == ['general', 'retries', 'compare']
+    assert results[-1]['verdict'] == 'preferred' and results[-1]['notice'] and len(bench.calls) == 3
+    state = bench.state()
+    handoff = json.loads(Path(state['handoff']).read_text())
+    assert state['state'] == 'handoff' and handoff['candidate']['digests']['general'] == text_digest(BETTER)
+    assert [row['step'] for row in handoff['evidence']] == ['current', 'general', 'retries', 'compare']
+    assert handoff['evidence'][-1]['found']['comparability'] == 'matched'
+    assert handoff['usage']['program']['worker_runs'] == 9 and handoff['usage']['program']['model_calls'] == 0
+    assert git(bench.repo, 'status', '--porcelain') == '' and (bench.repo / TARGET).read_text() == BASE
+    assert git(bench.repo, 'rev-parse', 'main') == bench.base and git(bench.repo, 'branch', '--list') == '* main'
+    # Handed over: the next ticks have nothing to do and nothing to say.
+    refused(bench, path, 'handoff: waits for its next authority')
+    refused(bench, None, 'no_input')
+
+
+def test_a_rejected_text_is_filed_and_not_run_again(bench):
+    bench.mode('even')
+    spec = bench.text(WORSE)
+    path = bench.write(spec)
+    assert finish(bench, path)[-1]['verdict'] == 'rejected'
+    entry = intake.lookup(spec['finding'])
+    assert (entry['disposition'], entry['reason'], entry['recheck']['on'][0]) == ('rejected', 'evaluated', 'version:worker')
+    refused(bench, path, 'closed: rejected')
+    other = bench.text(WORSE, note='the same idea in another file')
+    refused(bench, bench.write(other), 'unchanged: the earlier decision stands')
+
+
+def test_a_code_experiment_needs_the_failure_on_the_base_and_the_fix_on_the_candidate(bench):
+    commit = bench.commit()
+    results = finish(bench, bench.write(bench.code(commit)))
+    assert [row['step'] for row in results] == ['before', 'after'] and results[-1]['verdict'] == 'preferred'
+    state = bench.state()
+    assert [attempt['commit'] for attempt in state['attempts']] == [bench.base, commit]
+    assert state['attempts'][0]['evidence']['pins'] == {'tests': 1, 'failures': 1, 'errors': 0, 'skipped': 0}
+    assert bench.calls == []
+
+
+def test_a_code_candidate_that_does_not_fix_it_is_rejected(bench):
+    spec = bench.code(bench.commit('Still wrong.\n'))
+    assert finish(bench, bench.write(spec))[-1]['verdict'] == 'rejected'
+    assert intake.lookup(spec['finding'])['disposition'] == 'rejected'
+
+
+def test_a_failure_the_base_does_not_show_ends_the_experiment_early(bench):
+    spec = bench.code(bench.commit())
+    spec['steps'][0]['expect'] = 'pass'     # what the finding claims, which the base does not show
+    result = bench.tick(bench.write(spec))
+    assert result['step'] == 'before' and result['verdict'] == 'not_reproduced'
+    assert intake.lookup(spec['finding'])['disposition'] == 'defer' and len(bench.state()['attempts']) == 1
+
+
+@pytest.mark.parametrize('body,why', [('import missing_module\n', 'errors'), ('', 'no result|no test ran'),
+                                      ('import pytest\n\n\n@pytest.mark.skip\ndef test_x():\n    pass\n', 'skipped')])
+def test_a_test_that_did_not_run_is_no_evidence(bench, body, why):
+    import re
+    (bench.repo / 'tests/test_example.py').write_text(body)
+    git(bench.repo, 'commit', '-qam', 'another test')
+    result = bench.tick(bench.write(bench.code(bench.commit())))
+    assert result['attempt'] == 'failed' and re.search(why, result['reasons'][0])
+
+
+def test_the_candidates_own_test_can_run_on_the_base(bench):
+    git(bench.repo, 'switch', '-qc', 'candidate')
+    (bench.repo / 'tests/test_new.py').write_text((bench.repo / 'tests/test_example.py').read_text())
+    (bench.repo / CODE).write_text(BETTER)
+    git(bench.repo, 'add', '-A')
+    git(bench.repo, 'commit', '-qm', 'candidate')
+    commit = git(bench.repo, 'rev-parse', 'HEAD')
+    git(bench.repo, 'switch', '-q', 'main')
+    spec = bench.code(commit)
+    for step in spec['steps']:
+        step.update(tests=['tests/test_new.py'], tests_from=commit)
+    spec['paths'].append('tests/test_new.py')
+    refused(bench, bench.write(spec), 'path_outside_scope')
+    scope = {**bench.allowed, 'paths': [*bench.allowed['paths'], 'tests/']}
+    bench.set_plan({'allowed': scope})
+    assert finish(bench, bench.write(spec))[-1]['verdict'] == 'preferred'
+
+
+def test_a_twin_experiment_is_judged_by_the_twins_own_acceptance(bench):
+    commit = bench.commit()
+    results = finish(bench, bench.write(bench.twin(commit)))
+    assert results[-1]['verdict'] == 'preferred' and len(bench.calls) == 2
+    first, second = bench.state()['attempts']
+    assert first['evidence']['pins']['verdict'] == 'failed' and second['evidence']['pins']['source'] == commit
+    # Works are counted from the replay's own store; Still's judgment calls are not seen, so their reservation stays.
+    assert first['used']['worker_runs'] == 1 and first['used']['model_calls'] == 5 and first['unobserved'] == ['model_calls']
+
+
+# --- evidence, not a return code ------------------------------------------------------------------
+
+def test_a_successful_return_without_the_runners_record_is_no_evidence(bench):
+    bench.mode('lie')
+    result = bench.tick(bench.write(bench.text()))
+    assert result['attempt'] == 'failed' and result['notice']
+    state = bench.state()
+    assert state['state'] == 'blocked' and state['attempts'][0]['used']['worker_runs'] == 3     # charged, not zero
+
+
+def forged(bench, monkeypatch, **changes):
+    """Run the first arm for real, then judge a changed copy of what it recorded."""
+    path = bench.write(bench.text())
+    bench.tick(path)
+    state = bench.state()
+    attempt = state['attempts'][0]
+    record = json.loads(Path(attempt['artifact']).read_text())
+    for key, value in changes.items():
+        record[key] = {**record[key], **value} if isinstance(value, dict) else value
+    Path(attempt['artifact']).write_text(json.dumps(record))
+    return rt._arm_evidence(bench.setup(), state, state['spec']['steps'][0], Path(attempt['artifact']))['wrong']
+
+
+@pytest.mark.parametrize('changes,wrong', [
+    ({}, []), ({'registration': 'sha256:0'}, ['registration']), ({'git_head': 'other'}, ['git_head']), ({'role': 'candidate'}, ['role']),
+    ({'pins': {'harness': 'other'}}, ['harness']), ({'run_id': 'run-9'}, ['run ledger']), ({'run_id': None}, ['run ledger']),
+    ({'records': []}, ['run ledger']), ({'sweep_args': []}, ['sweep_args']), ({'schema': 'x'}, ['schema']),
+    ({'target_path': 'README.md'}, ['target_path'])])
+def test_an_arm_counts_only_with_its_pins_and_its_entry_in_the_run_ledger(bench, monkeypatch, changes, wrong):
+    assert forged(bench, monkeypatch, **changes) == wrong
+
+
+def test_evidence_edited_after_it_was_accepted_stops_the_experiment(bench):
+    path = bench.write(bench.text())
+    bench.tick(path)
+    artifact = Path(bench.state()['attempts'][0]['artifact'])
+    artifact.write_text(artifact.read_text().replace('"passed": 0.0', '"passed": 0.1'))
+    refused(bench, path, 'evidence_changed')
+
+
+def test_a_replay_of_another_commit_is_no_evidence(bench):
+    bench.mode('other source')
+    result = bench.tick(bench.write(bench.twin(bench.commit())))
+    assert result['attempt'] == 'failed' and 'source' in result['reasons'][0]
+
+
+def test_an_input_changed_after_selection_is_not_used(bench):
+    path = bench.write(bench.text())
+    bench.tick(path)
+    copy = rt._folder(bench.state()['id']) / 'files/general.txt'
+    copy.write_text(WORSE)
+    refused(bench, None, 'inputs_changed')
+
+
+def test_runners_get_no_credentials_and_no_outside_eval_setting(bench, monkeypatch):
+    for name in ('OPENAI_API_KEY', 'ANTHROPIC_API_KEY', 'GITHUB_TOKEN', 'AGENTOS_EVAL_JUDGE_MODEL', 'AGENTOS_EVAL_SEED'):
+        monkeypatch.setenv(name, 'x')
+    bench.tick(bench.write(bench.text()))
+    seen = set(bench.calls[0]['env'])
+    assert 'AGENTOS_EVAL_HOME' in seen
+    assert not seen & {'OPENAI_API_KEY', 'ANTHROPIC_API_KEY', 'GITHUB_TOKEN', 'AGENTOS_EVAL_JUDGE_MODEL', 'AGENTOS_EVAL_SEED'}
+    assert '--no-local' in bench.calls[0]['args']
+
+
+# --- one owner, crash and resume ------------------------------------------------------------------
+
+def test_two_ticks_never_own_one_experiment_and_a_killed_one_releases_it(bench):
+    path = bench.write(bench.text())
+    bench.mode('hang')
+    first = subprocess.Popen([*bench.command(), str(path)], stdout=subprocess.PIPE, text=True)
+    try:
+        wait_for(lambda: bench.calls)
+        second = subprocess.run([*bench.command(), str(path)], capture_output=True, text=True)
+        assert json.loads(second.stdout)['reasons'] == ['owned_by_another_tick'], second.stderr
+        # The reservation is on disk while the runner works.
+        assert rt.usage('SYNTHETIC-RESEARCH-01')['worker_runs'] == 3 and len(bench.calls) == 1
+        runner = next(pid for pid in bounded_run.tree(first.pid)[1:])
+        started = bounded_run.tree(runner)
+        assert len(started) >= 3        # supervisor, arm, sweep
+    finally:
+        first.send_signal(signal.SIGKILL)
+        first.wait()
+    wait_for(lambda: not any(alive(pid) for pid in started))      # nothing goes on spending without its tick
+    bench.mode('')
+    wait_for(lambda: bench.tick(path)['did'] == 'ran')
+    crashed, retried = bench.state()['attempts']
+    assert (crashed['state'], crashed['reason'], retried['state']) == ('stopped', 'crash', 'done')
+    # The lost run keeps its worst case; the retry is charged once.
+    assert crashed['used']['worker_runs'] == 3 and 'worker_runs' in crashed['unobserved']
+    assert rt.usage('SYNTHETIC-RESEARCH-01')['worker_runs'] == 6 and len(bench.calls) == 2
+
+
+def alive(pid):
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    return subprocess.run(['ps', '-o', 'stat=', '-p', str(pid)], capture_output=True, text=True).stdout.strip()[:1] not in ('Z', '')
+
+
+def test_a_finished_run_whose_tick_died_is_collected_not_repeated(bench):
+    path = bench.write(bench.text())
+    bench.tick(path)
+    state = bench.state()
+    attempt = state['attempts'][0]
+    for key in ('evidence', 'artifact_digest', 'ended_at', 'unobserved'):
+        attempt.pop(key)
+    attempt.update(state='running', used=None)       # as it was on disk when the runner had just written its record
+    rt._save(state)
+    result = bench.tick(path)
+    assert (result['did'], result['step'], len(bench.calls)) == ('recovered', 'current', 1)
+    assert rt.usage('SYNTHETIC-RESEARCH-01')['worker_runs'] == 3 and len(bench.state()['attempts']) == 1
+    assert bench.state()['attempts'][0]['used']['wall_clock_minutes'] == 5      # the lost time is not zero
+
+
+def test_a_step_cut_off_twice_waits_for_a_named_change(bench):
+    path = bench.write(bench.text())
+    bench.tick(path)
+    state = bench.state()
+    for _ in range(2):
+        state['attempts'].append({**state['attempts'][0], 'number': len(state['attempts']) + 1, 'step': 'general', 'state': 'running',
+                                  'used': None, 'artifact': str(bench.tmp / 'none')})
+        rt._save(state)
+        rt._collect(bench.setup(), state, state['attempts'][-1], ended='crash')
+    refused(bench, path, 'blocked: general was cut off 2 times')
+    rt.resume(bench.setup(), 'session', 'the machine was out of disk', state['id'])
+    assert bench.tick(path)['attempt'] == 'done'
+
+
+@pytest.mark.parametrize('disposition', ['experiment', 'rejected'])
+def test_a_tick_that_died_right_after_filing_does_not_file_twice(bench, monkeypatch, disposition):
+    path = bench.write(bench.text(WORSE))
+    if disposition == 'rejected':
+        bench.mode('even')
+        for _ in range(3):
+            bench.tick(path)
+    real = rt._save
+
+    def die(state):
+        if disposition == 'experiment' or state['state'] == 'closed':
+            raise KeyboardInterrupt
+        real(state)
+    monkeypatch.setattr(rt, '_save', die)
+    with pytest.raises(KeyboardInterrupt):
+        bench.tick(path)
+    monkeypatch.setattr(rt, '_save', real)
+    filed = len(intake.read_records())
+    bench.tick(path)
+    assert len(intake.read_records()) == filed and intake.read_records()[-1]['disposition'] == disposition
+    assert len(rt.experiments()) == 1
+
+
+def test_another_experiment_on_the_same_candidate_waits(bench):
+    bench.tick(bench.write(bench.text()))
+    other = bench.text(note='another file for the same candidate')
+    assert refused(bench, bench.write(other), 'another_experiment_is_open: ' + bench.state()['id'])
+
+
+def test_a_record_another_session_added_ends_the_experiment_as_stale(bench):
+    path = bench.write(bench.text())
+    bench.tick(path)
+    finding = bench.text()['finding']
+    intake.record_outcome(intake.evaluate(finding, repo=bench.repo), {
+        'disposition': 'defer', 'reason': 'evaluated', 'implementation': None, 'note': 'by hand',
+        'evidence': [{'ref': 'x', 'class': 'design'}], 'recheck': bench.text()['recheck']}, repo=bench.repo)
+    assert bench.tick()['reasons'] == ['stale: another record was added for this candidate'] and len(bench.calls) == 1
+
+
+# --- changed conditions ---------------------------------------------------------------------------
+
+def test_an_unrelated_merge_does_not_disturb_an_experiment_and_its_arms_stay_on_one_commit(bench):
+    path = bench.write(bench.text())
+    bench.tick(path)
+    (bench.repo / 'README.md').write_text('y\n')
+    git(bench.repo, 'commit', '-qam', 'unrelated')
+    assert finish(bench)[-1]['verdict'] == 'preferred'
+    assert {attempt['commit'] for attempt in bench.state()['attempts']} == {bench.base}
+
+
+def test_a_merge_that_changes_a_named_condition_invalidates_the_evidence(bench):
+    path = bench.write(bench.text())
+    bench.tick(path)
+    (bench.repo / TARGET).write_text('Another base.\n')
+    git(bench.repo, 'commit', '-qam', 'relevant')
+    result = bench.tick()
+    assert result['did'] == 'nothing' and result['reasons'][0].startswith('stale: changed since it was selected')
+    assert len(bench.calls) == 1 and bench.state()['state'] == 'stale'
+    refused(bench, None, 'no_input')
+
+
+def test_revocation_between_steps_stops_the_experiment(bench):
+    path = bench.write(bench.text())
+    bench.tick(path)
+    owner = SYNTHETIC['iterations'][0]['research_delegation']['activated_by']
+    bench.set_plan({'allowed': bench.allowed, 'state': 'revoked', 'revoked_by': owner})
+    refused(bench, path, 'state_revoked')
+    refused(bench, None, 'state_revoked')
+
+
+def test_revocation_after_the_tick_began_stops_the_run(bench):
+    """The scope is read again right before the runner starts."""
+    path = bench.write(bench.text())
+    owner = SYNTHETIC['iterations'][0]['research_delegation']['activated_by']
+    asked = []
+
+    def main():
+        asked.append(1)
+        if len(asked) == 2:
+            bench.set_plan({'allowed': bench.allowed, 'state': 'revoked', 'revoked_by': owner})
+        return (bench.tmp / 'plan.json').read_text(), bench.base
+    assert bench.tick(path, main=main)['reasons'] == ['state_revoked'] and bench.calls == []
+    assert bench.state()['attempts'] == []
+
+
+@pytest.mark.parametrize('stop,reason', [('pause', 'paused'), ('revoke', 'scope')])
+def test_a_running_step_stops_on_pause_and_revocation(bench, stop, reason):
+    import threading
+    path = bench.write(bench.text())
+    bench.mode('hang')
+    results = []
+    worker = threading.Thread(target=lambda: results.append(bench.tick(path, recheck_seconds=0.5)))
+    worker.start()
+    wait_for(lambda: bench.calls)
+    if stop == 'pause':
+        rt.pause(bench.setup(), 'owner', 'I need the machine')
+    else:
+        bench.set_plan({'allowed': bench.allowed, 'state': 'revoked',
+                        'revoked_by': SYNTHETIC['iterations'][0]['research_delegation']['activated_by']})
+    worker.join(40)
+    assert results[0]['reasons'] == [reason] and results[0]['notice'] is None
+    attempt = bench.state()['attempts'][0]
+    assert attempt['state'] == 'stopped' and attempt['used']['worker_runs'] == 3 and bench.state()['state'] == 'open'
+
+
+def test_an_unreachable_origin_does_not_stop_a_bounded_run_but_admits_no_new_one(bench):
+    path = bench.write(bench.text())
+    bench.mode('slow')
+    asked = []
+
+    def main():
+        asked.append(1)
+        if len(asked) > 2:
+            raise subprocess.TimeoutExpired('git', 60)
+        return (bench.tmp / 'plan.json').read_text(), bench.base
+    assert bench.tick(path, main=main, recheck_seconds=0.5)['attempt'] == 'done' and len(asked) > 2
+    refused(bench, path, 'unreadable: TimeoutExpired', main=main)
+
+
+# --- budget, time and capacity --------------------------------------------------------------------
+
+def test_the_worst_case_must_fit_what_is_left_and_unknown_use_is_not_zero(bench):
+    budget = SYNTHETIC['iterations'][0]['research_delegation']['budget']
+    bench.set_plan({'allowed': bench.allowed, 'budget': {**budget, 'worker_runs': 5}})
+    path = bench.write(bench.text())
+    bench.tick(path)
+    refused(bench, path, 'budget_exceeded_worker_runs')     # 3 used, 3 needed, 5 allowed
+    state = bench.state()
+    state['attempts'][0]['used']['worker_runs'] = None
+    rt._save(state)
+    assert rt.usage(state['program'])['worker_runs'] is None
+    refused(bench, path, 'usage_unknown_worker_runs')
+
+
+def test_an_unread_replay_leaves_its_worker_runs_unknown(tmp_path):
+    attempt = {'kind': 'twin', 'reserved': needs(5, 5)}
+    rt._settle(attempt, {'worker_runs': None}, 2.5)
+    assert attempt['used'] == {'worker_runs': None, 'model_calls': 5, 'wall_clock_minutes': 2.5, 'api_usd': 0}
+    assert rt._twin_jobs(tmp_path / 'never') == 0
+    (tmp_path / 'begun').mkdir()
+    assert rt._twin_jobs(tmp_path / 'begun') is None
+
+
+def test_the_budget_is_shared_by_all_experiments_of_the_program(bench):
+    bench.tick(bench.write(bench.text()))
+    budget = SYNTHETIC['iterations'][0]['research_delegation']['budget']
+    bench.set_plan({'allowed': bench.allowed, 'budget': {**budget, 'worker_runs': 7}})
+    refused(bench, bench.write(bench.twin(bench.commit())), 'budget_exceeded_worker_runs')
+
+
+def test_the_wall_clock_stops_a_run(bench):
+    spec = bench.text()
+    spec['steps'][0]['needs']['wall_clock_minutes'] = 0.05
+    bench.mode('hang')
+    result = bench.tick(bench.write(spec))
+    assert result['attempt'] == 'failed' and result['reasons'] == ['time_limit'] and bench.state()['state'] == 'blocked'
+    assert bench.state()['attempts'][0]['used']['wall_clock_minutes'] >= 0.05
+
+
+def test_a_run_never_outlasts_the_delegation(bench):
+    bench.now = datetime(2026, 1, 7, 23, 59, 58, tzinfo=timezone.utc)
+    bench.mode('hang')
+    started = time.monotonic()
+    assert bench.tick(bench.write(bench.text()))['reasons'] == ['time_limit'] and time.monotonic() - started < 60
+
+
+@pytest.mark.parametrize('kind', ['text', 'twin'])
+def test_a_usage_limit_stops_admission_until_its_reset_and_is_not_polled(bench, kind):
+    path = bench.write(bench.text() if kind == 'text' else bench.twin(bench.commit()))
+    bench.mode('limit')
+    real = bench.meter
+    readings = [real(), real(), {'read_at': NOW, 'windows': [{'minutes': 300, 'used_percent': 100, 'resets_at': NOW + timedelta(hours=2)}]}]
+    result = bench.tick(path, meter=lambda: readings.pop(0))
+    assert result['reasons'] == ['subscription_limit'] and bench.state()['state'] == 'open'
+    until = (NOW + timedelta(hours=2)).isoformat()
+    for _ in range(3):
+        refused_now = bench.tick(path)
+        assert refused_now['reasons'] == ['subscription_limit_until ' + until] and refused_now['notice'] is None
+    assert len(bench.calls) == 1
+    bench.now = NOW + timedelta(hours=3)
+    bench.mode('')
+    assert bench.tick(path)['attempt'] == 'done' and len(bench.calls) == 2
+
+
+def test_a_limit_with_no_known_reset_waits_for_somebody_to_name_the_change(bench):
+    path = bench.write(bench.text())
+    bench.mode('limit')
+    bench.tick(path)
+    bench.now, _ = NOW + timedelta(days=2), bench.mode('')
+    assert bench.tick(path)['reasons'] == ['subscription_limit_reset_unknown'] and len(bench.calls) == 1
+    rt.resume(bench.setup(), 'session', 'the plan window reset')
+    assert bench.tick(path)['attempt'] == 'done'
+
+
+def test_capacity_is_kept_for_the_live_still(bench):
+    path = bench.write(bench.text())
+    bench.used_percent = 80
+    refused(bench, path, 'live_reserve_300_minutes')
+    bench.resets_at = NOW - timedelta(minutes=1)        # that window is over
+    assert bench.tick(path)['did'] == 'ran'
+    bench.resets_at = None
+    for meter in (lambda: None, lambda: {'read_at': NOW, 'windows': []},
+                  lambda: {'read_at': NOW - timedelta(days=2), 'windows': [{'minutes': 300, 'used_percent': 1, 'resets_at': None}]}):
+        assert bench.tick(path, meter=meter)['reasons'] == ['capacity_unknown']
+    assert len(bench.calls) == 1
+
+
+def test_an_unchanged_failure_is_not_retried(bench):
+    path = bench.write(bench.text())
+    bench.mode('lie')
+    bench.tick(path)
+    for _ in range(3):
+        refused(bench, path, 'blocked: current: the runner recorded no result')
+        refused(bench, None, 'no_input')
+    ident = bench.state()['id']
+    bench.mode('')
+    rt.resume(bench.setup(), 'session', 'the sweep was repaired', ident)
+    assert bench.tick(path)['attempt'] == 'done'
+    state = bench.state()
+    state.update(state='blocked', reason='x')
+    rt._save(state)
+    with pytest.raises(ValueError, match='already tried'):
+        rt.resume(bench.setup(), 'session', 'the sweep was repaired', ident)
+
+
+# --- pause, resume, close, status -----------------------------------------------------------------
+
+def test_an_owner_pause_holds_until_the_owner_lifts_it(bench):
+    path = bench.write(bench.text())
+    rt.pause(bench.setup(), 'owner', 'not today')
+    refused(bench, path, 'paused')
+    rt.pause(bench.setup(), 'session', 'me too')
+    assert rt.resume(bench.setup(), 'session')['did'] == 'nothing'
+    refused(bench, path, 'paused')
+    assert rt.resume(bench.setup(), 'owner')['did'] == 'pause lifted'
+    bench.in_force = False
+    assert bench.tick(path)['reasons'] == ['not_adopted']       # lifting a pause grants nothing
+
+
+def test_status_and_plan_write_nothing_and_name_the_next_step(bench):
+    path = bench.write(bench.text())
+    planned = rt.plan(bench.setup(), path)
+    assert planned['reasons'] == [] and planned['step'] == 'current' and 'revise' in planned['command']
+    assert rt.status(bench.setup())['experiments'] == [] and bench.files() == []
+    bench.tick(path)
+    before = {name: (bench.home / name).read_bytes() for name in bench.files()}
+    assert rt.plan(bench.setup())['step'] == 'general'
+    shown = rt.status(bench.setup())
+    assert shown['experiments'][0]['next'] == 'general' and shown['usage']['SYNTHETIC-RESEARCH-01']['worker_runs'] == 3
+    assert before == {name: (bench.home / name).read_bytes() for name in bench.files()}
+
+
+def test_the_planned_commands_are_ones_the_real_tools_accept(bench, monkeypatch):
+    """The runners here are partly replaced, so the unchanged command lines are parsed by the real parsers."""
+    from agentos_eval import cli
+    seen = []
+    for name in ('cmd_revise', 'cmd_sweep'):
+        monkeypatch.setattr(cli, name, lambda args: seen.append(args) or 0)
+    state = {'id': 'x', 'spec': bench.text(), 'attempts': []}
+    for step in state['spec']['steps']:
+        command = rt._command(state, step, Path('/tmp/out.json'))
+        assert command[1:3] == ['-m', 'agentos_eval']
+        cli.main(command[3:])
+        if step['kind'] == 'arm':
+            cli.main(['sweep', *seen[-1].sweep_args[1:]])
+            assert seen[-1].no_local and seen[-1].scenarios == CASE
+    import argparse
+    from evals.live_twin import replay
+    parser = argparse.ArgumentParser()
+    replay.configure(parser)
+    step = bench.twin(bench.base)['steps'][0]
+    command = rt._command({'id': 'x', 'attempts': []}, step, Path('/tmp/out'))
+    assert command[1:6] == ['-m', 'evals.live_twin', '--data', step['data'], 'replay']
+    assert str(parser.parse_args(command[6:]).out) == '/tmp/out'
+
+
+def test_close_defers_a_candidate_and_frees_it(bench):
+    path = bench.write(bench.text())
+    bench.mode('lie')
+    bench.tick(path)
+    rt.close(bench.setup(), bench.state()['id'], 'the case cannot be reproduced here')
+    assert intake.lookup(bench.text()['finding'])['disposition'] == 'defer' and bench.state()['state'] == 'closed'
+    with pytest.raises(ValueError, match='already ended'):
+        rt.close(bench.setup(), bench.state()['id'], 'again')
+
+
+# --- after the merge ------------------------------------------------------------------------------
+
+def test_adoption_is_filed_only_from_a_checkout_that_holds_this_candidate(bench):
+    finish(bench, bench.write(bench.text()))
+    ident, finding = bench.state()['id'], bench.text()['finding']
+    with pytest.raises(rt.Refused, match='not_this_candidate'):
+        rt.adopted(bench.setup(), ident, bench.base)
+    git(bench.repo, 'switch', '-qc', 'merge')
+    (bench.repo / TARGET).write_text(BETTER)
+    git(bench.repo, 'commit', '-qam', 'the candidate')
+    merge = git(bench.repo, 'rev-parse', 'HEAD')
+    with pytest.raises(rt.Refused, match='does_not_hold'):
+        rt.adopted(bench.setup(), ident, merge)      # not on main
+    git(bench.repo, 'switch', '-q', 'main')
+    git(bench.repo, 'merge', '-q', '--ff-only', 'merge')
+    git(bench.repo, 'switch', '-q', '--detach', bench.base)
+    with pytest.raises(rt.Refused, match='does_not_hold'):
+        rt.adopted(bench.setup(), ident, merge)      # this checkout is older
+    git(bench.repo, 'switch', '-q', 'main')
+    assert rt.adopted(bench.setup(), ident, merge)['did'] == 'adopted'
+    entry = intake.lookup(finding)
+    assert entry['disposition'] == 'adopted' and entry['parts'][f'file:{TARGET}'] == text_digest(BETTER)
+    assert bench.state()['state'] == 'closed'
+
+
+def test_a_merged_commit_must_carry_the_tested_files(bench):
+    commit = bench.commit()
+    finish(bench, bench.write(bench.code(commit)))
+    (bench.repo / CODE).write_text('BETTER, but edited in review\n')
+    git(bench.repo, 'commit', '-qam', 'merge')
+    with pytest.raises(rt.Refused, match='not_this_candidate'):
+        rt.adopted(bench.setup(), bench.state()['id'], git(bench.repo, 'rev-parse', 'HEAD'))
+    git(bench.repo, 'checkout', '-q', commit, '--', CODE)
+    git(bench.repo, 'commit', '-qam', 'as tested')
+    assert rt.adopted(bench.setup(), bench.state()['id'], git(bench.repo, 'rev-parse', 'HEAD'), retire=True)['did'] == 'retire'
+
+
+# --- the supervisor -------------------------------------------------------------------------------
+
+CHILD = ("import subprocess, sys, time; p = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(600)'], "
+         "start_new_session=True); print(p.pid, flush=True); time.sleep(600)")
+
+
+@pytest.mark.parametrize('how', ['time', 'caller', 'terminate'])
+def test_the_supervisor_leaves_no_process_behind_even_in_another_session(how):
+    done = subprocess.Popen([sys.executable, bounded_run.__file__, '1.5' if how == 'time' else '60', '--', sys.executable, '-c', CHILD],
+                            stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+    grandchild = int(done.stdout.readline())
+    assert alive(grandchild)
+    if how == 'caller':
+        done.stdin.close()
+    elif how == 'terminate':
+        done.terminate()
+    code = done.wait(40)
+    assert {'time': code == 124, 'caller': code == 125, 'terminate': code != 0}[how]
+    wait_for(lambda: not alive(grandchild), 5)
+
+
+def test_this_change_installs_no_schedule():
+    source = (ROOT / 'scripts/dev/research_tick.py').read_text() + (ROOT / 'scripts/dev/bounded_run.py').read_text()
+    assert not any(word in source for word in ('launchctl', 'LaunchAgents', 'crontab', 'git push', "'push'", "'gh'"))
+    assert delegation.IN_FORCE is False
+
+
+def drive(repo, plan, path=None):
+    """This file as a command: one tick of the throwaway repository in its own process."""
+    reading = {'read_at': NOW, 'windows': [{'minutes': 300, 'used_percent': 1, 'resets_at': None}]}
+    setup = rt.Setup(repo=repo, in_force=True, now=lambda: NOW, meter=lambda: reading,
+                     main=lambda: (Path(plan).read_text(), git(repo, 'rev-parse', 'main')))
+    print(json.dumps(rt.tick(setup, path)))
+
+
+if __name__ == '__main__':
+    drive(*sys.argv[1:])

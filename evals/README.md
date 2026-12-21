@@ -822,6 +822,29 @@ affected.
 
 Looks up whether a public source or finding was already decided, says which condition changed, and names the existing experiment path for the first failed boundary. It calls no model and starts nothing. The procedure is the [research-intake skill](../.agents/skills/research-intake/SKILL.md); fields and functions are in the module docstring. Records are local JSON files under `$AGENTOS_EVAL_HOME/intake/`, refused inside the repository. Text experiments keep their own experience records, which intake reads.
 
+## Research tick (`scripts/dev/research_tick.py`, #2092)
+
+Takes one step of one experiment, checkpoints it and exits: intake, scope check, reservation, one existing runner, its recorded evidence, then an intake outcome or a handoff. It runs only under the [research delegation](../docs/goal-execution-contract.en.md#proposed-bounded-research-delegation), which is **not in force**, so today `run` refuses with `not_adopted` and writes nothing. It has no timer and no model of its own. The experiment file and what each step needs are in the module docstring.
+
+```
+python3 -m scripts.dev.research_tick status
+python3 -m scripts.dev.research_tick plan [<experiment.json>]     # next step, its command and what refuses it; writes nothing
+python3 -m scripts.dev.research_tick run [<experiment.json>]      # exit 0: a step ran; 3: nothing to do, with the reason
+python3 -m scripts.dev.research_tick pause --by owner|session --note <why>
+python3 -m scripts.dev.research_tick resume --by owner|session [--changed <what>] [<experiment>]
+python3 -m scripts.dev.research_tick close <experiment> --note <why>
+python3 -m scripts.dev.research_tick adopted <experiment> --merge <sha> [--retire]
+```
+
+- **A run the owner asks for directly does not go through the tick.** Nothing a session can read locally proves who wrote an authorisation, so there is no option for one. Use the runner itself (`revise arm --registration`, `live_twin replay`), whose own caps apply, and record the outcome with `intake`.
+- **Runners.** Text: `revise arm` and `revise compare` under a registration. Code: `pytest` on the base and the candidate commit. Twin: `live_twin replay`, judged by `accept`. A step counts only through what its runner recorded, with matching commit, registration, text and run ledger. Each works in a fresh clone of an exact commit.
+- **Budget.** The worst case of a step is reserved before it starts and shared by every experiment of the program. What the runner recorded replaces it. What was not observed keeps the worst case and is listed as `unobserved`. A twin replay is not held to its reserved worker runs, so if they cannot be read back the total is unknown and spending stops.
+- **Live Still first.** A sweep or replay starts only while the last Codex reading, at most a day old, shows less than 80 % of the 5-hour window and 85 % of the weekly one used. A usage limit stops every later run until its reset; an unknown reset waits for `resume --changed`. Only Codex subscription routes run; an API-billed option is refused.
+- **Interruption.** One tick owns a candidate through a file lock that its runner also holds. If the tick dies, a supervisor (`bounded_run.py`) stops the runner and everything it started. The next tick reads what the runner recorded before it repeats anything. A step cut off twice, or one that failed, waits for `resume --changed`.
+- **Quiet.** `notice` is set only for a verdict or a new blocker. The tick notifies nobody.
+
+**What this does not stop.** The checkpoints and `$AGENTOS_EVAL_HOME` are local: someone who can write them, or who points the variable elsewhere, can forget spent budget. `--by owner` is a statement, not proof. Runs and proposer calls made outside the tick are not counted. The reading of Codex use is taken before a run, not during it. If the supervisor itself is killed, its runner can go on. Not supported: `revise loop` and `final`, world sweeps, Claude workers and any API spending.
+
 ## Task coverage map
 
 `task-coverage/` pins public taxonomies and records each row's evidence class,
