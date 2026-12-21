@@ -12571,6 +12571,12 @@
   "ja": "予約された実行がありません",
   "zh": "没有安排的运行"
  },
+ "lines.owner_command_next": {
+  "ko": "소유자가 직접 입력한 이 메시지가 이제 이 업무를 맡겼어요: {command}. 그 명령 아래에서 진행하고, 답에서는 지금 적용되는 것을 말하세요. 같은 범위로 상시 위임을 만들거나 연장하지 말고, 소유자에게 권한 갱신을 묻지 마세요.",
+  "en": "The owner's own typed message now entrusts this line: {command}. Act under that command and say in your reply what is now in force. Do not draft or extend a standing delegation for the same scope, and do not ask the owner to renew the authority.",
+  "ja": "オーナーが自分で入力したこのメッセージが、いまこの業務を任せました: {command}。その命令のもとで進め、返信ではいま適用されていることを伝えてください。同じ範囲で常時委任を作ったり延長したりせず、オーナーに権限の更新を尋ねないでください。",
+  "zh": "所有者亲自输入的这条消息现在已委托这项工作：{command}。请在该命令下进行，并在回复中说明现在生效的内容。不要为同一范围起草或延长常设委托，也不要请所有者续期权限。"
+ },
  "lines.opened_next": {
   "ko": "맡은 일 {line}을 열었어요. 소유자가 실행 예약을 요청했다면 schedule_preparation에 line={line}을 주세요. 맡았다는 안내는 Still이 따로 보내니 답에서 반복하지 마세요.",
   "en": "Opened line {line}. If the owner requested a schedule, use schedule_preparation line={line}. Still tells the owner it was taken on in its own message; do not repeat that in your reply.",

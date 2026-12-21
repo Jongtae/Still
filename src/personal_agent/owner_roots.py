@@ -619,6 +619,19 @@ def standing_line_root(db, now, line_id):
                            (KIND_COMMAND, VIA_TYPED, line_id, now)).fetchone())
 
 
+def standing_line_roots(db, now):
+    """#2084: for each line, the root of the owner's entrusting that stands at ``now`` (``standing_line_root``).
+
+    Newest first per line, as the line's new work records it; lines whose entrusting has no standing root are absent.
+    """
+    found = {}
+    for record in db.execute('SELECT * FROM owner_roots WHERE kind=? AND via=? AND line_id IS NOT NULL AND source_row IS NULL '
+                             'AND revoked_at IS NULL AND (ends_at IS NULL OR ends_at>?) ORDER BY created_at DESC, id',
+                             (KIND_COMMAND, VIA_TYPED, now)):
+        found.setdefault(record['line_id'], _row(record))
+    return list(found.values())
+
+
 def revoke_line_roots(db, now, line_id, reason=LINE_STOPPED):
     """#1896: the owner stopped the line or its work: every root of its entrusting ends (inside the stop).
 

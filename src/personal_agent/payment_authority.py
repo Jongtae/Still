@@ -17,6 +17,20 @@ from .messages import WEB_LANGUAGES
 from .refusal_resolutions import mark_refusal
 from .quickstart_service import (LOG, ToolError, msg, not_run, owner_language, prep)
 
+def _until(root):
+    """When ``root`` ends, in local time, or that the owner ends it."""
+    return (time.strftime('%Y-%m-%d %H:%M',time.localtime(root['ends_at'])) if root.get('ends_at')
+            else 'the owner ends it')
+
+
+def _command_text(brief, root):
+    """#2084: one line's entrusting by the owner's own typed message, as the context and the line's read state it."""
+    from . import entrusted_lines as el
+    return (f"the owner's own typed message entrusted line {el.line_name(brief)!r}; the line's work and its orders act "
+            f"under that command until {_until(root)} (the payment autonomy switch and any loss caps on the account still apply); "
+            "it needs no standing delegation and no renewal before then")
+
+
 #: Guards each service's pending cap latches and measurement notices.
 _CAP_TRIPS_LOCK = threading.Lock()
 
@@ -123,15 +137,18 @@ class PaymentAuthority:
     def context_line(self):
         """#2026: the order authority that stands now, as the gate reads it, for the current context; None for none.
 
-        Facts only (the switch, each standing delegation's scope, end and caps, a cap that refuses now): it grants
-        nothing, and every order is still checked when it is made.
+        Facts only (the switch, each standing delegation's scope, end and caps, a cap that refuses now, and #2084 each
+        active line the owner's own typed message entrusted, with that command's end): it grants nothing, and every
+        order is still checked when it is made.
         """
         from . import entrusted_lines as el, owner_roots
         service=self.service
         with service.store.db() as db:
+            now=service.preparations.clock()
             on=service.payment_autonomy_settings(db=db)['enabled']
-            roots=owner_roots.standing(db,service.preparations.clock())
-            if not on and not roots:return None
+            roots=owner_roots.standing(db,now)
+            commands=self.line_commands(db,now)
+            if not on and not roots and not commands:return None
             held={root['id'] for root,_code,_text in self.cap_hold(db)[0]} if roots else set()
             rows=[]
             for root in roots:
@@ -143,13 +160,32 @@ class PaymentAuthority:
                 if root.get('amount_limit') is not None:parts.append(f"at most {root['amount_limit']:g} each")
                 caps=', '.join(f'{name} {root[name]:g}' for name in owner_roots.LOSS_CAPS if root.get(name) is not None)
                 if caps:parts.append('loss caps '+caps)
-                parts.append('until '+(time.strftime('%Y-%m-%d %H:%M',time.localtime(root['ends_at'])) if root.get('ends_at')
-                                       else 'the owner ends it'))
+                parts.append('until '+_until(root))
                 if root['id'] in held:parts.append('a loss cap is reached, so new orders are refused now')
                 rows.append('; '.join(parts))
         return service._redact_known_secrets(
             ORDER_AUTHORITY_LINE+f"payment autonomy {'on' if on else 'off (each order or payment needs the owner to approve it)'}"
-            +''.join(f' | standing delegation: {row}' for row in rows)).replace('\n',' ')
+            +''.join(f' | standing delegation: {row}' for row in rows)
+            +''.join(f' | owner command: {_command_text(brief,root)}' for root,brief in commands)).replace('\n',' ')
+
+    def line_commands(self, db, now, line_id=None):
+        """#2084: ``(root, brief)`` for each active line whose entrusting by the owner's own typed message stands now.
+
+        That command is the owner root the line's work acts under (C17, #1703; ``record_line_root``), so the AI is
+        told it beside the standing delegations instead of reading an older delegation's end as the line's authority.
+        """
+        from . import entrusted_lines as el, owner_roots
+        found=[]
+        for root in owner_roots.standing_line_roots(db,now):
+            if line_id is not None and root['line_id']!=line_id:continue
+            brief=self.service.lines.readable(root['line_id'],db)
+            if brief and brief['state']==el.STATE_ACTIVE:found.append((root,brief))
+        return found
+
+    def line_command_text(self, line_id, db):
+        """#2084: the owner command that entrusts ``line_id`` now, as one fact for the line's read; None for none."""
+        found=self.line_commands(db,self.service.preparations.clock(),line_id)
+        return self.service._redact_known_secrets(_command_text(found[0][1],found[0][0])) if found else None
 
     def _payment_root(self, job, binding, refusal, *, capability=None, amount=None, db=None, cap_exception=None):
         """#1704: the owner root one action is checked against, or None.

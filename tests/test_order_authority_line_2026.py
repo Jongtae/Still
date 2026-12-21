@@ -11,8 +11,8 @@ from test_line_caps_all_roots_1849 import command_row
 from test_owner_root_delegation_1704 import run_of
 
 
-def line_of(c):
-    text = c.service.current_context_text(run_of(c, command_row(c, c.line))) or ''
+def line_of(c, run=None):
+    text = c.service.current_context_text(run or run_of(c, command_row(c, c.line))) or ''
     return next((line for line in text.split('\n') if line.startswith(ORDER_AUTHORITY_LINE)), None)
 
 
@@ -27,7 +27,13 @@ def test_the_context_states_the_delegation_that_stands_its_scope_and_end(account
 def test_autonomy_off_and_an_ended_delegation_are_stated_as_they_are(account):  # noqa: F811
     connect(account)
     switch(account, False)
-    assert 'payment autonomy off (each order or payment needs the owner to approve it)' in line_of(account)
+    run = run_of(account, command_row(account, account.line))
+    assert 'payment autonomy off (each order or payment needs the owner to approve it)' in line_of(account, run)
     with account.store.db() as db:
         db.execute('UPDATE owner_roots SET ends_at=? WHERE kind=?', (account.clock[0] - 1, owner_roots.KIND_STANDING))
-    assert line_of(account) is None
+    # #2084: the owner's typed command that entrusts the line still stands, and is stated as what it is.
+    line = line_of(account, run)
+    assert '| standing delegation:' not in line and "owner command: the owner's own typed message entrusted line" in line
+    with account.store.db() as db:
+        db.execute('UPDATE owner_roots SET ends_at=? WHERE kind=?', (account.clock[0] - 1, owner_roots.KIND_COMMAND))
+    assert line_of(account, run) is None
