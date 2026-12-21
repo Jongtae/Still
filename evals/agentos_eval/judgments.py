@@ -40,7 +40,9 @@ INPUTS = {
     'connector_effect': ({'tool_name', 'argument_names', 'owner_request'}, {'target', 'form_method'}),  # #1066: target = a browser press's role, name, form fields; #1192: its form's method
     'status_projection': ({'facts'}, set()),
     'owner_act_answer': ({'act', 'items'}, {'target'}),
-    'goal_reached': ({'request', 'observations', 'answer'}, {'failed_steps', 'conversation', 'owner_context', 'plan_reading'}),
+    'goal_reached': ({'request', 'observations', 'answer'}, {'failed_steps', 'conversation', 'owner_context', 'plan_reading',
+                      # #2107: Still's own records of the schedule and of the state changes, as the Work's judgment reads them.
+                      'schedule', 'recorded_changes'}),
     # #926: current_context and prepared are the shipped plan's other sections, given as text.
     'orchestration_plan': ({'request'}, {'conversation', 'owner_context', 'current_context', 'prepared'}),
     'orchestration_escalation': ({'request', 'answer', 'observations', 'failed'}, {'conversation'}),
@@ -300,15 +302,16 @@ def _call(case, cases, judgments, engine, policy, keep_text, *, delivery=None):
             # The current harness also measures older src checkouts. Inspect
             # the caller before forwarding the new optional fact; never retry
             # a judgment after TypeError (it may already have made a call).
-            reading = inputs.pop('plan_reading', '')
+            optional = {name: inputs.pop(name) for name in ('plan_reading', 'schedule', 'recorded_changes') if name in inputs}
             parameters = inspect.signature(judgments.goal_reached).parameters
-            accepts_reading = ('plan_reading' in parameters and parameters['plan_reading'].kind
-                               in (inspect.Parameter.POSITIONAL_OR_KEYWORD, inspect.Parameter.KEYWORD_ONLY)
-                               or any(p.kind == inspect.Parameter.VAR_KEYWORD for p in parameters.values()))
-            if reading and accepts_reading:
-                inputs['plan_reading'] = reading
-                if delivery is not None:
-                    delivery['plan_reading_delivered'] = True
+            for name, fact in optional.items():
+                accepts = (name in parameters and parameters[name].kind
+                           in (inspect.Parameter.POSITIONAL_OR_KEYWORD, inspect.Parameter.KEYWORD_ONLY)
+                           or any(p.kind == inspect.Parameter.VAR_KEYWORD for p in parameters.values()))
+                if fact and accepts:
+                    inputs[name] = fact
+                    if name == 'plan_reading' and delivery is not None:
+                        delivery['plan_reading_delivered'] = True
         result = getattr(judgments, role)(**inputs)
     if role == 'connector_effect':
         # #717: this existing ordinary-Work rubric still measures mutation,

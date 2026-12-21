@@ -194,6 +194,26 @@ class JudgmentTests(unittest.TestCase):
                 else:
                     self.assertNotIn('plan_reading', facts)
 
+    def test_schedule_and_recorded_changes_reach_the_judgment_when_the_caller_reads_them(self):
+        # #2107: the two records the Work's own judgment gets; an older caller without them is still measured.
+        cases = subset(j.load_cases(ROOT / 'evals/judgments/cases-v6-2107-schedule-part.json'), 'part-once-later-ko')
+        given = cases['cases'][0]['input']
+
+        class BaselineCaller(s.conversation_handoff.ConversationJudgments):
+            def goal_reached(self, request, observations, answer='', *, conversation='', owner_context=''):
+                return super().goal_reached(request, observations, answer=answer, conversation=conversation,
+                                            owner_context=owner_context)
+
+        for caller, delivered in ((s.conversation_handoff.ConversationJudgments, True), (BaselineCaller, False)):
+            with self.subTest(caller=caller):
+                transport = Transport([{'answer': True, 'gap': '', 'note': ''}])
+                routed = engine(transport, [])
+                [row] = j.run(cases, caller(routed), routed, audit=[], roles=['goal_reached'])
+                self.assertEqual(row['outcome'], 'decided')
+                _, facts = parse_prompt(transport.calls[0]['input'][-1]['content'])
+                for name in ('schedule', 'recorded_changes'):
+                    self.assertEqual(facts.get(name), given[name] if delivered else None)
+
     def test_plan_reading_absence_is_recorded_and_a_typeerror_is_never_retried(self):
         cases = subset(self.cases, 'goal-served')
         rows, _, _ = self.measure(cases)

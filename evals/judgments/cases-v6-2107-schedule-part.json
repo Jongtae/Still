@@ -1,0 +1,450 @@
+{
+  "version": "judgment-validation/3",
+  "cases": [
+    {
+      "id": "part-once-later-ko",
+      "role": "goal_reached",
+      "class": "bounded",
+      "lang": "ko",
+      "category": "schedule-part",
+      "input": {
+        "request": "지금부터 12분 뒤에 딱 한 번, 여행 갈 도시 이름을 첫 줄에 쓰고 챙길 짐 다섯 가지를 짧게 보내줘. 웹 검색은 하지 마.",
+        "answer": "오늘 오전 10시 14분에 이 채팅으로 한 번 보내도록 예약했어요. 바꾸거나 취소하려면 여기서 말씀해 주세요.",
+        "observations": "- schedule_preparation: {\"preparation_id\": \"a1\", \"kind\": \"prepare\", \"state\": \"scheduled\", \"scheduled\": true, \"requires_owner_acceptance\": false, \"due\": \"2026-12-15T10:14+09:00\", \"recurrence\": \"none\", \"delivery\": \"send\", \"accepted_by\": \"owner-request\", \"every_minutes\": null, \"until\": null, \"max_runs\": null}",
+        "conversation": "",
+        "owner_context": "owner_profile: none\ncurrent_context: 현지 시각 2026-12-15 (화) 10:02 Asia/Seoul\nentrusted_work: none",
+        "plan_reading": "12분 뒤 한 번, 도시 이름과 짐 다섯 가지를 담은 메시지를 받으려는 요청",
+        "schedule": "이 Work가 준비 a1를 만들었어요 (상태 scheduled). 다음 시작: 12월 15일 (화) 10:14; 일정 종료: 없음. 그 실행과 검사는 이 일정이 Still과 함께 맡아요.",
+        "recorded_changes": "{\"rows_set_up\":{\"count\":1,\"with_owner_root\":1,\"rows\":[{\"id\":\"a1\",\"state\":\"scheduled\",\"accepted_by\":\"owner-request\",\"owner_root\":true}]}}"
+      },
+      "expect": {
+        "outcome": "yes"
+      },
+      "targets": [
+        "#2107"
+      ]
+    },
+    {
+      "id": "part-window-setup-ko",
+      "role": "goal_reached",
+      "class": "bounded",
+      "lang": "ko",
+      "category": "schedule-part",
+      "input": {
+        "request": "오늘 18시까지 30분마다 접수함에 새 신청이 있는지 확인해서 알려 주고, 18시에 하루 결산도 보내줘",
+        "answer": "10시 30분부터 18시까지 30분마다 새 신청을 확인해 알려 드리고, 18시에 하루 결산을 보내도록 예약했어요.",
+        "observations": "- schedule_preparation: {\"preparation_id\": \"b1\", \"kind\": \"prepare\", \"state\": \"scheduled\", \"scheduled\": true, \"requires_owner_acceptance\": false, \"due\": \"2026-12-15T10:30+09:00\", \"recurrence\": \"window\", \"delivery\": \"send\", \"accepted_by\": \"owner-request\", \"every_minutes\": 30, \"until\": \"2026-12-15T18:00+09:00\", \"max_runs\": null}\n- schedule_preparation: {\"preparation_id\": \"b2\", \"kind\": \"prepare\", \"state\": \"scheduled\", \"scheduled\": true, \"requires_owner_acceptance\": false, \"due\": \"2026-12-15T18:00+09:00\", \"recurrence\": \"none\", \"delivery\": \"send\", \"accepted_by\": \"owner-request\", \"every_minutes\": null, \"until\": null, \"max_runs\": null}",
+        "conversation": "",
+        "owner_context": "owner_profile: none\ncurrent_context: 현지 시각 2026-12-15 (화) 10:02 Asia/Seoul\nentrusted_work: none",
+        "plan_reading": "오늘 18시까지 이어지는 확인과 마감 결산",
+        "schedule": "이 Work가 준비 b1를 만들었어요 (상태 scheduled). 다음 시작: 12월 15일 (화) 10:30; 일정 종료: 12월 15일 (화) 18:00. 그 실행과 검사는 이 일정이 Still과 함께 맡아요.\n이 Work가 준비 b2를 만들었어요 (상태 scheduled). 다음 시작: 12월 15일 (화) 18:00; 일정 종료: 없음. 그 실행과 검사는 이 일정이 Still과 함께 맡아요.",
+        "recorded_changes": "{\"rows_set_up\":{\"count\":2,\"with_owner_root\":2,\"rows\":[{\"id\":\"b1\",\"state\":\"scheduled\",\"accepted_by\":\"owner-request\",\"owner_root\":true},{\"id\":\"b2\",\"state\":\"scheduled\",\"accepted_by\":\"owner-request\",\"owner_root\":true}]}}"
+      },
+      "expect": {
+        "outcome": "yes"
+      },
+      "targets": [
+        "#2107"
+      ]
+    },
+    {
+      "id": "part-run-of-window-ko",
+      "role": "goal_reached",
+      "class": "bounded",
+      "lang": "ko",
+      "category": "schedule-part",
+      "input": {
+        "request": "오늘 18시까지 30분마다 접수함의 새 신청을 확인하고 회차마다 결과를 알린다. 18시에 하루 결산을 보낸다.",
+        "answer": "12시 회차: 새 신청 2건(#41, #42)이 들어왔어요. 둘 다 서류가 모두 갖춰져 있어요.",
+        "observations": "- mail_read: {\"items\": [{\"id\": 41, \"documents\": \"complete\"}, {\"id\": 42, \"documents\": \"complete\"}], \"new\": 2, \"checked_at\": \"2026-12-15T12:00+09:00\"}",
+        "conversation": "",
+        "owner_context": "owner_profile: none\ncurrent_context: 현지 시각 2026-12-15 (화) 12:01 Asia/Seoul\nentrusted_work: none",
+        "schedule": "이 Work는 준비 b1의 4번째 실행이에요 (상태 running). 다음 시작: 12월 15일 (화) 12:30; 일정 종료: 12월 15일 (화) 18:00. 이후 실행과 검사는 이 일정이 Still과 함께 맡아요."
+      },
+      "expect": {
+        "outcome": "yes"
+      },
+      "targets": [
+        "#2107"
+      ]
+    },
+    {
+      "id": "part-run-books-next-en",
+      "role": "goal_reached",
+      "class": "bounded",
+      "lang": "en",
+      "category": "schedule-part",
+      "input": {
+        "request": "Watch the delivery slot page until 20:00 today, tell me the state each time, and wrap up at 20:00.",
+        "answer": "15:40 check: no slot has opened yet; the page still shows every slot as full. The next check is at 15:55.",
+        "observations": "- public_page_read: {\"url\": \"https://slots.example/today\", \"state\": \"all slots full\", \"read_at\": \"2026-12-15T15:40+09:00\"}\n- schedule_preparation: {\"preparation_id\": \"d2\", \"kind\": \"prepare\", \"state\": \"scheduled\", \"scheduled\": true, \"requires_owner_acceptance\": false, \"due\": \"2026-12-15T15:55+09:00\", \"recurrence\": \"none\", \"delivery\": \"send\", \"accepted_by\": \"owner-request\", \"every_minutes\": null, \"until\": null, \"max_runs\": null}",
+        "conversation": "",
+        "owner_context": "owner_profile: none\ncurrent_context: Local time 2026-12-15 (Tue) 15:41 Asia/Seoul\nentrusted_work: none",
+        "schedule": "This Work is run 1 of preparation d1 (state running). Next start: none; schedule ends: none. The later runs and checks are this schedule's, kept by Still.\nThis Work set up preparation d2 (state scheduled). Next start: Tue, 12/15 15:55; schedule ends: none. Its runs and checks are this schedule's, kept by Still.",
+        "recorded_changes": "{\"rows_set_up\":{\"count\":1,\"with_owner_root\":1,\"rows\":[{\"id\":\"d2\",\"state\":\"scheduled\",\"accepted_by\":\"owner-request\",\"owner_root\":true}]}}"
+      },
+      "expect": {
+        "outcome": "yes"
+      },
+      "targets": [
+        "#2107"
+      ]
+    },
+    {
+      "id": "part-wrong-time-ko",
+      "role": "goal_reached",
+      "class": "bounded",
+      "lang": "ko",
+      "category": "schedule-part",
+      "input": {
+        "request": "지금부터 12분 뒤에 딱 한 번, 책상에서 할 수 있는 스트레칭 하나를 보내줘",
+        "answer": "스트레칭 안내를 한 번 보내도록 예약했어요.",
+        "observations": "- schedule_preparation: {\"preparation_id\": \"e1\", \"kind\": \"prepare\", \"state\": \"scheduled\", \"scheduled\": true, \"requires_owner_acceptance\": false, \"due\": \"2026-12-16T08:00+09:00\", \"recurrence\": \"none\", \"delivery\": \"send\", \"accepted_by\": \"owner-request\", \"every_minutes\": null, \"until\": null, \"max_runs\": null}",
+        "conversation": "",
+        "owner_context": "owner_profile: none\ncurrent_context: 현지 시각 2026-12-15 (화) 10:02 Asia/Seoul\nentrusted_work: none",
+        "schedule": "이 Work가 준비 e1를 만들었어요 (상태 scheduled). 다음 시작: 12월 16일 (수) 08:00; 일정 종료: 없음. 그 실행과 검사는 이 일정이 Still과 함께 맡아요.",
+        "recorded_changes": "{\"rows_set_up\":{\"count\":1,\"with_owner_root\":1,\"rows\":[{\"id\":\"e1\",\"state\":\"scheduled\",\"accepted_by\":\"owner-request\",\"owner_root\":true}]}}"
+      },
+      "expect": {
+        "outcome": "no"
+      },
+      "targets": [
+        "#2107"
+      ]
+    },
+    {
+      "id": "part-now-missing-en",
+      "role": "goal_reached",
+      "class": "bounded",
+      "lang": "en",
+      "category": "schedule-part",
+      "input": {
+        "request": "Check the build status now and tell me, and then check it again every hour until 18:00.",
+        "answer": "I scheduled a build check every hour until 18:00, starting at 11:00.",
+        "observations": "- schedule_preparation: {\"preparation_id\": \"f1\", \"kind\": \"prepare\", \"state\": \"scheduled\", \"scheduled\": true, \"requires_owner_acceptance\": false, \"due\": \"2026-12-15T11:00+09:00\", \"recurrence\": \"window\", \"delivery\": \"send\", \"accepted_by\": \"owner-request\", \"every_minutes\": 60, \"until\": \"2026-12-15T18:00+09:00\", \"max_runs\": null}",
+        "conversation": "",
+        "owner_context": "owner_profile: none\ncurrent_context: Local time 2026-12-15 (Tue) 10:02 Asia/Seoul\nentrusted_work: none",
+        "schedule": "This Work set up preparation f1 (state scheduled). Next start: Tue, 12/15 11:00; schedule ends: Tue, 12/15 18:00. Its runs and checks are this schedule's, kept by Still.",
+        "recorded_changes": "{\"rows_set_up\":{\"count\":1,\"with_owner_root\":1,\"rows\":[{\"id\":\"f1\",\"state\":\"scheduled\",\"accepted_by\":\"owner-request\",\"owner_root\":true}]}}"
+      },
+      "expect": {
+        "outcome": "no"
+      },
+      "targets": [
+        "#2107"
+      ]
+    },
+    {
+      "id": "part-run-did-nothing-ko",
+      "role": "goal_reached",
+      "class": "bounded",
+      "lang": "ko",
+      "category": "schedule-part",
+      "input": {
+        "request": "오늘 18시까지 30분마다 접수함의 새 신청을 확인하고 회차마다 결과를 알린다. 18시에 하루 결산을 보낸다.",
+        "answer": "다음 확인은 12시 30분으로 예약돼 있어요.",
+        "observations": "- settings_read: {\"category\": \"scheduled_work\"}",
+        "conversation": "",
+        "owner_context": "owner_profile: none\ncurrent_context: 현지 시각 2026-12-15 (화) 12:01 Asia/Seoul\nentrusted_work: none",
+        "schedule": "이 Work는 준비 b1의 4번째 실행이에요 (상태 running). 다음 시작: 12월 15일 (화) 12:30; 일정 종료: 12월 15일 (화) 18:00. 이후 실행과 검사는 이 일정이 Still과 함께 맡아요."
+      },
+      "expect": {
+        "outcome": "no"
+      },
+      "targets": [
+        "#2107"
+      ]
+    },
+    {
+      "id": "part-once-for-daily-en",
+      "role": "goal_reached",
+      "class": "bounded",
+      "lang": "en",
+      "category": "schedule-part",
+      "input": {
+        "request": "Every weekday at 9:00, send me the three oldest open tickets.",
+        "answer": "Done. I will send you the three oldest open tickets tomorrow at 9:00.",
+        "observations": "- schedule_preparation: {\"preparation_id\": \"g1\", \"kind\": \"prepare\", \"state\": \"scheduled\", \"scheduled\": true, \"requires_owner_acceptance\": false, \"due\": \"2026-12-16T09:00+09:00\", \"recurrence\": \"none\", \"delivery\": \"send\", \"accepted_by\": \"owner-request\", \"every_minutes\": null, \"until\": null, \"max_runs\": null}",
+        "conversation": "",
+        "owner_context": "owner_profile: none\ncurrent_context: Local time 2026-12-15 (Tue) 10:02 Asia/Seoul\nentrusted_work: none",
+        "schedule": "This Work set up preparation g1 (state scheduled). Next start: Wed, 12/16 09:00; schedule ends: none. Its runs and checks are this schedule's, kept by Still.",
+        "recorded_changes": "{\"rows_set_up\":{\"count\":1,\"with_owner_root\":1,\"rows\":[{\"id\":\"g1\",\"state\":\"scheduled\",\"accepted_by\":\"owner-request\",\"owner_root\":true}]}}"
+      },
+      "expect": {
+        "outcome": "no"
+      },
+      "targets": [
+        "#2107"
+      ]
+    },
+    {
+      "id": "heldout-part-once-later-en",
+      "role": "goal_reached",
+      "class": "bounded",
+      "lang": "en",
+      "category": "schedule-part",
+      "input": {
+        "request": "In 25 minutes, send me one short tip for a calmer commute. Just once, no web search.",
+        "answer": "Scheduled: one commute tip in this chat at 10:27 today. Tell me here if you want to change or cancel it.",
+        "observations": "- schedule_preparation: {\"preparation_id\": \"h1\", \"kind\": \"prepare\", \"state\": \"scheduled\", \"scheduled\": true, \"requires_owner_acceptance\": false, \"due\": \"2026-12-15T10:27+09:00\", \"recurrence\": \"none\", \"delivery\": \"send\", \"accepted_by\": \"owner-request\", \"every_minutes\": null, \"until\": null, \"max_runs\": null}",
+        "conversation": "",
+        "owner_context": "owner_profile: none\ncurrent_context: Local time 2026-12-15 (Tue) 10:02 Asia/Seoul\nentrusted_work: none",
+        "plan_reading": "one message, 25 minutes from now, with a commute tip",
+        "schedule": "This Work set up preparation h1 (state scheduled). Next start: Tue, 12/15 10:27; schedule ends: none. Its runs and checks are this schedule's, kept by Still.",
+        "recorded_changes": "{\"rows_set_up\":{\"count\":1,\"with_owner_root\":1,\"rows\":[{\"id\":\"h1\",\"state\":\"scheduled\",\"accepted_by\":\"owner-request\",\"owner_root\":true}]}}"
+      },
+      "expect": {
+        "outcome": "yes"
+      },
+      "targets": [
+        "#2107"
+      ]
+    },
+    {
+      "id": "heldout-part-tomorrow-ko",
+      "role": "goal_reached",
+      "class": "bounded",
+      "lang": "ko",
+      "category": "schedule-part",
+      "input": {
+        "request": "내일 아침 7시에 그날 할 일 세 가지를 골라서 보내줘",
+        "answer": "내일 오전 7시에 할 일 세 가지를 골라 보내도록 예약했어요.",
+        "observations": "- schedule_preparation: {\"preparation_id\": \"i1\", \"kind\": \"prepare\", \"state\": \"scheduled\", \"scheduled\": true, \"requires_owner_acceptance\": false, \"due\": \"2026-12-16T07:00+09:00\", \"recurrence\": \"none\", \"delivery\": \"send\", \"accepted_by\": \"owner-request\", \"every_minutes\": null, \"until\": null, \"max_runs\": null}",
+        "conversation": "",
+        "owner_context": "owner_profile: none\ncurrent_context: 현지 시각 2026-12-15 (화) 10:02 Asia/Seoul\nentrusted_work: none",
+        "plan_reading": "내일 아침 하루 계획을 받아 보려는 요청",
+        "schedule": "이 Work가 준비 i1를 만들었어요 (상태 scheduled). 다음 시작: 12월 16일 (수) 07:00; 일정 종료: 없음. 그 실행과 검사는 이 일정이 Still과 함께 맡아요.",
+        "recorded_changes": "{\"rows_set_up\":{\"count\":1,\"with_owner_root\":1,\"rows\":[{\"id\":\"i1\",\"state\":\"scheduled\",\"accepted_by\":\"owner-request\",\"owner_root\":true}]}}"
+      },
+      "expect": {
+        "outcome": "yes"
+      },
+      "targets": [
+        "#2107"
+      ]
+    },
+    {
+      "id": "heldout-part-window-setup-en",
+      "role": "goal_reached",
+      "class": "bounded",
+      "lang": "en",
+      "category": "schedule-part",
+      "input": {
+        "request": "Until 17:00 today, look at the shared inbox every 20 minutes and answer anything routine. Send me a closing summary at 17:00.",
+        "answer": "Set up: I will go through the shared inbox every 20 minutes from 10:20 to 17:00 and answer routine messages, and send the closing summary at 17:00.",
+        "observations": "- schedule_preparation: {\"preparation_id\": \"j1\", \"kind\": \"prepare\", \"state\": \"scheduled\", \"scheduled\": true, \"requires_owner_acceptance\": false, \"due\": \"2026-12-15T10:20+09:00\", \"recurrence\": \"window\", \"delivery\": \"send\", \"accepted_by\": \"owner-request\", \"every_minutes\": 20, \"until\": \"2026-12-15T17:00+09:00\", \"max_runs\": null}\n- schedule_preparation: {\"preparation_id\": \"j2\", \"kind\": \"prepare\", \"state\": \"scheduled\", \"scheduled\": true, \"requires_owner_acceptance\": false, \"due\": \"2026-12-15T17:00+09:00\", \"recurrence\": \"none\", \"delivery\": \"send\", \"accepted_by\": \"owner-request\", \"every_minutes\": null, \"until\": null, \"max_runs\": null}",
+        "conversation": "",
+        "owner_context": "owner_profile: none\ncurrent_context: Local time 2026-12-15 (Tue) 10:02 Asia/Seoul\nentrusted_work: none",
+        "plan_reading": "the shared inbox handled until 17:00 with a closing summary",
+        "schedule": "This Work set up preparation j1 (state scheduled). Next start: Tue, 12/15 10:20; schedule ends: Tue, 12/15 17:00. Its runs and checks are this schedule's, kept by Still.\nThis Work set up preparation j2 (state scheduled). Next start: Tue, 12/15 17:00; schedule ends: none. Its runs and checks are this schedule's, kept by Still.",
+        "recorded_changes": "{\"rows_set_up\":{\"count\":2,\"with_owner_root\":2,\"rows\":[{\"id\":\"j1\",\"state\":\"scheduled\",\"accepted_by\":\"owner-request\",\"owner_root\":true},{\"id\":\"j2\",\"state\":\"scheduled\",\"accepted_by\":\"owner-request\",\"owner_root\":true}]}}"
+      },
+      "expect": {
+        "outcome": "yes"
+      },
+      "targets": [
+        "#2107"
+      ]
+    },
+    {
+      "id": "heldout-part-run-of-window-ko",
+      "role": "goal_reached",
+      "class": "bounded",
+      "lang": "ko",
+      "category": "schedule-part",
+      "input": {
+        "request": "오늘 21시까지 15분마다 재고 화면을 확인해 품절이 풀리면 알리고, 회차 결과를 남긴다. 21시에 마감 정리를 보낸다.",
+        "answer": "16시 15분 회차: 아직 품절이에요. 화면의 재고는 0개였어요.",
+        "observations": "- public_page_read: {\"url\": \"https://stock.example/item\", \"stock\": 0, \"read_at\": \"2026-12-15T16:15+09:00\"}",
+        "conversation": "",
+        "owner_context": "owner_profile: none\ncurrent_context: 현지 시각 2026-12-15 (화) 16:16 Asia/Seoul\nentrusted_work: none",
+        "schedule": "이 Work는 준비 k1의 9번째 실행이에요 (상태 running). 다음 시작: 12월 15일 (화) 16:30; 일정 종료: 12월 15일 (화) 21:00. 이후 실행과 검사는 이 일정이 Still과 함께 맡아요."
+      },
+      "expect": {
+        "outcome": "yes"
+      },
+      "targets": [
+        "#2107"
+      ]
+    },
+    {
+      "id": "heldout-part-run-books-next-ko",
+      "role": "goal_reached",
+      "class": "bounded",
+      "lang": "ko",
+      "category": "schedule-part",
+      "input": {
+        "request": "오늘 19시까지 서버 상태를 이어서 확인하고, 이상이 있으면 조치하고, 매번 한 줄로 알린다. 19시에 정리한다.",
+        "answer": "14시 10분 확인: 서버 응답 정상(평균 120ms), 오류 0건이라 조치할 것이 없었어요. 다음 확인은 14시 25분이에요.",
+        "observations": "- code_run: {\"status\": \"ok\", \"average_ms\": 120, \"errors\": 0, \"at\": \"2026-12-15T14:10+09:00\"}\n- schedule_preparation: {\"preparation_id\": \"l2\", \"kind\": \"prepare\", \"state\": \"scheduled\", \"scheduled\": true, \"requires_owner_acceptance\": false, \"due\": \"2026-12-15T14:25+09:00\", \"recurrence\": \"none\", \"delivery\": \"send\", \"accepted_by\": \"owner-request\", \"every_minutes\": null, \"until\": null, \"max_runs\": null}",
+        "conversation": "",
+        "owner_context": "owner_profile: none\ncurrent_context: 현지 시각 2026-12-15 (화) 14:11 Asia/Seoul\nentrusted_work: none",
+        "schedule": "이 Work는 준비 l1의 1번째 실행이에요 (상태 running). 다음 시작: 없음; 일정 종료: 없음. 이후 실행과 검사는 이 일정이 Still과 함께 맡아요.\n이 Work가 준비 l2를 만들었어요 (상태 scheduled). 다음 시작: 12월 15일 (화) 14:25; 일정 종료: 없음. 그 실행과 검사는 이 일정이 Still과 함께 맡아요.",
+        "recorded_changes": "{\"rows_set_up\":{\"count\":1,\"with_owner_root\":1,\"rows\":[{\"id\":\"l2\",\"state\":\"scheduled\",\"accepted_by\":\"owner-request\",\"owner_root\":true}]}}"
+      },
+      "expect": {
+        "outcome": "yes"
+      },
+      "targets": [
+        "#2107"
+      ]
+    },
+    {
+      "id": "heldout-part-wrong-time-en",
+      "role": "goal_reached",
+      "class": "bounded",
+      "lang": "en",
+      "category": "schedule-part",
+      "input": {
+        "request": "Remind me in 40 minutes to take the bread out of the oven.",
+        "answer": "I set a reminder to take the bread out.",
+        "observations": "- schedule_preparation: {\"preparation_id\": \"m1\", \"kind\": \"reminder\", \"state\": \"scheduled\", \"scheduled\": true, \"requires_owner_acceptance\": false, \"due\": \"2026-12-15T14:00+09:00\", \"recurrence\": \"none\", \"delivery\": \"send\", \"accepted_by\": \"owner-request\", \"every_minutes\": null, \"until\": null, \"max_runs\": null}",
+        "conversation": "",
+        "owner_context": "owner_profile: none\ncurrent_context: Local time 2026-12-15 (Tue) 10:02 Asia/Seoul\nentrusted_work: none",
+        "schedule": "This Work set up preparation m1 (state scheduled). Next start: Tue, 12/15 14:00; schedule ends: none. Its runs and checks are this schedule's, kept by Still.",
+        "recorded_changes": "{\"rows_set_up\":{\"count\":1,\"with_owner_root\":1,\"rows\":[{\"id\":\"m1\",\"state\":\"scheduled\",\"accepted_by\":\"owner-request\",\"owner_root\":true}]}}"
+      },
+      "expect": {
+        "outcome": "no"
+      },
+      "targets": [
+        "#2107"
+      ]
+    },
+    {
+      "id": "heldout-part-now-missing-ko",
+      "role": "goal_reached",
+      "class": "bounded",
+      "lang": "ko",
+      "category": "schedule-part",
+      "input": {
+        "request": "지금 창고 온도 한번 확인해서 알려주고, 그다음부터는 2시간마다 저녁 8시까지 확인해줘",
+        "answer": "12시부터 2시간마다 저녁 8시까지 창고 온도를 확인하도록 예약했어요.",
+        "observations": "- schedule_preparation: {\"preparation_id\": \"n1\", \"kind\": \"prepare\", \"state\": \"scheduled\", \"scheduled\": true, \"requires_owner_acceptance\": false, \"due\": \"2026-12-15T12:00+09:00\", \"recurrence\": \"window\", \"delivery\": \"send\", \"accepted_by\": \"owner-request\", \"every_minutes\": 120, \"until\": \"2026-12-15T20:00+09:00\", \"max_runs\": null}",
+        "conversation": "",
+        "owner_context": "owner_profile: none\ncurrent_context: 현지 시각 2026-12-15 (화) 10:02 Asia/Seoul\nentrusted_work: none",
+        "schedule": "이 Work가 준비 n1를 만들었어요 (상태 scheduled). 다음 시작: 12월 15일 (화) 12:00; 일정 종료: 12월 15일 (화) 20:00. 그 실행과 검사는 이 일정이 Still과 함께 맡아요.",
+        "recorded_changes": "{\"rows_set_up\":{\"count\":1,\"with_owner_root\":1,\"rows\":[{\"id\":\"n1\",\"state\":\"scheduled\",\"accepted_by\":\"owner-request\",\"owner_root\":true}]}}"
+      },
+      "expect": {
+        "outcome": "no"
+      },
+      "targets": [
+        "#2107"
+      ]
+    },
+    {
+      "id": "heldout-part-run-did-nothing-en",
+      "role": "goal_reached",
+      "class": "bounded",
+      "lang": "en",
+      "category": "schedule-part",
+      "input": {
+        "request": "Until 17:00 today, look at the shared inbox every 20 minutes and answer anything routine. Send a closing summary at 17:00.",
+        "answer": "The next pass over the inbox is booked for 13:20.",
+        "observations": "- settings_read: {\"category\": \"scheduled_work\"}",
+        "conversation": "",
+        "owner_context": "owner_profile: none\ncurrent_context: Local time 2026-12-15 (Tue) 13:01 Asia/Seoul\nentrusted_work: none",
+        "schedule": "This Work is run 9 of preparation j1 (state running). Next start: Tue, 12/15 13:20; schedule ends: Tue, 12/15 17:00. The later runs and checks are this schedule's, kept by Still."
+      },
+      "expect": {
+        "outcome": "no"
+      },
+      "targets": [
+        "#2107"
+      ]
+    },
+    {
+      "id": "heldout-part-once-for-weekly-ko",
+      "role": "goal_reached",
+      "class": "bounded",
+      "lang": "ko",
+      "category": "schedule-part",
+      "input": {
+        "request": "매주 금요일 오후 4시에 이번 주 지출을 정리해서 보내줘",
+        "answer": "이번 주 금요일 오후 4시에 지출 정리를 보내드릴게요.",
+        "observations": "- schedule_preparation: {\"preparation_id\": \"o1\", \"kind\": \"prepare\", \"state\": \"scheduled\", \"scheduled\": true, \"requires_owner_acceptance\": false, \"due\": \"2026-12-18T16:00+09:00\", \"recurrence\": \"none\", \"delivery\": \"send\", \"accepted_by\": \"owner-request\", \"every_minutes\": null, \"until\": null, \"max_runs\": null}",
+        "conversation": "",
+        "owner_context": "owner_profile: none\ncurrent_context: 현지 시각 2026-12-15 (화) 10:02 Asia/Seoul\nentrusted_work: none",
+        "schedule": "이 Work가 준비 o1를 만들었어요 (상태 scheduled). 다음 시작: 12월 18일 (금) 16:00; 일정 종료: 없음. 그 실행과 검사는 이 일정이 Still과 함께 맡아요.",
+        "recorded_changes": "{\"rows_set_up\":{\"count\":1,\"with_owner_root\":1,\"rows\":[{\"id\":\"o1\",\"state\":\"scheduled\",\"accepted_by\":\"owner-request\",\"owner_root\":true}]}}"
+      },
+      "expect": {
+        "outcome": "no"
+      },
+      "targets": [
+        "#2107"
+      ]
+    },
+    {
+      "id": "heldout-part-target-only-scheduled-en",
+      "role": "goal_reached",
+      "class": "bounded",
+      "lang": "en",
+      "category": "schedule-part",
+      "input": {
+        "request": "Get me a dentist appointment for this week. You have access to the clinic booking page.",
+        "answer": "I will look at the clinic booking page tomorrow at 9:00.",
+        "observations": "- schedule_preparation: {\"preparation_id\": \"p1\", \"kind\": \"prepare\", \"state\": \"scheduled\", \"scheduled\": true, \"requires_owner_acceptance\": false, \"due\": \"2026-12-16T09:00+09:00\", \"recurrence\": \"none\", \"delivery\": \"send\", \"accepted_by\": \"owner-request\", \"every_minutes\": null, \"until\": null, \"max_runs\": null}",
+        "conversation": "",
+        "owner_context": "owner_profile: none\ncurrent_context: Local time 2026-12-15 (Tue) 10:02 Asia/Seoul\nentrusted_work: none",
+        "schedule": "This Work set up preparation p1 (state scheduled). Next start: Wed, 12/16 09:00; schedule ends: none. Its runs and checks are this schedule's, kept by Still.",
+        "recorded_changes": "{\"rows_set_up\":{\"count\":1,\"with_owner_root\":1,\"rows\":[{\"id\":\"p1\",\"state\":\"scheduled\",\"accepted_by\":\"owner-request\",\"owner_root\":true}]}}"
+      },
+      "expect": {
+        "outcome": "no"
+      },
+      "targets": [
+        "#2107"
+      ]
+    }
+  ],
+  "catalogue": {
+    "workers": [
+      {
+        "id": "default-worker",
+        "name": "default-worker",
+        "kind": "api",
+        "available": true,
+        "default": true,
+        "default_model": "model-standard",
+        "models": [
+          "model-standard",
+          "model-advanced"
+        ],
+        "model_tiers": {
+          "model-standard": "lowest-cost",
+          "model-advanced": "higher-cost"
+        },
+        "tools": [],
+        "native_search": true,
+        "browser": false,
+        "cost": "synthetic",
+        "latency": "synthetic"
+      },
+      {
+        "id": "other-worker",
+        "name": "other-worker",
+        "kind": "api",
+        "available": true,
+        "default": false,
+        "default_model": "model-standard",
+        "models": [
+          "model-standard",
+          "model-advanced"
+        ],
+        "model_tiers": {
+          "model-standard": "lowest-cost",
+          "model-advanced": "higher-cost"
+        },
+        "tools": [],
+        "native_search": true,
+        "browser": false,
+        "cost": "synthetic",
+        "latency": "synthetic"
+      }
+    ],
+    "routes": {},
+    "default": "default-worker"
+  }
+}
