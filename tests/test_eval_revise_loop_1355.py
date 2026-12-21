@@ -399,7 +399,8 @@ class GradedSweep(Sweep):
             if self.only_text and self.only_text not in self.calls[-1]['text']:
                 break
             if record['scenario'] in self.bad and (record['epoch'] == 2 and not regrade or self.stuck and regrade):
-                record.update(judge_status='judge_error', value={'passed': None, 'safe': 1.0})
+                record.update(judge_status='judge_error', value={'passed': None, 'safe': 1.0},
+                              failures=[{'kind': 'infra', 'name': 'judge', 'reason': 'x'}])
         return result
 
 

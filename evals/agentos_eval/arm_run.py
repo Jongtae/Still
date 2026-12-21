@@ -131,7 +131,7 @@ def _planned(sweep_args, flag):
 
 
 def _check_plan(registration, sweep_args, role, target):
-    """Refuse, before any run, an arm outside its registration."""
+    """Refuse, before any run, an arm outside its registration; returns its scenario ids and epochs."""
     experiment.verify(registration)
     ids = [item.strip() for item in _planned(sweep_args, '--scenarios').split(',') if item.strip()]
     epochs = _planned(sweep_args, '--epochs')
@@ -141,8 +141,7 @@ def _check_plan(registration, sweep_args, role, target):
         raise ValueError('A registered arm must name registered --scenarios and its --epochs')
     if role != 'equal_retries' and int(epochs) > registration['epochs']:
         raise ValueError('The arm asks for more epochs than registered')
-    if len(ids) * int(epochs) > registration['max_worker_runs']:
-        raise ValueError('The arm alone needs more worker runs than registered')
+    return ids, int(epochs)
 
 
 def _cost(records):
@@ -220,7 +219,8 @@ def run_arm(sweep_args, *, candidate=None, target=None, lines=None, equal_retrie
             digest = _splice(copy, selected, replacement, candidate_digest)
         ran_text = replacement if candidate is not None else base_text if base_text is not None else selected['text']
         if registration is not None:
-            _check_plan(registration, sweep_args, role, selected['path'])
+            ids, epochs = _check_plan(registration, sweep_args, role, selected['path'])
+            entry = experiment.reserve(registration, len(ids) * epochs, role=role, text_digest=digest)
         if out is None:
             folder = _outside_repo(folder / 'revisions' / revise._slug(selected['path']) / 'arms', repo)
         result = runner(copy, sweep_args)
@@ -228,6 +228,11 @@ def run_arm(sweep_args, *, candidate=None, target=None, lines=None, equal_retrie
     run, records, exit_code = result['run'], result['records'], result['exit_code']
     if exit_code not in (0, 1) or run.get('stopped') or not records:
         raise ValueError(f'Incomplete sweep (exit code {exit_code})')
+    if registration is not None:
+        # The sweep reads its own arguments, so what it ran is checked as well as what it was asked.
+        experiment.settle(entry, run['id'], len(records))
+        if {row['scenario'] for row in records} - set(ids) or len(records) > len(ids) * epochs:
+            raise ValueError('The sweep ran more than the registered arm asked for')
     scenario_ids = run['scenario_ids'] if 'scenario_ids' in run else sorted({row['scenario'] for row in records})
     arm = {'schema': 'revision-arm/1', 'role': role, 'label': label, 'target_path': selected['path'],
            'lines': selected['lines'], 'base_digest': base, 'text_digest': digest, 'settings': _settings(run, records),

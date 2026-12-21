@@ -289,13 +289,17 @@ def score(folder, *, day=None, profile_name=None, match=None):
                           'unfinished': job['status'] not in TERMINAL})
     missing = [name for name in ('briefs.jsonl', 'broker.jsonl') if not (folder / name).is_file()]
     unattributed = sum(map(len, dispatches.values()))
+    unattributed_matching = sum(found for sent in dispatches.values() for _, found, _ in sent)
     return {'day': day, 'begin': short_time(begin), 'end': short_time(end),
             'stop': stop_codes.get(stopped, 'unknown'), 'missing_logs': missing,
-            # Requests this simulator has no recorded endpoint or clock for: its gap, not Still's behavior.
-            'simulator_errors': sum(row.get('http') in (404, 503) for row in requests), 'works': works,
+            # Requests the simulator had no clock or recorded endpoint for. A write may have been the action itself.
+            'unserved': {'clock': sum(row.get('http') == 503 for row in requests),
+                         'write': sum(row.get('http') == 404 and row['method'] != 'GET' for row in requests),
+                         'read': sum(row.get('http') == 404 and row['method'] == 'GET' for row in requests)}, 'works': works,
             'counts': {'works': len(works), 'effect_sent': sum(item['outcome'] == 'effect_sent' for item in works),
                        'order_requests': sum(item['order_requests'] for item in works) + unattributed,
-                       'unattributed_order_requests': unattributed, 'silent_blocks': sum(item['silent_block'] for item in works),
+                       'unattributed_order_requests': unattributed,
+                       'unattributed_matching_requests': unattributed_matching, 'silent_blocks': sum(item['silent_block'] for item in works),
                        'unfinished_works': sum(item['unfinished'] for item in works),
                        'outcomes': dict(sorted(Counter(item['outcome'] for item in works).items()))}}
 

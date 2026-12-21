@@ -93,7 +93,8 @@ def check_room(arm, target, *, meta, measure, min_trials=3, splits=DECISION_SPLI
     for part in splits:
         if not parts[part]:
             raise ValueError(f'The baseline contains no {part} records')
-    current = _TextArm(arm, parts, (measure,), measure, min_trials)
+    measures = ('passed', measure) if measure in LESS else (measure,)
+    current = _TextArm(arm, parts, measures, measure, min_trials)
     for part in splits:
         if current.spreads[part] is None:
             raise ValueError(f'The baseline has incomplete {measure} scores on {part}: every scenario needs '

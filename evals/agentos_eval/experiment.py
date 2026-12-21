@@ -77,6 +77,42 @@ def verify(registration):
     return registration
 
 
+def _ledger(registration):
+    return eval_home() / 'experiment-runs' / registration['digest'].removeprefix('sha256:')
+
+
+def _entries(folder):
+    # An unreadable entry may hold spent runs or an earlier look; it must stop the reader, not be skipped.
+    return [json.loads(path.read_text(encoding='utf-8')) for path in sorted(folder.glob('*.json'))]
+
+
+def _add(folder, entry):
+    folder.mkdir(parents=True, exist_ok=True)
+    with NamedTemporaryFile(mode='w', encoding='utf-8', dir=folder, suffix='.json', delete=False) as output:
+        output.write(json.dumps(entry, indent=2) + '\n')
+    return Path(output.name)
+
+
+def reserve(registration, runs, *, role, text_digest):
+    """Charge an arm's runs to the registered cap before it starts; one that dies keeps its charge."""
+    folder = _ledger(registration)
+    spent = sum(entry['worker_runs'] for entry in _entries(folder))
+    if spent + runs > registration['max_worker_runs']:
+        raise ValueError(f'This arm needs {runs} worker runs; {registration["max_worker_runs"] - spent} of the registered '
+                         f'{registration["max_worker_runs"]} remain')
+    return _add(folder, {'role': role, 'text_digest': text_digest, 'worker_runs': runs, 'run_id': None})
+
+
+def settle(path, run_id, runs):
+    entry = json.loads(path.read_text(encoding='utf-8'))
+    path.write_text(json.dumps({**entry, 'run_id': run_id, 'worker_runs': max(runs, entry['worker_runs'])}, indent=2) + '\n',
+                    encoding='utf-8')
+
+
+def _run_ids(arm):
+    return {arm.get('run_id'), *arm.get('merged_runs', [])}
+
+
 def compare(registration, baseline, candidates, *, meta, equal_retries):
     """Decide with the registered rule only; the caller cannot pass another target, tolerance, split or bar."""
     verify(registration)
@@ -96,6 +132,9 @@ def compare(registration, baseline, candidates, *, meta, equal_retries):
     cells = len(registration['scenario_ids']) * registration['epochs']
     if any(len(arm['records']) != cells for arm in arms[:1 + len(candidates)]):
         blocked.append('An arm has more or fewer runs than registered')
+    shown = set().union(*map(_run_ids, arms))
+    if hidden := [entry for entry in _entries(_ledger(registration)) if entry['run_id'] and entry['run_id'] not in shown]:
+        blocked.append(f'{len(hidden)} finished arms of this registration are not in the comparison')
     spent = [(arm.get('cost') or {}).get('worker_runs') for arm in arms]
     if any(type(runs) is not int for runs in spent) or sum(spent) > registration['max_worker_runs']:
         blocked.append('The arms used more worker runs than registered, or an unknown number')
@@ -123,38 +162,38 @@ def heldout_use(arms, meta, *, now=None):
 
     ``fresh``: no earlier look at any of these exact cases for the same target text. ``reused``: an earlier
     look exists, so the result is validation evidence, not a final claim. ``unknown``: a case's content or the
-    run is not recorded. Looking again at the same runs, or some of them, is the same look. A case whose content changed is new.
+    run is not recorded; the look still counts for later ones. Looks from before #2091 are not counted. Looking again at the same runs, or some of them, is the same look. A case whose content changed is new.
     """
     cases, runs, targets = {}, set(), set()
     for arm in arms:
         targets.add(arm.get('target_path'))
-        runs.add(arm.get('run_id'))
+        runs |= _run_ids(arm)
         for ident in arm['scenario_ids']:
             row = meta.get(ident) or {}
             if row.get('source') != 'local' and row.get('split') == 'heldout':
                 cases[ident] = ((arm.get('pins') or {}).get('scenarios') or {}).get(ident)
     if not cases:
         return None
-    if None in cases.values() or None in runs or None in targets or len(targets) != 1:
+    if len(targets) != 1 or None in targets:
         return {'status': 'unknown', 'cases': len(cases), 'earlier_looks': None}
     target = targets.pop()
-    digests, folder = sorted(set(cases.values())), _uses(target)
-    earlier, same = 0, None
-    for path in sorted(folder.glob('*.json')):
-        # An unreadable entry may be an earlier look; it must not make a case look fresh.
-        entry = json.loads(path.read_text(encoding='utf-8'))
-        if runs <= set(entry['runs']):
-            same = entry
-        elif set(entry['cases']) & set(digests):
-            earlier += 1
-    if same is not None:
-        return {'status': same['status'], 'cases': len(cases), 'earlier_looks': same['earlier_looks']}
-    status = 'reused' if earlier else 'fresh'
-    entry = {'schema': USE_SCHEMA, 'target_path': target, 'runs': sorted(runs), 'cases': digests, 'status': status,
+    folder, known = _uses(target), None not in cases.values() and None not in runs
+    runs.discard(None)
+
+    def seen(entry):
+        # A case whose version either look did not record counts as the same case.
+        return any(ident in entry['cases'] and (None in (digest, entry['cases'][ident]) or digest == entry['cases'][ident])
+                   for ident, digest in cases.items())
+
+    earlier = 0
+    for entry in _entries(folder):
+        if known and entry['status'] != 'unknown' and runs <= set(entry['runs']):
+            return {'status': entry['status'], 'cases': len(cases), 'earlier_looks': entry['earlier_looks']}
+        earlier += seen(entry)
+    status = 'reused' if earlier else 'fresh' if known else 'unknown'
+    entry = {'schema': USE_SCHEMA, 'target_path': target, 'runs': sorted(runs), 'cases': cases, 'status': status,
              'earlier_looks': earlier, 'looked_at': (now or datetime.now(timezone.utc)).strftime('%Y-%m-%dT%H:%M:%SZ')}
-    folder.mkdir(parents=True, exist_ok=True)
-    with NamedTemporaryFile(mode='w', encoding='utf-8', dir=folder, suffix='.json', delete=False) as output:
-        output.write(json.dumps(entry, indent=2) + '\n')
+    _add(folder, entry)
     return {'status': status, 'cases': len(cases), 'earlier_looks': earlier}
 
 

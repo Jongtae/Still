@@ -945,7 +945,7 @@ def main(argv=None):
     listing.add_argument('--split', choices=scenario_module.SPLITS)
     listing.add_argument('--no-local', action='store_true')
     listing.add_argument('--world', default='', help='list the world scenarios of this world instead')
-    sweep = sub.add_parser('sweep', help='run scenarios on fresh sandboxes and write the trend report')
+    sweep = sub.add_parser('sweep', allow_abbrev=False, help='run scenarios on fresh sandboxes and write the trend report')
     sweep.add_argument('--worker', choices=('codex', 'claude-code', 'both'), default='codex')
     sweep.add_argument('--worker-model', default='',
                        help="pin the worker's main AI model for every run (#1296); not with --worker both or --world")

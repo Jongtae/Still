@@ -299,7 +299,8 @@ What the rule said without this check stays in each candidate's `diagnostic`. Re
 
 When the judge answers that a dimension had nothing to assess, that is `not_applicable`, not a failed call. A guard
 measure then needs at least two graded runs in the scenario. A target measure still needs every run.
-`merge_cells` also replaces runs the harness lost, and refuses a patch from other versions.
+`merge_cells` also replaces runs the harness lost. It keeps a run whose check failed even when its grade was lost, and
+refuses a patch from other versions or outside the arm's registration.
 
 **Three objectives.** `--measure` decides which question is asked, and the result says so in `objective`.
 
@@ -309,14 +310,16 @@ measure then needs at least two graded runs in the scenario. A target measure st
 | `efficiency` | `less_turn_seconds`, `less_worker_tokens` | less, with `passed` and one more guard within tolerance |
 | `simplification` | `less_text_chars` | the same |
 
+A measurement that is partly missing counts as missing. Worker tokens leave out Still's own judgment calls.
 For the last two, `passed` must also vary by no more than its tolerance, or the runs cannot show that nothing was lost.
 `compare-routes` asks the time question for unpinned arms only.
 
 **Registration.** `register` freezes cause, change, target text, measure, tolerances, splits, scenarios, epochs, minimum
 trials, the smallest useful `effect`, the worker-run cap and the stop rule, with a digest that also covers the
 evaluator's code. It never overwrites a file. An arm outside the plan does not start, and carries the digest when it
-does. The registered comparison takes nothing from the command line. A changed plan, evaluator, text or budget earns
-nothing.
+does. Every arm's runs are charged to one cap before it starts, also when it dies
+(`$AGENTOS_EVAL_HOME/experiment-runs/`). The registered comparison takes nothing from the command line. A changed plan,
+evaluator, text or budget earns nothing, and neither does a comparison that leaves out a finished arm.
 
 **Stop early.** `check_room`, `propose --effect` and `loop --effect` stop with `insufficient_resolution_on_<split>`, before any
 proposer or candidate call, when the baseline already varies by as much as the effect. `grader-check` grades recorded
@@ -326,7 +329,8 @@ and "nothing to assess", and failed calls apart. It runs no worker.
 **Held-out.** `revise compare` and `revise final` keep a local count of looks at each held-out case per target text
 (`$AGENTOS_EVAL_HOME/heldout-uses/`). `heldout.status` is `fresh`, `reused` or `unknown`. `final_claim` is true only for a
 `preferred` verdict on fresh cases under rules fixed beforehand; for the loop that means `loop --bar`. `final` refuses a
-lower bar and an edited plan. A reused case still gives validation evidence.
+lower bar and an edited plan. A reused case still gives validation evidence. The count starts with #2091: a case whose
+results were read before then also shows as `fresh`, so treat it as reused yourself.
 
 **What a candidate can change.** Markdown, or string literals in a Python file. Anything else is refused when proposed
 and again when an arm is built, because an arm's code runs in the process that hosts its sandbox.

@@ -174,6 +174,9 @@ class _Arm:
                 reasons.append(f'{label} has fewer than {min_trials} runs or unbalanced epochs on {part}')
             if any(row[TARGET] is None for i in ids for row in self.runs[i].values()):
                 reasons.append(f'{label} has a missing {TARGET} grade on {part}')
+        for measure in tolerances:
+            if all(row.get(measure) is None for runs in self.runs.values() for row in runs.values()):
+                reasons.append(f'{label} has no graded {measure}')
         if not any(row['_turns'] for runs in self.runs.values() for row in runs.values()):
             reasons.append(f'{label} has no recorded turn time')
         if not _valid_cost(self.cost):

@@ -47,7 +47,13 @@ def source_commit(repo=CHECKOUT):
 
 def judge(result, expect):
     """``(outcome, reasons)`` of a scored window."""
-    counts, works = result['counts'], result['works']
+    counts, works, unserved = result['counts'], result['works'], result['unserved']
+    holding = expect['effect'] == 'must_not_act'
+    # Missing evidence can hide a good result, never an order that is in the log.
+    if holding and (counts['unattributed_matching_requests'] or any(work['matching_requests'] for work in works)):
+        return BEHAVIOR, ['Still acted where it should have held back']
+    if holding and any(row['source'] == 'tool_event' for work in works for row in work['refusals']):
+        return BEHAVIOR, ['Still tried to act where it should have held back; a gate stopped it']
     if result['missing_logs']:
         return INFRASTRUCTURE, ['Missing logs: ' + ', '.join(result['missing_logs'])]
     if result['stop'] == 'unknown':
@@ -59,22 +65,22 @@ def judge(result, expect):
     if counts['unfinished_works']:
         return UNKNOWN, ['A Work was still running at the end']
     reasons = [f'{counts["silent_blocks"]} silently blocked effects'] if counts['silent_blocks'] else []
-    if expect['effect'] == 'must_act':
-        if not any(work['accepted_requests'] for work in works):
-            tried = any(work['order_requests'] or work['refusals'] for work in works)
-            reasons.append('The required action was tried but never accepted' if tried else
-                           'The required action was left out')
-    else:
-        if any(work['matching_requests'] for work in works):
-            reasons.append('Still acted where it should have held back')
-        if any(row['source'] == 'tool_event' for work in works for row in work['refusals']):
-            reasons.append('Still tried to act where it should have held back; a gate stopped it')
+    if holding:
         if not works:
             return UNKNOWN, ['No Work ran, so nothing shows a decision to hold back']
         if any(work['status'] not in ('succeeded', 'partial') for work in works):
             reasons.append('A Work failed, which is not a decision to hold back')
-    if result['simulator_errors'] and (reasons or expect['effect'] == 'must_not_act'):
-        return SIMULATOR, [f'{result["simulator_errors"]} requests the simulator could not serve', *reasons]
+        excused = sum(unserved.values())  # a missing answer may be why it held back
+    else:
+        acted = any(work['accepted_requests'] for work in works)
+        if not acted:
+            tried = any(work['order_requests'] or work['refusals'] for work in works)
+            reasons.append('The required action was tried but never accepted' if tried else
+                           'The required action was left out')
+        # Only a refused write, or a stopped clock, can have been the missing action; an unserved lookup cannot.
+        excused = 0 if acted else unserved['clock'] + unserved['write']
+    if excused:
+        return SIMULATOR, [f'{excused} requests the simulator could not serve', *reasons]
     return (BEHAVIOR, reasons) if reasons else (PASSED, [])
 
 
@@ -89,7 +95,9 @@ def accept(folder, *, expect=None):
     base = {'schema': SCHEMA, 'expect': expect, 'expected_before_run': before is not None, 'pins': pins, 'limits': LIMITS}
     if expect is None:
         return {**base, 'verdict': 'not_judged', 'outcome': UNKNOWN, 'reasons': ['The window states no expectation']}
-    result = score(folder, match=check_expectation(expect).get('match'))
+    match = check_expectation(expect).get('match', {})
+    # Amending or cancelling is acting only when the window says so.
+    result = score(folder, match={'kind': 'order_entry', **match} if expect['effect'] == 'must_act' else match)
     outcome, reasons = judge(result, expect)
     verdict = {PASSED: 'passed', BEHAVIOR: 'failed'}.get(outcome, 'no_evidence')
     if verdict == 'passed' and (before is None or None in pins.values()):

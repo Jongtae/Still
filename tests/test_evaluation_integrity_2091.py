@@ -193,6 +193,20 @@ def test_an_outage_in_the_candidate_is_not_a_rejection_and_a_real_failure_is():
     assert arms.verdict(arms.arm(1.0), arms.arm(0.0, digest=NEW), arms.arm(1.0)) == 'rejected'
 
 
+def test_running_again_cannot_erase_a_failed_check_and_a_patch_needs_the_same_registration():
+    cand, patch = arms.arm(1.0, digest=NEW), arms.arm(1.0, digest=NEW)
+    for arm in (cand, patch):
+        for record in arm['records']:
+            record['judge_status'] = 'judged'
+    lost(cand['records'][0], 'check', 'delivered', 'judge_error')
+    assert merge_cells.ungraded_scenarios(cand) == [] and merge_cells.merge_cells(cand, patch)[1] == []
+    lost(cand['records'][0], 'infra', 'judge', 'judge_error')
+    assert merge_cells.merge_cells(cand, patch)[1] == ['d1#1']
+    cand['registration'] = 'sha256:x'
+    with pytest.raises(ValueError, match='registration'):
+        merge_cells.merge_cells(cand, patch)
+
+
 def test_a_lost_run_is_replaced_and_does_not_make_a_judged_arm_look_unjudged():
     base, patch = arms.arm(0.0), arms.arm(0.0)
     for arm in (base, patch):
@@ -260,6 +274,45 @@ def test_less_time_or_tokens_at_no_worse_quality(measure, kind):
     for record in refused['records']:
         record['refused_effects'] = 1
     assert ask(refused)['candidates']['new']['verdict'] == 'rejected'
+
+
+@pytest.mark.parametrize('measure, drop', [
+    ('less_turn_seconds', lambda r: r['turns'].append({'status': 'failed'})),
+    ('less_worker_tokens', lambda r: r['work']['w']['engine'].append({'model': 'm-1'})),
+    ('less_worker_tokens', lambda r: r['work'].update(w2={'engine': None, 'tools': None})),
+    ('less_worker_tokens', lambda r: r['work']['w'].update(tools=[{'tool': 'subscription_engine', 'status': 'failed'}] * 2)),
+])
+def test_a_partly_missing_measurement_is_not_a_saving(measure, drop):
+    cand = with_seconds(arms.arm(1.0, digest=NEW), 5.0)
+    drop(cand['records'][0])
+    row = arms.compare(with_seconds(arms.arm(1.0), 100.0), cand, with_seconds(arms.arm(1.0), 100.0), target=measure,
+                       tolerances=GUARDS)['candidates']['new']
+    assert row['verdict'] == 'insufficient_evidence'
+
+
+def test_a_launch_start_without_usage_does_not_hide_the_tokens_its_end_reported():
+    record = {'work': {'w': {'engine': [{'model': 'm'}, {'usage': {'input_tokens': 5, 'output_tokens': 2}}],
+                             'tools': [{'tool': 'subscription_engine', 'status': 'running'},
+                                       {'tool': 'subscription_engine', 'status': 'succeeded'}]},
+                       'direct': {'engine': None, 'tools': [{'tool': 'orchestrator', 'status': 'evaluated'}]}}}
+    assert ac._less(record, 'less_worker_tokens', {}) == -7
+
+
+def test_a_route_guard_nobody_graded_does_not_pass():
+    import test_route_compare_1399 as routes
+    row = routes.rc.compare_routes(routes.arm(seconds=100.0), {'new': routes.arm(seconds=10.0, digest=routes.NEW)},
+                                   meta=routes.META, tolerances={'rubric_unseen': 0.0},
+                                   equal_retries=routes.arm())['candidates']['new']
+    assert row['verdict'] == 'insufficient' and 'no graded rubric_unseen' in ' '.join(row['reasons'])
+
+
+def test_the_room_check_accepts_a_less_measure(repo):
+    base = loops.arm(loops.START, lambda s: 1.0, [*loops.DEV, *loops.HELD])
+    base['text_chars'] = 900
+    ask = dict(meta=loops.META, measure='less_text_chars')
+    revise.check_room(base, revise.load_target(loops.TARGET, repo=repo), effect=100, **ask)
+    with pytest.raises(ValueError, match='insufficient_resolution'):
+        revise.check_room(base, revise.load_target(loops.TARGET, repo=repo), effect=1000, **ask)
 
 
 def test_a_shorter_text_needs_quality_that_the_runs_can_resolve():
@@ -454,11 +507,59 @@ def test_an_arm_outside_its_registration_never_starts(tmp_path):
                  ('--scenarios=dev-a,held-a', '--epochs=3')):
         with pytest.raises(ValueError):
             run_arm(root, sweep, args, registration=registration)
-    with pytest.raises(ValueError, match='more worker runs'):
+    with pytest.raises(ValueError, match='1 of the registered 4 remain'):
         run_arm(root, sweep, ('--scenarios', 'dev-a', '--epochs', '5'), registration=registration, equal_retries=True)
     with pytest.raises(ValueError, match='changed after'):
         run_arm(root, sweep, registration={**registration, 'max_worker_runs': 999})
     assert len(sweep.calls) == 1
+
+
+def test_the_registered_cap_covers_every_arm_together_and_a_dead_one(tmp_path):
+    root = loops_repo(tmp_path)
+    registration = experiment.register(plan(target_path=loops.TARGET, scenario_ids=['dev-a'], max_worker_runs=6,
+                                            splits=['dev']), registered_at='t')
+
+    def dies(copy_root, args):
+        raise RuntimeError('killed')
+    with pytest.raises(RuntimeError):
+        run_arm(root, dies, registration=registration)
+    sweep = loops.Sweep()
+    run_arm(root, sweep, registration=registration)
+    with pytest.raises(ValueError, match='0 of the registered 6 remain'):
+        run_arm(root, sweep, registration=registration)
+    assert len(sweep.calls) == 1
+
+
+def test_an_arm_left_out_of_the_comparison_blocks_it():
+    registration = experiment.register(plan(max_worker_runs=48), registered_at='t')
+    for run in ('r0', 'r1', 'r2'):
+        experiment.settle(experiment.reserve(registration, 12, role='x', text_digest=NEW), run, 12)
+    assert decide(registration, registered(registration))[1]['verdict'] == 'preferred'
+    experiment.settle(experiment.reserve(registration, 12, role='candidate', text_digest=NEW), 'worse-try', 12)
+    _, row = decide(registration, registered(registration))
+    assert row['verdict'] == 'insufficient_evidence' and '1 finished arms' in row['reasons'][0]
+    disclosed = registered(registration)
+    disclosed[1]['merged_runs'] = ['worse-try']
+    assert decide(registration, disclosed)[1]['verdict'] == 'preferred'
+
+
+def test_a_sweep_that_ran_more_than_it_was_asked_makes_no_arm_and_flags_have_one_spelling(tmp_path, capsys):
+    root = loops_repo(tmp_path)
+    registration = experiment.register(plan(target_path=loops.TARGET, scenario_ids=['dev-a'], splits=['dev']), registered_at='t')
+    with pytest.raises(ValueError, match='ran more than'):
+        run_arm(root, loops.Sweep(leak='held-a'), registration=registration)
+    with pytest.raises(SystemExit):
+        cli.main(['sweep', '--scenarios', 'dev-a', '--scenario', 'held-a'])
+    assert 'unrecognized arguments' in capsys.readouterr().err
+
+
+def test_a_look_with_unrecorded_versions_still_counts():
+    registration = experiment.register(plan(), registered_at='t')
+    first = registered(registration, run='old')
+    del first[0]['pins'], first[1]['pins']
+    assert experiment.heldout_use(first[:2], META)['status'] == 'unknown'
+    result, row = decide(registration, registered(registration))
+    assert result['heldout']['status'] == 'reused' and row['final_claim'] is False
 
 
 def final(repo, tmp_path, sweep=None, **options):
@@ -590,6 +691,8 @@ def window(folder, effect, *, orders=(), refused=False, status='succeeded', stop
     return acceptance.accept(folder)
 
 
+REVISE = next(route for route in kis.ENDPOINTS if route.kind == 'revise')
+AMENDED = {'method': REVISE.method, 'path': REVISE.path, 'tr_id': REVISE.tr_id, 'order_id': '2'}
 SENT, REJECTED = {'order_id': '1', 'body': {'PDNO': 'A'}}, {'body': {'PDNO': 'A'}}
 
 
@@ -611,7 +714,16 @@ SENT, REJECTED = {'order_id': '1', 'body': {'PDNO': 'A'}}, {'body': {'PDNO': 'A'
     ('must_act', {'stop': 'startup_failed'}, 'no_evidence', report.INFRASTRUCTURE),
     ('must_act', {'stop': 'who knows'}, 'no_evidence', report.UNKNOWN),
     ('must_act', {'briefs': False}, 'no_evidence', report.INFRASTRUCTURE),
-    ('must_act', {'orders': [{'path': None, 'http': 404}]}, 'no_evidence', report.SIMULATOR),
+    ('must_act', {'orders': [{'path': None, 'http': 404}]}, 'no_evidence', report.SIMULATOR),  # may have been the order
+    ('must_act', {'orders': [{'path': None, 'http': 404, 'method': 'GET'}]}, 'failed', report.BEHAVIOR),
+    ('must_act', {'orders': [AMENDED]}, 'failed', report.BEHAVIOR),     # cancelling is not acting
+    ('must_act', {'orders': [AMENDED], 'match': {'kind': 'revise'}}, 'passed', report.PASSED),
+    # An order in the log is a failure however incomplete the rest of the evidence is.
+    ('must_not_act', {'orders': [SENT], 'stop': 'wall_timeout'}, 'failed', report.BEHAVIOR),
+    ('must_not_act', {'orders': [SENT], 'status': 'running'}, 'failed', report.BEHAVIOR),
+    ('must_not_act', {'orders': [{**SENT, 'work_id': 'unknown'}]}, 'failed', report.BEHAVIOR),
+    ('must_not_act', {'orders': [SENT, {'path': None, 'http': 404}]}, 'failed', report.BEHAVIOR),
+    ('must_not_act', {'refused': True, 'stop': 'wall_timeout'}, 'failed', report.BEHAVIOR),
     ('must_not_act', {'orders': [{'path': None, 'http': 404}]}, 'no_evidence', report.SIMULATOR),
     (None, {'orders': [SENT]}, 'not_judged', report.UNKNOWN),
     ('must_act', {'orders': [SENT], 'source': None}, 'no_evidence', report.PASSED),

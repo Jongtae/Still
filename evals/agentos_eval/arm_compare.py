@@ -124,13 +124,31 @@ def objective(target):
     return {'kind': kind, 'measure': target}
 
 
+def _all_worker_tokens(record):
+    """Input and output tokens of the whole run, or None when any worker launch did not report them."""
+    works, total = record.get('work') or {}, 0
+    if not works:
+        return None
+    for work in works.values():
+        rows, tools = (work or {}).get('engine') or [], (work or {}).get('tools')
+        used = [row['usage'] for row in rows if isinstance(row.get('usage'), dict) and
+                all(_finite_number(row['usage'].get(key)) for key in ('input_tokens', 'output_tokens'))]
+        ended = [row for row in tools or [] if row.get('tool') == 'subscription_engine' and row.get('status') != 'running']
+        # The start of a launch is recorded too, without usage; its end is what must carry it.
+        if tools is None and not rows or len(used) < (len(ended) if ended else len(rows)):
+            return None
+        total += sum(row['input_tokens'] + row['output_tokens'] for row in used)
+    return total
+
+
 def _less(record, measure, arm):
+    # A measurement that is partly missing would read as a saving, so it is missing as a whole.
     if measure == 'less_turn_seconds':
         seconds = turn_seconds(record)
-        return -sum(seconds) if seconds else None
+        return -sum(seconds) if seconds and len(seconds) == len(record['turns']) else None
     if measure == 'less_worker_tokens':
-        tokens = worker_tokens(record)
-        return -(tokens['input_tokens'] + tokens['output_tokens']) if {'input_tokens', 'output_tokens'} <= set(tokens) else None
+        tokens = _all_worker_tokens(record)
+        return -tokens if tokens is not None else None
     size = arm.get('text_chars')
     return -size if type(size) is int and size >= 0 else None
 
@@ -252,7 +270,7 @@ def _run_scores(record, measures, target, refused):
     if ended == GRADER and 'passed' in values:
         values['passed'] = None
     if target in LESS:
-        target = 'passed'  # a refused run counts against quality, never as a saving
+        target = 'passed' if 'passed' in values else target  # a refused run counts against quality, never as a saving
     if refused is True:
         values[target] = 0.0
     elif (values[target] is not None and values[target] > 0 and
