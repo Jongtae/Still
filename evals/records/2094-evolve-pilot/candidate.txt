@@ -1,0 +1,4 @@
+  "ko": "이 일을 정할 때 쓰인 사실 중 그 뒤에 바뀐 것이 있어요. 이 일의 전제가 낡았을 수 있으니, 이번 실행과 계획에 영향이 있는지 판단해요. 결과가 그 사실에 달려 있으면 지금 값으로 하고, 아니면 원래 하던 대로 하며 바뀐 사실은 결과에 쓰지 않아요. Still은 이 일을 취소하거나 바꾸지 않았고, 이미 실행된 외부 작업은 그대로 있어요.",
+  "en": "A fact this work was set up with has changed since, so its premise may be stale. Judge whether it affects this run and the plan. If the result depends on that fact, use its current value. If not, do the work as set up and leave the change out of the result. Still has not cancelled or changed this work, and external actions already taken stay as they are.",
+  "ja": "この作業を決めたときに使われた事実のうち、その後に変わったものがあります。作業の前提が古くなっている可能性があるので、今回の実行と計画に影響があるか判断します。結果がその事実に左右されるなら今の値を使い、そうでなければ元の内容どおりに行い、変わった事実は結果に書きません。Stillはこの作業を取り消したり変えたりしておらず、すでに実行された外部の作業はそのままです。",
+  "zh": "设定这项工作时所依据的事实中，有一项之后发生了变化，因此这项工作的前提可能已经过时。请判断它是否影响本次运行和计划。如果结果取决于该事实，就使用现在的值；否则按原来的设定完成，并且不在结果中提及这一变化。Still 没有取消或更改这项工作，已经执行的外部操作保持原样。"

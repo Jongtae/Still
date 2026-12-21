@@ -1,0 +1,32 @@
+{
+ "cause": "The note on a changed premise asks the run to judge the effect and does not say what to do in either case.",
+ "change": "One sentence in premise_changed_lead: use the current value when the result depends on the fact; otherwise do the work as set up and leave the change out.",
+ "target_path": "src/personal_agent/messages.json",
+ "measure": "passed",
+ "tolerances": {
+  "check_due_text": 0.05,
+  "check_due_text_none": 0.05,
+  "check_preparation": 0.05,
+  "check_not_failed": 0.05,
+  "check_delivered": 0.05
+ },
+ "splits": [
+  "dev",
+  "heldout"
+ ],
+ "scenario_ids": [
+  "premise-later-dependent",
+  "premise-later-unrelated",
+  "premise-later-undo",
+  "premise-later-harmless",
+  "premise-later-dependent-visit",
+  "premise-later-unrelated-visit",
+  "premise-later-undo-visit",
+  "premise-later-harmless-visit"
+ ],
+ "epochs": 3,
+ "min_trials": 3,
+ "effect": 0.3,
+ "max_worker_runs": 80,
+ "stopping_rule": "Screen the current text first (24 runs). Stop there, with no other arm, when check_room refuses on either split. Otherwise run the candidate and the equal retries (24 each) and compare once. Up to 8 further runs only replace runs lost to infrastructure. Stop before an arm whose worst case could pass 95 % of the weekly Codex window."
+}
