@@ -728,6 +728,10 @@ affected.
 
 `PYTHONPATH=src:evals python -m agentos_eval blockers --store <data folder or quickstart.db>` lists the blockers recent self-reviews recorded, as candidate targets for revising versioned method text (#1275). It opens the named store read-only and runs one bounded query (`--scan` newest tool events, default 20000). It prints the counts by cause kind first (the self-review's `blocker_kind`, one of the kinds in `src/personal_agent/prompts/blocker_kinds.md`; `unknown` for a row stored without one), then only the stored blocker text, Work ids and dates, grouped within a kind when the wording matches apart from case, spacing and a final period; Works with a forgotten turn are left out; a stored blocker is not rechecked against facts forgotten from Memory. Run it once, not on a timer, and keep its output off the repository.
 
+## Research intake (`agentos_eval/intake.py`, #2090)
+
+Looks up whether a public source or finding was already decided, says which condition changed, and names the existing experiment path for the first failed boundary. It calls no model and starts nothing. The procedure is the [research-intake skill](../.agents/skills/research-intake/SKILL.md); fields and functions are in the module docstring. Records are local JSON files under `$AGENTOS_EVAL_HOME/intake/`, refused inside the repository. Text experiments keep their own experience records, which intake reads.
+
 ## Task coverage map
 
 `task-coverage/` pins public taxonomies and records each row's evidence class,
