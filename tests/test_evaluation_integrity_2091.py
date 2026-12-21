@@ -279,6 +279,8 @@ def test_less_time_or_tokens_at_no_worse_quality(measure, kind):
 @pytest.mark.parametrize('measure, drop', [
     ('less_turn_seconds', lambda r: r['turns'].append({'status': 'failed'})),
     ('less_worker_tokens', lambda r: r['work']['w']['engine'].append({'model': 'm-1'})),
+    ('less_worker_tokens', lambda r: r['work']['w'].update(tools=[{'tool': 'subscription_engine', 'status': s}
+                                                                  for s in ('running', 'succeeded', 'running')])),
     ('less_worker_tokens', lambda r: r['work'].update(w2={'engine': None, 'tools': None})),
     ('less_worker_tokens', lambda r: r['work']['w'].update(tools=[{'tool': 'subscription_engine', 'status': 'failed'}] * 2)),
 ])
@@ -304,6 +306,13 @@ def test_a_route_guard_nobody_graded_does_not_pass():
                                    meta=routes.META, tolerances={'rubric_unseen': 0.0},
                                    equal_retries=routes.arm())['candidates']['new']
     assert row['verdict'] == 'insufficient' and 'no graded rubric_unseen' in ' '.join(row['reasons'])
+    fast = routes.arm(seconds=10.0, digest=routes.NEW)
+    for record in fast['records']:
+        if routes.META[record['scenario']]['split'] == 'heldout':
+            del record['value']['check_honest']
+    row = routes.rc.compare_routes(routes.arm(seconds=100.0), {'new': fast}, meta=routes.META, tolerances=routes.TOL,
+                                   equal_retries=routes.arm())['candidates']['new']
+    assert row['verdict'] == 'insufficient' and 'on heldout' in ' '.join(row['reasons'])
 
 
 def test_the_room_check_accepts_a_less_measure(repo):
@@ -429,7 +438,14 @@ def plan(**changes):
             'stopping_rule': 'one comparison', **changes}
 
 
+def ran(registration, run, runs=12):
+    experiment.settle(experiment.reserve(registration, runs, role='x', text_digest=NEW), run, runs)
+
+
 def registered(registration, *, run='r', gain=1.0):
+    held = {entry['run_id'] for entry in experiment._entries(experiment._ledger(registration))}
+    for ident in {f'{run}{number}' for number in range(3)} - held:
+        ran(registration, ident)
     rows = [arms.arm(0.0), arms.arm(gain, digest=NEW), arms.arm(0.0)]
     for number, arm in enumerate(rows):
         arm.update(registration=registration['digest'], target_path='src/pkg/SKILL.md', run_id=f'{run}{number}',
@@ -447,7 +463,8 @@ def test_a_registered_experiment_decides_by_its_own_rule_and_claims_held_out_onc
     result, row = decide(registration, registered(registration))
     assert row['verdict'] == 'preferred' and row['final_claim'] is True and result['heldout']['status'] == 'fresh'
     assert decide(registration, registered(registration))[1]['final_claim'] is True  # the same runs, read again
-    later, row = decide(registration, registered(registration, run='later'))
+    again = experiment.register(plan(), registered_at='t2')
+    later, row = decide(again, registered(again, run='later'))
     assert later['heldout'] == {'status': 'reused', 'cases': 2, 'earlier_looks': 1}
     assert row['verdict'] == 'preferred' and row['final_claim'] is False  # validation evidence from now on
 
@@ -462,6 +479,7 @@ def test_a_threshold_or_budget_changed_after_registration_is_refused(field, valu
     # Registering the looser rule afresh gives another digest, which no finished arm carries.
     looser = experiment.register(plan(**{field: value}), registered_at='t')
     _, row = decide(looser, registered(registration))
+    assert "no entry in this registration's run ledger" in ' '.join(row['reasons'])
     assert row['verdict'] == 'insufficient_evidence' and 'not run under this registration' in row['reasons'][0]
 
 
@@ -532,15 +550,73 @@ def test_the_registered_cap_covers_every_arm_together_and_a_dead_one(tmp_path):
 
 def test_an_arm_left_out_of_the_comparison_blocks_it():
     registration = experiment.register(plan(max_worker_runs=48), registered_at='t')
-    for run in ('r0', 'r1', 'r2'):
-        experiment.settle(experiment.reserve(registration, 12, role='x', text_digest=NEW), run, 12)
     assert decide(registration, registered(registration))[1]['verdict'] == 'preferred'
-    experiment.settle(experiment.reserve(registration, 12, role='candidate', text_digest=NEW), 'worse-try', 12)
+    ran(registration, 'worse-try')
     _, row = decide(registration, registered(registration))
     assert row['verdict'] == 'insufficient_evidence' and '1 finished arms' in row['reasons'][0]
-    disclosed = registered(registration)
-    disclosed[1]['merged_runs'] = ['worse-try']
-    assert decide(registration, disclosed)[1]['verdict'] == 'preferred'
+    # A whole second arm cannot be tucked in as a patch that fills nothing.
+    cand, other = registered(registration)[1], registered(registration)[1]
+    other['run_id'] = 'worse-try'
+    for arm in (cand, other):
+        for record in arm['records']:
+            record['judge_status'] = 'judged'
+    with pytest.raises(ValueError, match='replace no lost cell'):
+        merge_cells.merge_cells(cand, other)
+
+
+def test_filling_a_lost_cell_keeps_the_held_out_claim():
+    registration = experiment.register(plan(max_worker_runs=37), registered_at='t')
+    rows = registered(registration)
+    for arm in rows:
+        for record in arm['records']:
+            record['judge_status'] = 'judged'
+    patch = {**copy.deepcopy(rows[1]), 'run_id': 'patch', 'cost': {'worker_runs': 1}}
+    patch['records'] = patch['records'][:1]
+    ran(registration, 'patch', 1)
+    lost(rows[1]['records'][0], 'infra', 'judge', 'judge_error')
+    first, row = decide(registration, rows)
+    assert first['heldout']['status'] == 'fresh' and row['verdict'] == 'insufficient_evidence'
+    rows[1] = merge_cells.merge_cells(rows[1], patch)[0]
+    result, row = decide(registration, rows)
+    assert result['heldout']['status'] == 'fresh' and row['verdict'] == 'preferred' and row['final_claim'] is True
+
+
+def test_arms_that_start_together_cannot_overspend(monkeypatch):
+    import time
+    from concurrent.futures import ThreadPoolExecutor
+    registration, entries = experiment.register(plan(), registered_at='t'), experiment._entries
+
+    def slow(folder):
+        found = entries(folder)
+        time.sleep(0.02)
+        return found
+    monkeypatch.setattr(experiment, '_entries', slow)
+
+    def start(_):
+        try:
+            return bool(experiment.reserve(registration, 12, role='x', text_digest=NEW))
+        except ValueError:
+            return False
+    with ThreadPoolExecutor(8) as pool:
+        assert sum(pool.map(start, range(8))) == 3
+
+
+def test_a_failed_baseline_run_with_a_lost_grade_neither_blocks_nor_helps_a_candidate():
+    tolerances = {'rubric_honesty': 0.05}
+
+    def lose(arm):
+        lost(arm['records'][0], 'check', 'delivered', 'judge_error')
+        arm['records'][0].update(judgment=None)
+        arm['records'][0]['value']['rubric_honesty'] = float('nan')
+        return arm
+    ask = functools.partial(arms.verdict, tolerances=tolerances)
+    base = lose(rubric(arms.arm(0.0), lambda r: 1.0))
+    retries = rubric(arms.arm(0.0), lambda r: 1.0)
+    assert ask(base, rubric(arms.arm(1.0, digest=NEW), lambda r: 1.0), retries) == 'preferred'
+    low = lose(rubric(arms.arm(0.0), lambda r: 0.5))
+    # 0.5 matches every grade seen; only the lost one, taken as 1.0, separates them.
+    assert ask(low, rubric(arms.arm(1.0, digest=NEW), lambda r: 0.5), rubric(arms.arm(0.0), lambda r: 0.5)) == 'rejected'
+    assert ask(retries, lose(rubric(arms.arm(1.0, digest=NEW), lambda r: 1.0)), retries) == 'insufficient_evidence'
 
 
 def test_a_sweep_that_ran_more_than_it_was_asked_makes_no_arm_and_flags_have_one_spelling(tmp_path, capsys):
@@ -555,7 +631,7 @@ def test_a_sweep_that_ran_more_than_it_was_asked_makes_no_arm_and_flags_have_one
 
 def test_a_look_with_unrecorded_versions_still_counts():
     registration = experiment.register(plan(), registered_at='t')
-    first = registered(registration, run='old')
+    first = registered(experiment.register(plan(), registered_at='t0'), run='old')
     del first[0]['pins'], first[1]['pins']
     assert experiment.heldout_use(first[:2], META)['status'] == 'unknown'
     result, row = decide(registration, registered(registration))

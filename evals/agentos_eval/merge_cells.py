@@ -50,6 +50,8 @@ def merge_cells(base, patch):
             continue
         merged['records'][index] = dict(spare[record['scenario']].pop(0), epoch=record['epoch'])
         replaced.append(f"{record['scenario']}#{record['epoch']}")
+    if base.get('registration') and any(spare.values()):
+        raise ValueError('patch holds graded runs that replace no lost cell; compare it as an arm of its own')
     if isinstance(merged.get('cost'), dict) and isinstance(patch.get('cost'), dict):
         for key in ('worker_runs', 'judge_calls'):
             merged['cost'][key] = merged['cost'].get(key, 0) + patch['cost'].get(key, 0)

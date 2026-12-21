@@ -11,7 +11,7 @@ from itertools import combinations
 from personal_agent import arm_verdict
 from personal_agent.arm_verdict import (Arm, comparison, exceeds as _exceeds, mean, paired_deltas, scenario_means,
                                         verdict, worse as _worse)
-from .report import GRADER, INFRASTRUCTURE, SIMULATOR, judge_provenance, outcome, require_same_judge
+from .report import BEHAVIOR, GRADER, INFRASTRUCTURE, SIMULATOR, judge_provenance, outcome, require_same_judge
 
 DECISION_SPLITS = ('dev', 'heldout')
 PARTITIONS = (*DECISION_SPLITS, 'owner_store_check')
@@ -134,8 +134,9 @@ def _all_worker_tokens(record):
         used = [row['usage'] for row in rows if isinstance(row.get('usage'), dict) and
                 all(_finite_number(row['usage'].get(key)) for key in ('input_tokens', 'output_tokens'))]
         ended = [row for row in tools or [] if row.get('tool') == 'subscription_engine' and row.get('status') != 'running']
+        started = sum(row.get('tool') == 'subscription_engine' and row.get('status') == 'running' for row in tools or [])
         # The start of a launch is recorded too, without usage; its end is what must carry it.
-        if tools is None and not rows or len(used) < (len(ended) if ended else len(rows)):
+        if tools is None and not rows or started > len(ended) or len(used) < (len(ended) if ended else len(rows)):
             return None
         total += sum(row['input_tokens'] + row['output_tokens'] for row in used)
     return total
@@ -299,9 +300,10 @@ class _TextArm(Arm):
     def spread(self, ids, measure, min_trials):
         return self._spread(ids, measure, min_trials)
 
-    def __init__(self, arm, parts, measures, target, min_trials):
+    def __init__(self, arm, parts, measures, target, min_trials, *, reference=False):
         records = arm['records']
         self.target, self.not_applicable = target, defaultdict(set)
+        ungraded = set()
         refusals = [record_refused(record) for record in records]
         runs = {ident: {} for ids in parts.values() for ident in ids}
         for record, refused in zip(records, refusals):
@@ -310,8 +312,16 @@ class _TextArm(Arm):
             for measure in measures:
                 if measure in LESS and outcome(record) not in (INFRASTRUCTURE, SIMULATOR):
                     values[measure] = _less(record, measure, arm)
+                elif (reference and measure != target and measure.startswith('rubric_') and outcome(record) == BEHAVIOR
+                      and record.get('judge_status') in ('judge_error', 'budget_refused')):
+                    ungraded.add((record['scenario'], record.get('epoch'), measure))
                 elif _nothing_to_grade(record, measure):
                     self.not_applicable[record['scenario'], measure].add(record.get('epoch'))
+        for ident, epoch, measure in ungraded:
+            # The current text already failed this run, so running it again would hide that. Its lost guard grade
+            # counts as the best possible one, which can only make the candidate's test harder.
+            if any(row[measure] is not None for row in runs[ident].values()):
+                runs[ident][epoch][measure] = 1.0
         cost = _reported_cost(arm.get('cost'))
         super().__init__(runs, parts, measures, target, min_trials, splits=DECISION_SPLITS, cost=cost)
         observed = {ident for ident, by_epoch in runs.items() if by_epoch}
@@ -392,8 +402,9 @@ def compare_versioned_text(baseline, candidates, *, meta, target, tolerances, eq
     measures = tuple(dict.fromkeys((target, *tolerances)))
     ids = sorted(baseline['scenario_ids'])
     parts = partition_ids(ids, meta)
-    base = _TextArm(baseline, parts, measures, target, min_trials)
-    retries = _TextArm(equal_retries, parts, measures, target, min_trials) if equal_retries is not None else None
+    base = _TextArm(baseline, parts, measures, target, min_trials, reference=True)
+    retries = (_TextArm(equal_retries, parts, measures, target, min_trials, reference=True)
+               if equal_retries is not None else None)
     texts = {label: _TextArm(arm, parts, measures, target, min_trials) for label, arm in candidates.items()}
     candidate_runs = {i: sum(len(arm.runs[i]) for arm in texts.values())
                       for part in splits for i in parts[part]}

@@ -7,6 +7,7 @@ fields `revise_loop` already froze in `loop.json`, as one checked record. The de
 A registration carries the digest of its own content. Every arm run under it records that digest, so a
 threshold, budget or case list changed later no longer matches the arms and cannot earn a promotion.
 """
+import fcntl
 import json
 import math
 import sys
@@ -96,6 +97,13 @@ def _add(folder, entry):
 def reserve(registration, runs, *, role, text_digest):
     """Charge an arm's runs to the registered cap before it starts; one that dies keeps its charge."""
     folder = _ledger(registration)
+    folder.mkdir(parents=True, exist_ok=True)
+    with (folder / 'lock').open('w') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)  # arms may start together; closing the file releases it
+        return _charge(folder, registration, runs, role, text_digest)
+
+
+def _charge(folder, registration, runs, role, text_digest):
     spent = sum(entry['worker_runs'] for entry in _entries(folder))
     if spent + runs > registration['max_worker_runs']:
         raise ValueError(f'This arm needs {runs} worker runs; {registration["max_worker_runs"] - spent} of the registered '
@@ -133,8 +141,11 @@ def compare(registration, baseline, candidates, *, meta, equal_retries):
     if any(len(arm['records']) != cells for arm in arms[:1 + len(candidates)]):
         blocked.append('An arm has more or fewer runs than registered')
     shown = set().union(*map(_run_ids, arms))
-    if hidden := [entry for entry in _entries(_ledger(registration)) if entry['run_id'] and entry['run_id'] not in shown]:
+    finished = {entry['run_id'] for entry in _entries(_ledger(registration))} - {None}
+    if hidden := finished - shown:
         blocked.append(f'{len(hidden)} finished arms of this registration are not in the comparison')
+    if shown - finished:
+        blocked.append('An arm has no entry in this registration\'s run ledger')
     spent = [(arm.get('cost') or {}).get('worker_runs') for arm in arms]
     if any(type(runs) is not int for runs in spent) or sum(spent) > registration['max_worker_runs']:
         blocked.append('The arms used more worker runs than registered, or an unknown number')
@@ -167,7 +178,7 @@ def heldout_use(arms, meta, *, now=None):
     cases, runs, targets = {}, set(), set()
     for arm in arms:
         targets.add(arm.get('target_path'))
-        runs |= _run_ids(arm)
+        runs.add(arm.get('run_id'))  # a merge only fills lost cells, so it is the same look
         for ident in arm['scenario_ids']:
             row = meta.get(ident) or {}
             if row.get('source') != 'local' and row.get('split') == 'heldout':

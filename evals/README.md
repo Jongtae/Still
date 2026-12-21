@@ -300,7 +300,8 @@ What the rule said without this check stays in each candidate's `diagnostic`. Re
 When the judge answers that a dimension had nothing to assess, that is `not_applicable`, not a failed call. A guard
 measure then needs at least two graded runs in the scenario. A target measure still needs every run.
 `merge_cells` also replaces runs the harness lost. It keeps a run whose check failed even when its grade was lost, and
-refuses a patch from other versions or outside the arm's registration.
+refuses a patch from other versions, outside the arm's registration, or with extra graded runs. On the current text such
+a lost guard grade counts as the best possible one. On a candidate it stays missing evidence.
 
 **Three objectives.** `--measure` decides which question is asked, and the result says so in `objective`.
 
@@ -319,7 +320,7 @@ trials, the smallest useful `effect`, the worker-run cap and the stop rule, with
 evaluator's code. It never overwrites a file. An arm outside the plan does not start, and carries the digest when it
 does. Every arm's runs are charged to one cap before it starts, also when it dies
 (`$AGENTOS_EVAL_HOME/experiment-runs/`). The registered comparison takes nothing from the command line. A changed plan,
-evaluator, text or budget earns nothing, and neither does a comparison that leaves out a finished arm.
+evaluator, text or budget earns nothing, and neither does a comparison that leaves out a finished arm or shows one the run ledger does not hold.
 
 **Stop early.** `check_room`, `propose --effect` and `loop --effect` stop with `insufficient_resolution_on_<split>`, before any
 proposer or candidate call, when the baseline already varies by as much as the effect. `grader-check` grades recorded
