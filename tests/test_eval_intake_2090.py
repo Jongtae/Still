@@ -261,6 +261,14 @@ def test_a_target_revise_refuses_is_routed_with_its_own_reason(bench, target, pa
     assert chosen['path'] == path and str(refused.value) in chosen['why']
 
 
+def test_a_file_without_wording_is_not_sent_to_revise(bench):
+    bench.write('src/pkg/pins.json', '{"at": "x"}\n')
+    bench.write(revise.MESSAGES.as_posix(), '{"a": {"en": "x"}}\n')
+    chosen = bench.evaluate(finding(target={'path': 'src/pkg/pins.json'}))['route']
+    assert chosen['path'] == 'worktree_tests' and 'not .json' in chosen['why']
+    assert bench.evaluate(finding(target={'path': revise.MESSAGES.as_posix()}))['route']['path'] == 'revise'
+
+
 def test_revise_limits_are_read_from_revise(bench, monkeypatch):
     def refuse(*args, **kwargs):
         raise ValueError('a rule added later')
