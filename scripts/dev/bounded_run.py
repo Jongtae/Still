@@ -17,9 +17,10 @@ Finding a descendant must not depend on its parent still being there:
   An orphan of this coalition, younger than this run and without another trace, may come from this run or from
   another session of the same app, so it is not signalled but reported.
 
-``--left`` names a file that gets a line ``stopped`` when something outlived the command and had to be stopped, and
-``unplaced`` when an orphan was alive at the end that may have come from this run. Not reported: an unplaced one that
-ended before that, and what the system starts on request (``launchctl``, ``open``), which is no descendant.
+``--left`` names a file for what became of the descendants: ``stopped`` when one outlived the command and had to be
+stopped, ``unplaced`` when an orphan was alive at the end that may have come from this run, and last ``done``. Without
+``done`` the clean-up did not finish and nothing is known. Not reported: an unplaced one that ended before that, and
+what a system service starts on request, which is no descendant.
 The ids and the coalition come from ``proc_pidinfo`` flavors that Apple does not document; without them nothing starts.
 
 With ``--started`` the file is created when the command starts and stdin is ignored: that is the inner run of a command
@@ -39,6 +40,8 @@ import uuid
 
 TIMED_OUT, CALLER_GONE = 124, 125
 GRACE_SECONDS = 10
+#: The outer run gives a nested one time to finish its own clean-up and report.
+OUTER_GRACE_SECONDS = 30
 WATCH_SECONDS = 0.5
 #: A command's own helpers get this long to end after it before they count as left over.
 LINGER_SECONDS = 2
@@ -78,7 +81,7 @@ class Family:
 
     def __init__(self, root=None, name=None):
         self.root, self.name, self.known, self.unplaced = root or os.getpid(), name, {}, []
-        self.ids, self.sessions = {}, set()
+        self.ids, self.sessions, self.child = {}, set(), None
         if MAC:
             own = _ids(self.root)
             if own is None:
@@ -102,11 +105,23 @@ class Family:
                 children.setdefault(int(parent), []).append(int(pid))
                 if state[0] == 'Z':
                     ended.add(int(pid))         # it still leads to a child that has not been handed over yet
+                    if int(parent) == self.root == os.getpid() and int(pid) != self.child:
+                        self._reap(int(pid))
         found = [pid for pid, started in self.known.items() if born.get(pid) == started]
         self._follow(found, [self.root], children, born)
         if MAC:
             self._orphans(found, children, born)
+            # A number is free again once its session is empty.
+            self.sessions &= {self.root, *map(_session, found)}
         return [pid for pid in found if pid not in ended]
+
+    @staticmethod
+    def _reap(pid):
+        """An orphan taken in has no other parent to collect it, and a runner may wait for its number to go away."""
+        try:
+            os.waitpid(pid, os.WNOHANG)
+        except ChildProcessError:
+            pass
 
     def _follow(self, found, parents, children, born):
         parents = [*parents, *found]
@@ -132,6 +147,8 @@ class Family:
                 ids = None if pid in found or pid == self.root else _ids(pid)
                 if not ids or ids[0] < self.ids[self.root] or ids[2] != self.coalition:
                     continue
+                if 1 < ids[1] < self.ids[self.root]:
+                    continue                                # its starter is older than this run
                 if ids[1] in known or _session(pid) in self.sessions or self.name and _carries(pid, self.name):
                     mine.append(pid)
                 elif not _carries(pid, RUN_PREFIX):         # that would be another run's
@@ -188,6 +205,11 @@ def main(argv=None):
     signal.signal(signal.SIGTERM, interrupted)
     if sys.platform == 'linux' and _libc.prctl(36, 1, 0, 0, 0):         # PR_SET_CHILD_SUBREAPER
         raise OSError(ctypes.get_errno(), 'This process cannot take in the orphans of its command')
+    if _session(0) != os.getpid():
+        try:
+            os.setsid()         # a session of its own is one more trace of its descendants
+        except PermissionError:
+            pass                # it leads its process group already
     family = Family(name=RUN_PREFIX + uuid.uuid4().hex)
     if args.started:
         args.started.touch()
@@ -195,13 +217,14 @@ def main(argv=None):
     ended = False
     try:
         child = subprocess.Popen(command, stdin=subprocess.DEVNULL, env={**os.environ, family.name: '1'})
-        family.update()         # so what it starts has a known parent even if it ends at once
+        family.child = child.pid
+        _try(family.update)     # so what it starts has a known parent even if it ends at once
         looked = time.monotonic()
         while (code := child.poll()) is None:
             if time.monotonic() >= deadline:
                 return TIMED_OUT
             if time.monotonic() - looked >= WATCH_SECONDS:
-                family.update()
+                _try(family.update)
                 looked = time.monotonic()
             if args.started:
                 time.sleep(0.1)
@@ -214,17 +237,18 @@ def main(argv=None):
         lingers = time.monotonic() + LINGER_SECONDS
         while (left := family._look()) and ended and time.monotonic() < lingers:
             time.sleep(0.1)
-        if ended and left:
-            _report(args.left, 'stopped')
-        family.stop()
-        if family.unplaced:
-            _report(args.left, 'unplaced')
+        family.stop(GRACE_SECONDS if args.started else OUTER_GRACE_SECONDS)
+        if args.left:
+            words = ['stopped'] * bool(ended and left) + ['unplaced'] * bool(family.unplaced) + ['done']
+            args.left.write_text('\n'.join(words) + '\n')
 
 
-def _report(path, word):
-    if path:
-        with path.open('a') as file:
-            file.write(word + '\n')
+def _try(look):
+    """One look that failed under load does not end a healthy run; the next one follows shortly."""
+    try:
+        look()
+    except (OSError, RuntimeError):
+        pass
 
 
 if __name__ == '__main__':
