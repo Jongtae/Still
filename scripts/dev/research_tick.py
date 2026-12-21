@@ -815,7 +815,7 @@ def _select(setup, scope, spec, pins, files, ident):
     if not mine:
         for other in experiments():
             if other['state'] in ('open', 'blocked', 'handoff') and \
-                    intake._key(other['spec']['finding']) == intake._key(spec['finding']):
+                    intake._key(other['spec']['finding']) == intake._key(spec['finding']) and not _confirms(other, spec, pins):
                 raise Refused('another_experiment_is_open: ' + other['id'])
     folder = _folder(ident) / 'files'
     folder.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -826,6 +826,11 @@ def _select(setup, scope, spec, pins, files, ident):
              'state': 'open', 'reason': None, 'selected_at': setup.now().isoformat(), 'changed': decision['changed'],
              'record': None, 'attempts': [], 'verdict': None, 'resumed': []}
     state['record'] = _file(state, _outcome(state, 'experiment', 'selected', spec['note'], 'design'), repo=setup.repo)
+    # Before this experiment's own checkpoint, so a tick that dies here does it again.
+    for other in experiments():
+        if other['id'] != ident and _confirms(other, spec, pins):
+            other.update(state='closed', reason=f'closed: its confirmation is {ident}')
+            _save(other)
     _save(state)
     return state
 
@@ -879,11 +884,47 @@ def _decide(setup, state):
         state['record'] = _file(state, _outcome(state, disposition, 'evaluated', note, strongest), repo=setup.repo)
         state.update(state='closed', reason=verdict, verdict=verdict)
     _save(state)
-    return {'did': 'decided', 'verdict': verdict, 'notice': f'{state["id"]}: {verdict}'}
+    lacks = _unconfirmed(state) if verdict == 'preferred' else None
+    return {'did': 'decided', 'verdict': verdict,
+            'notice': f'{state["id"]}: {verdict}' + (f', not to be applied before {lacks}' if lacks else '')}
+
+
+def _unconfirmed(state):
+    """What a preferred result still lacks before it may be applied, or ``None``.
+
+    The same rule as ``application.evaluate``, which stops such a result: a text needs a final claim on held-out cases
+    nobody looked at before, and a replay, being one run a side, needs a deterministic check beside it.
+    """
+    done = [attempt for attempt in state['attempts'] if attempt['state'] == 'done']
+    if done[-1]['kind'] == 'compare':
+        found = done[-1]['evidence']['pins']
+        if any(verdict == 'preferred' and found['final_claim'].get(label) for label, verdict in found['candidates'].items()):
+            return None
+        return 'a comparison of the same text on held-out cases nobody has looked at'
+    return None if any(attempt['kind'] == 'tests' for attempt in done) else 'a repository test of the same commit beside its replays'
+
+
+def _confirms(other, spec, pins):
+    """Whether ``spec`` tests again, on more evidence, the candidate an unconfirmed handoff left waiting."""
+    if other['state'] != 'handoff' or intake._key(other['spec']['finding']) != intake._key(spec['finding']) or \
+            other['spec']['paths'] != spec['paths'] or not _unconfirmed(other):
+        return False
+    if 'registration' in spec:
+        found = next((attempt['evidence']['pins'] for attempt in other['attempts']
+                      if attempt['kind'] == 'compare' and attempt['state'] == 'done'), {'candidates': {}})
+        waiting = {other['pins'][label] for label, verdict in found['candidates'].items() if verdict == 'preferred'}
+        tested = {pins[step['id']] for step in spec['steps'] if step.get('role') == 'candidate'}
+        return bool(tested) and tested <= waiting and set(experiment.load(spec['registration'])['splits']) == {'heldout'}
+    commits = [{step.get('commit') for step in item['steps']} - {'base'} for item in (other['spec'], spec)]
+    return commits[0] == commits[1] and any(step['kind'] == 'tests' for step in spec['steps'])
 
 
 def _handoff(state, verdict, strongest):
-    done = [attempt for attempt in state['attempts'] if attempt['state'] == 'done']
+    lacks, done = _unconfirmed(state), [attempt for attempt in state['attempts'] if attempt['state'] == 'done']
+    adopt = f'python3 -m scripts.dev.research_tick adopted {state["id"]} --merge <sha>'
+    if state['spec']['finding']['kind'] == 'workaround':
+        adopt += ' --retire'
+    product = [path for path in state['spec']['paths'] if not path.startswith('tests/')]
     return {'schema': HANDOFF, 'experiment': state['id'], 'verdict': verdict, 'evidence_class': strongest,
             'candidate': {'paths': state['spec']['paths'], 'base': state['base'], 'digests': state['pins'],
                           'commits': sorted({attempt['commit'] for attempt in done} - {state['base']})},
@@ -896,8 +937,15 @@ def _handoff(state, verdict, strongest):
             'intake_record': state['record'],
             'missing_authority': {'what': 'merging; then installing or restarting the live Still; then observing it',
                                   'given_by': 'docs/goal-execution-contract.en.md, Five separate authorities'},
-            'resume': 'Open one pull request with exactly this candidate. After it merges, from a clean checkout of main: '
-                      f'python3 -m scripts.dev.research_tick adopted {state["id"]} --merge <sha>'}
+            'unconfirmed': lacks,
+            'resume': f'Do not apply it yet: it still needs {lacks}. Run an experiment file for the same finding and candidate '
+                      f'that adds it, or end this one: python3 -m scripts.dev.research_tick close {state["id"]} --note <why>'
+                      if lacks else
+                      'Read it with agentos_eval.application, then open one pull request with exactly this candidate. After it '
+                      f'merges, from a clean checkout of main: {adopt}' if len(product) == 1 else
+                      f'agentos_eval.application cannot read this one: it changes {len(product)} files beside its tests. Give the '
+                      'evidence above in one pull request with exactly this commit. After it merges, from a clean checkout of '
+                      f'main: {adopt}'}
 
 
 def _take(setup, scope, state, lock):
