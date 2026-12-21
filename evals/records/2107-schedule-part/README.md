@@ -45,16 +45,16 @@ Dev screen of this change (5 repetitions): 40/55 to 47/55. `part-once-detailed-e
 `agentos_eval.paired`, seed `synthetic-luna-codex-judge`, `gpt-6-luna` low, 3 repetitions, subscription route, 0 USD.
 Baseline is the commit with this text, candidate the next commit, which changes Still. Cases: `cases-v6-2107` (11 dev,
 12 held-out, mapping `heldout-partners/6`; a case holds the schedule's rows and each arm says them in its own shipped
-words; held-out cases were written before any run and have not been run) and every
-existing `goal_reached` case, split into parallel runs. Cap: 700 judgment calls including qualification.
+words; held-out cases were written before any run and have not been run). Cap: 190 calls including
+qualification.
 
 ## Decision rule
 
 Adopt only if all hold:
 
 1. The run over the new cases gives the paired verdict `better`.
-2. No certain regression in any run over the existing cases, and no more failed trials there than the baseline by over 3
-   points.
+2. The question sent for each existing `goal_reached` case is byte-identical in both arms (none has a schedule and the
+   prompt is unchanged). Changed before any comparison ran: running them would only measure noise.
 3. The six held-out cases that expect `no` keep at least 17 of 18 trials.
 
 Also reported, not deciding alone: real recorded judgments rebuilt on a private local copy (labels fixed before the
