@@ -4384,7 +4384,12 @@ class PreparationsService:
                 service.owner_request_words(job),change,self.line_owner_rules(current),service.preparation_conversation(job),work_id=job['id'],
                 directed=money and not going_live)
             if judged.outcome!=JUDGMENT_YES:
-                raise el.LineRefusal('line_rehearsal_owner_only' if going_live else 'line_change_needs_owner')
+                # #2085: which it was - the judgment's no, or no verdict at all - is logged (codes only, no
+                # owner text) and decides what the worker is told; a check that could not run is not the
+                # owner's words failing to ask, so the worker does not hand the rules back for restating.
+                LOG.info('line change refused id=%s work=%s by=%s verdict=%s',line_id,job['id'],authority,judged.outcome)
+                code='line_rehearsal_owner_only' if going_live else 'line_change_needs_owner'
+                raise el.LineRefusal(code,message=None if judged.outcome==JUDGMENT_NO else 'lines.refused_owner_check_unavailable')
         now=service.preparations.clock()
         day=service.preparations.budget_day(now)
         # Keep the owner turn the rule came from, whether typed or steered.
