@@ -827,9 +827,8 @@ def test_a_run_never_outlasts_the_delegation(bench):
 def test_a_usage_limit_stops_admission_until_its_reset_and_is_not_polled(bench, kind):
     path = bench.write(bench.text() if kind == 'text' else bench.twin(bench.commit()))
     bench.mode('limit')
-    real = bench.meter
-    readings = [real(), real(), {'read_at': NOW, 'windows': [{'minutes': 300, 'used_percent': 100, 'resets_at': NOW + timedelta(hours=2)}]}]
-    result = bench.tick(path, meter=lambda: readings.pop(0))
+    reached = {'read_at': NOW, 'windows': [{'minutes': 300, 'used_percent': 100, 'resets_at': NOW + timedelta(hours=2)}]}
+    result = bench.tick(path, meter=lambda: reached if bench.calls else bench.meter())
     assert result['reasons'] == ['subscription_limit'] and bench.state()['state'] == 'open'
     until = (NOW + timedelta(hours=2)).isoformat()
     for _ in range(3):

@@ -614,8 +614,6 @@ def _attempt(setup, state, step, lock):
             raise Refused('evidence_changed')
     clone = folder / 'checkout'
     commit = _clone(setup, step, state['base'], clone)
-    if step['kind'] in SPENDS:
-        _capacity(setup)
     artifact.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     command = _command(state, step, artifact)
     scope = Scope(setup)        # as it is on main now, not when this tick began
