@@ -7,6 +7,7 @@ import json
 import re
 from datetime import datetime, timezone
 from pathlib import Path
+from string import Formatter
 from tempfile import NamedTemporaryFile, TemporaryDirectory
 
 from .arm_compare import DECISION_SPLITS, LESS, _exceeds, _TextArm, mean, partition_ids, text_digest
@@ -14,6 +15,8 @@ from .paths import REPO, eval_home
 
 #: #1601: the shared adoption rule (``personal_agent.arm_verdict``), never a revision target.
 ADOPTION_RULE = Path('src/personal_agent/arm_verdict.py')
+#: The one JSON file that holds wording; ``Catalog`` formats its texts with ``str.format``.
+MESSAGES = Path('src/personal_agent/messages.json')
 PROPOSER_KEYS = ('target_path', 'lines', 'base_digest', 'text', 'cause', 'prior')
 PROPOSER_SYSTEM = (
     'Revise the supplied versioned text to address the cause. Return only a JSON object with '
@@ -154,27 +157,48 @@ def _shape(source):
     return ast.dump(tree)
 
 
+def _messages(source):
+    """The message catalogue without its wording: every key in order, and the placeholders of each text."""
+    def fields(text):
+        return 'text', sorted((name, spec, conversion or '') for _, name, spec, conversion in Formatter().parse(text)
+                              if name is not None)
+    return json.loads(source, object_pairs_hook=lambda pairs: [
+        (key, fields(value) if isinstance(value, str) else value) for key, value in pairs])
+
+
+def not_text(path):
+    """Why no candidate may revise this file, else None. Other JSON holds pins and settings, not wording."""
+    path = Path(path)
+    if path.suffix in ('.md', '.py') or path == MESSAGES:
+        return None
+    return ('A candidate may revise Markdown, Python string literals or the message catalogue, '
+            f'not {path.suffix or "this file type"}')
+
+
 def changes_code(target, replacement, *, repo=REPO):
     """Why ``replacement`` is more than a text revision, else None (#2091).
 
     An arm runs its copy of the product in the process that also hosts the sandbox, so a candidate that could
-    change code could change its own limits. Markdown is text. In a Python file only string literals may change.
+    change code could change its own limits. Markdown is text. In a Python file only string literals may change, and
+    in the message catalogue (#2094) only the wording between the same keys and placeholders.
     """
+    if reason := not_text(target['path']):
+        return reason
     suffix = Path(target['path']).suffix
     if suffix == '.md':
         return None
-    if suffix != '.py':
-        return f'A candidate may revise Markdown or Python string literals, not {suffix or "this file type"}'
     text = load_target(target['path'], repo=repo)['text']
     if target['lines'] is not None:
         first, last = target['lines']
         rows = text.splitlines(keepends=True)
         replacement = ''.join(rows[:first - 1]) + replacement + ''.join(rows[last:])
+    shape = _shape if suffix == '.py' else _messages
     try:
-        same = _shape(replacement) == _shape(text)
-    except (SyntaxError, ValueError):
+        same = shape(replacement) == shape(text)
+    except (SyntaxError, ValueError, RecursionError):
         same = False
-    return None if same else 'Candidate changes Python code, not only string literals'
+    return None if same else ('Candidate changes Python code, not only string literals' if suffix == '.py' else
+                              'Candidate changes the keys or placeholders of the message catalogue')
 
 
 def _candidate_refusal(candidate, target, forbidden, available):

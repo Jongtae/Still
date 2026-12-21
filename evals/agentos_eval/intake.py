@@ -288,6 +288,8 @@ def _route(finding, repo):
         rules = (Path(repo).resolve() / revise.ADOPTION_RULE, Path(repo).resolve() / 'evals')
         name = 'evaluator_change' if any(path.is_relative_to(rule) for rule in rules) else 'worktree_tests'
         return name, f'revise cannot take this target: {exc}'
+    if reason := revise.not_text(target['path']):
+        return 'worktree_tests', f'revise cannot take this target: {reason}'
     case = finding.get('case', 'bundled')
     if case == 'world':
         return 'worktree_tests', 'revise refuses world sweeps; compare branches with `sweep --world`'

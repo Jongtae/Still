@@ -15,7 +15,7 @@ Records to copy the shape from: `evals/records/1355-auto-loop/README.md` (bar fi
 
 Read the failing Work's tool events and the text the worker was given. It is a text cause only when the worker had the capability and the facts and the shipped wording led it wrong (missing, ambiguous or contradicting sentence). A missing tool, wrong routing, a blocked path, a bug or stale state is code: stop here and use the normal issue, branch, PR fix path. Name the exact target.
 
-`revise` accepts one existing UTF-8 file under `src/`, optionally one line range, and never the adoption rule `src/personal_agent/arm_verdict.py`. A candidate may change Markdown, or only the string literals of a Python file. The loop runs bundled dev scenarios only, and refuses world sweeps and `--worker both`. Root `skills/`, governance text, code behavior, owner replay and the live twin are outside it: use the normal fix path or the live twin's own procedure ([evals/live_twin](../../../evals/live_twin/README.md)) instead of forcing them through. Evals, scenarios, judges and tolerances are never a target.
+`revise` accepts one existing UTF-8 file under `src/`, optionally one line range, and never the adoption rule `src/personal_agent/arm_verdict.py`. A candidate may change Markdown, only the string literals of a Python file, or only the wording in `src/personal_agent/messages.json`. The loop runs bundled dev scenarios only, and refuses world sweeps and `--worker both`. Root `skills/`, governance text, code behavior, owner replay and the live twin are outside it: use the normal fix path or the live twin's own procedure ([evals/live_twin](../../../evals/live_twin/README.md)) instead of forcing them through. Evals, scenarios, judges and tolerances are never a target.
 
 ## 2. Scenarios
 

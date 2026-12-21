@@ -1068,6 +1068,41 @@ def test_a_line_range_cannot_smuggle_code_and_other_files_are_refused(tmp_path):
     assert 'not .json' in revise.changes_code({'path': 'src/pkg/x.json', 'lines': None}, '{}', repo=root)
 
 
+CATALOGUE = '{\n "a.b": {\n  "ko": "이전 {old!r} 지금 {new:>4}",\n  "en": "was {old!r} now {new:>4}"\n },\n "c": {\n  "en": "plain"\n }\n}\n'
+
+
+@pytest.mark.parametrize('old, new, allowed', [
+    ('was {old!r} now {new:>4}', 'now {new:>4}, was {old!r}', True), ('plain', 'other words', True),
+    ('was {old!r} now', 'was {old} now', False), ('now {new:>4}', 'now {new}', False),
+    ('now {new:>4}', 'now {new.__class__:>4}', False), ('was {old!r} ', 'was ', False),
+    ('plain', 'plain {x}', False), ('plain', 'plain {', False),
+    ('"plain"', '{}', False), ('"plain"', '[]', False), ('"plain"', '3', False), ('"plain"', '"x", "ja": "x"', False),
+    ('"plain"', '"x", "en": "y"', False), ('"c"', '"d"', False), ('"plain"\n }\n}', '"plain"', False)])
+def test_a_message_candidate_changes_only_the_wording_between_the_same_keys_and_placeholders(tmp_path, old, new, allowed):
+    root, path = loops_repo(tmp_path), 'src/personal_agent/messages.json'
+    (root / path).parent.mkdir()
+    (root / path).write_text(CATALOGUE)
+    loops.git(root, 'add', '-A')
+    loops.git(root, 'commit', '-qm', 'catalogue')
+    text, target = CATALOGUE.replace(old, new), revise.load_target(path, repo=root)
+    assert text != CATALOGUE and (revise.changes_code(target, text, repo=root) is None) is allowed
+    row, sweep = revise.load_target(path, (7, 7), repo=root), loops.Sweep()
+    assert revise.changes_code(row, '  "en": "words"\n', repo=root) is None
+    assert revise.changes_code(row, '  "en": "words", "x": "y"\n', repo=root)
+    if not allowed:
+        with pytest.raises(ValueError, match='keys or placeholders'):
+            run_arm(root, sweep, target=None, candidate=runs.candidate(tmp_path, text, base=target['text'], path=path))
+        assert sweep.calls == []
+
+
+def test_the_real_catalogue_can_be_revised():
+    """A text the placeholder reader cannot parse would refuse every candidate."""
+    text = (ROOT / revise.MESSAGES).read_text(encoding='utf-8')
+    target = revise.load_target(revise.MESSAGES)
+    assert revise.changes_code(target, text) is None
+    assert revise.changes_code(target, text.replace('A fact this work', 'One fact this work')) is None
+
+
 # --- live twin: acting and holding back ------------------------------------------------------------------
 
 ROUTE = next(route for route in kis.ENDPOINTS if route.kind == 'order_entry')
