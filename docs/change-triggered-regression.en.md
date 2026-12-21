@@ -289,6 +289,10 @@ and must match the derived values. CLI `--calls-cap`, `--evidence-class` and
 Both modules expose `main(argv=None) -> int`. CLI integration is left to the
 coordinator; task A changes no existing runner, CLI or runtime module.
 
+A `promote` record says nothing about merge, installation, use or observed
+behavior. [Application evidence](../evals/README.md#application-evidence-agentos_evalapplicationpy-2093)
+reads this record, or a text comparison, and establishes each of those separately.
+
 ## Decision, evidence and budget
 
 Uncertainty is evaluated **per case**, never by comparing a pooled spread to a
