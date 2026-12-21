@@ -4,6 +4,7 @@ from datetime import datetime, timezone
 import io
 import json
 from pathlib import Path
+import subprocess
 
 import pytest
 
@@ -50,7 +51,8 @@ def test_an_authorised_step_continues_without_another_approval(tmp_path):
 
 
 def test_nothing_is_allowed_until_the_owner_adopts_the_proposal(tmp_path):
-    assert check(tmp_path, plan()) == ['not_adopted']
+    assert check(tmp_path, plan(), in_force=False) == ['not_adopted']
+    assert delegation.IN_FORCE is False
 
 
 @pytest.mark.parametrize('change', [
@@ -98,6 +100,9 @@ def test_pause_revocation_and_proposal_stop_the_next_step():
     assert refusals({**record(), 'state': 'paused', 'paused_by': owner}) == ['state_paused']
     assert refusals({**record(), 'state': 'revoked', 'revoked_by': owner}) == ['state_revoked']
     assert refusals({**record(), 'state': 'proposed'}) == ['state_proposed']
+    # A half-made edit that records the stop but leaves the state active never authorises.
+    assert refusals({**record(), 'revoked_by': owner}) == ['invalid_record']
+    assert refusals({**record(), 'paused_by': owner}) == ['invalid_record']
 
 
 @pytest.mark.parametrize('path,reason', [
@@ -114,7 +119,8 @@ def test_a_candidate_outside_the_paths_is_refused(path, reason):
 
 @pytest.mark.parametrize('path', ['delivery-plan.yaml', 'Delivery-Plan.yaml', 'docs/goal-execution-contract.en.md',
                                   'scripts/dev/research_delegation.py', 'schemas/dev/research-delegation-v1.schema.json',
-                                  'evals/agentos_eval/arm_compare.py', 'src/personal_agent/arm_verdict.py'])
+                                  'evals/agentos_eval/arm_compare.py', 'GEMINI.md',
+                                  'tests/test_research_delegation_2089.py', 'src/personal_agent/arm_verdict.py'])
 def test_a_candidate_never_changes_its_own_authority_or_evaluation(path):
     rec = record()
     rec['allowed']['paths'] += [path, path.split('/')[0] + '/']
@@ -143,14 +149,21 @@ def test_budget_is_a_hard_total_and_unknown_usage_is_not_zero():
     assert refusals(record(), used={**UNUSED, 'worker_runs': 52}) == ['budget_exceeded_worker_runs']
     assert refusals(record(), used={**UNUSED, 'model_calls': None}) == ['usage_unknown_model_calls']
     assert refusals(record(), used=None) == ['usage_unknown_worker_runs', 'usage_unknown_model_calls',
-                                             'usage_unknown_wall_clock_minutes']
+                                             'usage_unknown_wall_clock_minutes', 'usage_unknown_api_usd']
+    # A total the step does not need still stops it: spent, or not known.
+    model_only = request(needs={**UNUSED, 'model_calls': 1})
+    assert refusals(record(), model_only, used={**UNUSED, 'worker_runs': 61}) == ['budget_exceeded_worker_runs']
+    assert refusals(record(), model_only, used={'model_calls': 0, 'wall_clock_minutes': 0, 'api_usd': 0}) == [
+        'usage_unknown_worker_runs']
+    assert refusals(record(), request(needs=UNUSED)) == ['needs_missing']
     paid = request(needs={**request()['needs'], 'api_usd': 0.01})
     assert refusals(record(), paid) == ['budget_exceeded_api_usd']
-    for bad in ({'worker_runs': 1}, {**UNUSED, 'worker_runs': -1}, {**UNUSED, 'worker_runs': float('nan')}):
+    for bad in ({'worker_runs': 1}, {**UNUSED, 'worker_runs': -1}, {**UNUSED, 'worker_runs': float('nan')},
+                {**UNUSED, 'worker_runs': 10 ** 400}):
         assert refusals(record(), request(needs=bad)) == ['needs_unknown']
 
 
-@pytest.mark.parametrize('amount', [float('nan'), float('inf'), -1, None, '5'])
+@pytest.mark.parametrize('amount', [float('nan'), float('inf'), 10 ** 400, -1, None, '5'])
 def test_a_budget_without_a_finite_amount_is_refused(amount):
     rec = record()
     rec['budget']['api_usd'] = amount
@@ -161,15 +174,52 @@ def test_a_change_proposal_names_its_files():
     assert refusals(record(), request(effect='change_proposal', paths=[])) == ['paths_missing']
 
 
-def test_the_command_reads_the_reviewed_plan_and_grants_nothing_today(tmp_path):
-    """The real repository: no request is in scope, whatever the working copy says."""
+def run_command(tmp_path, req):
     path = tmp_path / 'request.json'
-    path.write_text(json.dumps({**request(), 'used': UNUSED}), encoding='utf-8')
+    path.write_text(json.dumps({**req, 'used': UNUSED}), encoding='utf-8')
     out = io.StringIO()
     with redirect_stdout(out):
         code = delegation.main([str(path)])
-    assert code == 1
-    assert json.loads(out.getvalue())['within_scope'] is False
+    answer = json.loads(out.getvalue())
+    assert answer['within_scope'] is (code == 0)
+    return answer['refusals']
+
+
+def test_the_command_grants_nothing_in_this_repository_today(tmp_path):
+    assert run_command(tmp_path, request()) == ['not_adopted']
+
+
+def test_once_in_force_the_command_reads_main_at_origin_not_a_working_copy_or_stale_ref(tmp_path, monkeypatch):
+    def git(folder, *args):
+        subprocess.run(['git', '-C', str(folder), '-c', 'user.name=t', '-c', 'user.email=t@example.invalid',
+                        '-c', 'core.hooksPath=/dev/null', *args], check=True, capture_output=True)
+
+    def publish(data):
+        (origin / 'delivery-plan.yaml').write_text(json.dumps(data), encoding='utf-8')
+        git(origin, 'add', '.')
+        git(origin, 'commit', '-m', 'plan')
+
+    live = plan()
+    live['iterations'][0]['research_delegation'].update(starts_at='2026-01-01T00:00:00+00:00',
+                                                        expires_at='2999-01-01T00:00:00+00:00')
+    origin, clone = tmp_path / 'origin', tmp_path / 'clone'
+    origin.mkdir()
+    git(origin, 'init', '-b', 'main')
+    publish(live)
+    git(tmp_path, 'clone', str(origin), str(clone))
+    monkeypatch.setattr(delegation, 'ROOT', clone)
+    monkeypatch.setattr(delegation, 'IN_FORCE', True)
+    assert run_command(tmp_path, request()) == []
+
+    # The owner revokes on main; the clone has not fetched and its working copy still says active.
+    stopped = json.loads(json.dumps(live))
+    row = stopped['iterations'][0]['research_delegation']
+    row.update(state='revoked', revoked_by=row['activated_by'])
+    publish(stopped)
+    assert run_command(tmp_path, request()) == ['state_revoked']
+
+    git(clone, 'remote', 'set-url', 'origin', str(tmp_path / 'gone'))
+    assert run_command(tmp_path, request()) == ['unreadable: CalledProcessError']
 
 
 def test_delegations_recorded_in_the_real_plan_are_well_formed():

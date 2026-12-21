@@ -17,8 +17,6 @@ from .delivery import DeliveryError, DeliveryPlan
 
 ROOT = Path(__file__).resolve().parents[2]
 SCHEMA = ROOT / 'schemas/dev/research-delegation-v1.schema.json'
-#: Where authority is read from: the reviewed plan, never a candidate's working copy.
-TRUSTED_REF = 'origin/main'
 #: The owner has not adopted the proposal. Adoption changes this line and the contract section together,
 #: in an escalated-review pull request the owner merges.
 IN_FORCE = False
@@ -28,10 +26,12 @@ _REQUEST_KEYS = {'effect', 'paths', 'data_sources', 'needs'}
 #: Never a candidate, whatever ``allowed.paths`` says: a candidate must not change its own authority, the
 #: check that reads it, or the evaluation that judges it. Each of these is its own reviewed change.
 PROTECTED = (
-    'delivery-plan.yaml', 'AGENTS.md', 'CLAUDE.md', 'GOVERNANCE.md',
+    'delivery-plan.yaml', 'AGENTS.md', 'CLAUDE.md', 'GEMINI.md', 'GOVERNANCE.md',
     'docs/development-constitution.en.md', 'docs/development-governance.en.md',
     'docs/goal-execution-contract.en.md', 'docs/incremental-delivery.en.md', 'docs/governance/',
     'schemas/dev/', 'scripts/dev/', 'scripts/ci/', '.github/', '.githooks/', '.agents/', '.claude/',
+    '.cursor/', '.windsurf/', '.windsurfrules', 'tests/test_research_delegation_2089.py',
+    'tests/fixtures/governance/',
     'evals/', 'src/personal_agent/arm_verdict.py',
 )
 
@@ -86,7 +86,10 @@ def _protected(path):
 
 
 def _amount(value):
-    return type(value) in (int, float) and math.isfinite(value) and value >= 0
+    try:
+        return type(value) in (int, float) and math.isfinite(value) and value >= 0
+    except OverflowError:
+        return False
 
 
 def step_refusals(record, request, *, used, now):
@@ -128,11 +131,13 @@ def step_refusals(record, request, *, used, now):
 
     if needs.keys() != set(BUDGET_KEYS) or not all(_amount(value) for value in needs.values()):
         reasons.append('needs_unknown')
-    else:
+    elif request['effect'] == 'experiment' or any(needs.values()):
+        # A step that spends is checked on every total, so an exhausted or unknown one stops it even when the
+        # step declares no need of that kind. Submitting finished work spends nothing and is not held back.
+        if not any(needs.values()):
+            reasons.append('needs_missing')
         used = used if isinstance(used, dict) else {}
         for key in BUDGET_KEYS:
-            if not needs[key]:
-                continue
             if not _amount(used.get(key)):
                 reasons.append('usage_unknown_' + key)
             elif used[key] + needs[key] > budget[key]:
@@ -150,9 +155,18 @@ def selected_record(plan_path):
     return item.get('research_delegation') if item else None
 
 
-def check_step(plan_path, request, *, used, now, in_force=IN_FORCE):
+def reviewed_plan(root):
+    """``delivery-plan.yaml`` as it is on ``main`` at ``origin`` now, never a working copy or a stale tracking ref."""
+    def git(*args):
+        return subprocess.run(['git', '-C', str(root), *args], capture_output=True, text=True, check=True,
+                              timeout=60).stdout
+    git('fetch', '--quiet', 'origin', 'main')
+    return git('show', 'FETCH_HEAD:delivery-plan.yaml')
+
+
+def check_step(plan_path, request, *, used, now, in_force):
     """``step_refusals`` for the selected goal; everything is refused while the proposal is not adopted."""
-    if not in_force:
+    if in_force is not True:
         return ['not_adopted']
     return step_refusals(selected_record(plan_path), request, used=used, now=now)
 
@@ -164,13 +178,12 @@ def main(argv=None):
     try:
         request = json.loads(Path(args.request).read_text(encoding='utf-8'))
         used = request.pop('used', None) if isinstance(request, dict) else None
-        plan = subprocess.run(['git', '-C', str(ROOT), 'show', f'{TRUSTED_REF}:delivery-plan.yaml'],
-                              capture_output=True, text=True, check=True).stdout
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / 'delivery-plan.yaml'
-            path.write_text(plan, encoding='utf-8')
-            refusals = check_step(path, request, used=used, now=datetime.now(timezone.utc))
-    except (OSError, ValueError, DeliveryError, subprocess.CalledProcessError) as exc:
+            if IN_FORCE:
+                path.write_text(reviewed_plan(ROOT), encoding='utf-8')
+            refusals = check_step(path, request, used=used, now=datetime.now(timezone.utc), in_force=IN_FORCE)
+    except (OSError, ValueError, DeliveryError, subprocess.SubprocessError) as exc:
         refusals = ['unreadable: ' + type(exc).__name__]
     print(json.dumps({'within_scope': not refusals, 'refusals': refusals}))
     return 1 if refusals else 0

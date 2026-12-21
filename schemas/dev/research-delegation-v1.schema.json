@@ -170,6 +170,37 @@
           "revoked_by"
         ]
       }
+    },
+    {
+      "if": {
+        "required": [
+          "revoked_by"
+        ]
+      },
+      "then": {
+        "properties": {
+          "state": {
+            "const": "revoked"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "required": [
+          "paused_by"
+        ]
+      },
+      "then": {
+        "properties": {
+          "state": {
+            "enum": [
+              "paused",
+              "revoked"
+            ]
+          }
+        }
+      }
     }
   ],
   "$defs": {

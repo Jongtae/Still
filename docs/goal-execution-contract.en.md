@@ -82,14 +82,14 @@ An issue, a merged proposal, a research result, a synthetic fixture, an installe
 | Authority | Decided by |
 | --- | --- |
 | Implementing a change | A direct owner request or the active goal ([AGENTS](../AGENTS.md#before-you-start)) |
-| Running research and spending its call budget | This record, once in force; until then the owner's request for that run |
+| Running research and spending its call budget | A direct owner request or the active goal, for the runs it covers; or, once in force, this record |
 | Merging | [GOVERNANCE](../GOVERNANCE.md#decision-rights): required CI, and the owner for an escalated change |
 | Installing, or restarting the live Still | The owner's own permission for that step. A merge, a verdict or a research record is not that permission |
 | Observing live behavior | Allowed use of the running product, reported in its own evidence class (C6) |
 
 A missing later authority does not hold back an earlier one. Finish the safe work and hand over the rest. Inside an active record there is no extra approval per experiment.
 
-**Pause, revoke, expire.** The owner's word stops new steps at once, in whatever form it arrives; the plan record follows. A session may stop or narrow its own work, but only the owner resumes, widens or extends it. Expiry needs no action. After any of the three, start no new run, let nothing consequential continue, keep the evidence and write the handoff. With no active record, or no remaining budget, no experiment runs.
+**Pause, revoke, expire.** The owner's word stops new steps at once, in whatever form it arrives; the plan record follows. A session may stop or narrow its own work, but only the owner resumes, widens or extends it. Expiry needs no action. After any of the three, start no new run, let nothing consequential continue, keep the evidence and write the handoff. Without an active record and remaining budget, no experiment runs on this delegation; a run the owner asks for directly is unaffected.
 
 **Trying again.** An attempt is identified by its cause, the source revision, the digests of the code or text it depends on, and the model, tool and evaluator versions. An attempt that was rejected or deferred may be repeated only when one of these changed and could change the result; the new attempt names which. An unrelated commit, the passage of time or a new session is not a changed condition.
 
@@ -97,7 +97,7 @@ A missing later authority does not hold back an earlier one. Finish the safe wor
 
 **Changing the method itself.** A candidate never changes the rules that judge it: this section, its own record or budget, the evaluator, tolerances, held-out cases or a bar already fixed. A better protocol or evaluator is a separate reviewed change with its own version and evidence. It applies to experiments registered after it merges, and earlier verdicts stay as recorded (C12).
 
-**The check.** [`scripts/dev/research_delegation.py`](../scripts/dev/research_delegation.py) answers whether one step is inside the record, without a model: `python3 -m scripts.dev.research_delegation <request.json>`. It reads the plan from `origin/main`, not from a working copy, and refuses everything while this section is not in force. It cannot tell whether a recorded owner decision is genuine, and it stops only the tools that call it. Review of the plan change covers the first; a tool that runs experiments must call it from a reviewed checkout before each consequential step.
+**The check.** [`scripts/dev/research_delegation.py`](../scripts/dev/research_delegation.py) answers whether one step is inside the record, without a model: `python3 -m scripts.dev.research_delegation <request.json>`. Once in force it fetches `main` from `origin` and reads the plan there, not from a working copy, so a merged pause or revocation counts at the next step. It refuses everything while this section is not in force. If the fetch fails, the answer is a refusal. It cannot tell whether a recorded owner decision is genuine, and it stops only the tools that call it. Review of the plan change covers the first; a tool that runs experiments must call it from a reviewed checkout before each consequential step.
 
 ## Delegation and escalated review
 
