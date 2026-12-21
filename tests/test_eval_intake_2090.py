@@ -80,8 +80,8 @@ def test_an_unchanged_rejection_needs_no_work(bench):
 @pytest.mark.parametrize('on, item, edit, change', [
     ('version:worker', finding(versions={'worker': 'model-b/cli-1.0', 'evaluator': 'rubric-3'}), None,
      ('model-a/cli-1.0', 'model-b/cli-1.0')),
-    ('failure', finding(failure={**finding()['failure'], 'state': 'recurred'}), None,
-     ('failing/text', 'recurred/text')),
+    ('boundary', finding(failure={'state': 'failing', 'checks': {'evaluator': 'ok', 'installation': 'failed'}}), None,
+     ('text', 'installation')),
     (f'file:{TEXT}', finding(), (TEXT, 'Check the result.\n'), None),
     (FINISH, finding(), ('src/pkg/turn.py', 'class Turn:\n    def finish(self):\n        return None\n'), None),
 ])
@@ -125,8 +125,9 @@ def test_returning_to_rejected_inputs_is_not_a_new_condition(bench):
     newer = finding(versions={'worker': 'model-b/cli-1.0', 'evaluator': 'rubric-3'})
     first = bench.record(bench.evaluate(finding()))
     bench.record(bench.evaluate(newer))
-    decision = bench.evaluate(finding())
-    assert (decision['action'], decision['prior']['record']) == ('no_op', first.name)
+    for item in (finding(), finding(depends_on=[], versions={'worker': 'model-a/cli-1.0', 'evaluator': 'rubric-4'})):
+        decision = bench.evaluate(item)
+        assert (decision['action'], decision['prior']['record']) == ('no_op', first.name)
     bench.record(decision)      # a standing decision can still be corrected
 
 
@@ -155,9 +156,60 @@ def test_adoption_does_not_reopen_itself_and_a_recurrence_does(bench):
     bench.record(bench.evaluate(finding()), 'experiment', [f'file:{TEXT}'])
     bench.write(TEXT, '# Check\nCheck the result, then stop.\n')
     bench.record(bench.evaluate(finding()), 'adopted', [f'file:{TEXT}', 'failure'])
+    for state in ('failing', 'not_reproduced'):
+        assert bench.evaluate(failing(state))['action'] == 'no_op'
+    for _ in range(2):      # a second recurrence, after a second fix, is news too
+        recurred = bench.evaluate(failing('recurred'))
+        assert [row['part'] for row in recurred['changed']] == ['failure']
+        bench.record(recurred, 'adopted', ['failure'])
+
+
+def failing(state, **checks):
+    return finding(failure={'state': state, 'checks': checks or finding()['failure']['checks']})
+
+
+def test_an_experiments_own_edit_does_not_reopen_its_rejection(bench):
+    on = [FINISH]
+    selected = bench.evaluate(finding())
+    bench.record(selected, 'experiment', on)
+    bench.write('src/pkg/turn.py', DATA['files']['src/pkg/turn.py'].replace('done', 'candidate'))
+    stored = json.loads(bench.record(bench.evaluate(finding()), 'rejected', on).read_text(encoding='utf-8'))
+    assert stored['parts'] == selected['parts']
+    bench.write('src/pkg/turn.py', DATA['files']['src/pkg/turn.py'])
     assert bench.evaluate(finding())['action'] == 'no_op'
-    recurred = bench.evaluate(finding(failure={**finding()['failure'], 'state': 'recurred'}))
-    assert [row['part'] for row in recurred['changed']] == ['failure']
+
+
+def test_knowing_less_is_not_a_change_and_learning_the_cause_is(bench):
+    bench.record(bench.evaluate(finding()), on=['failure', 'boundary'])
+    for item in (failing('failing', text='failed'), failing('not_reproduced'), failing('recurred')):
+        assert bench.evaluate({**item, 'target': finding()['target']})['action'] == 'no_op'
+    unknown = finding('unknown_cause')
+    bench.record(bench.evaluate(unknown), 'defer', ['boundary'])
+    unknown['failure']['checks']['state'] = 'failed'
+    assert bench.evaluate(unknown)['changed'] == [{'part': 'boundary', 'from': 'unknown', 'to': 'state'}]
+
+
+def test_a_shorter_finding_keeps_the_recorded_files(bench):
+    bench.record(bench.evaluate(finding()), 'experiment')
+    short = finding(depends_on=[])
+    bench.record(bench.evaluate(short), on=[FINISH])
+    bench.write('src/pkg/turn.py', DATA['files']['src/pkg/turn.py'].replace('done', 'changed'))
+    assert bench.evaluate(short)['action'] == 'reopen'
+
+
+@pytest.mark.parametrize('name', ['latest', 'origin/main', 'refs/heads/main', 'nightly', 'tool@latest'])
+def test_a_moving_name_is_not_a_revision(bench, name):
+    source = {**finding('new_implementation')['source'], 'revision': name}
+    for item in (finding(versions={'worker': name}), finding('new_implementation', source=source)):
+        with pytest.raises(ValueError):
+            bench.evaluate(item)
+
+
+def test_a_recheck_on_a_mistyped_symbol_is_refused(bench):
+    decision = bench.evaluate(finding(depends_on=[{'path': 'src/pkg/turn.py', 'symbol': 'Turn.finsh'}]))
+    assert decision['absent'] == ['file:src/pkg/turn.py::Turn.finsh']
+    with pytest.raises(ValueError, match='does not exist'):
+        bench.record(decision, on=decision['absent'])
 
 
 @pytest.mark.parametrize('name, path', [
@@ -260,6 +312,16 @@ def test_a_decision_older_than_another_record_is_refused(bench):
         bench.record(mine, 'experiment')
 
 
+def test_two_sessions_cannot_both_take_the_same_step(bench, monkeypatch):
+    decision = bench.evaluate(finding())
+    bench.record(decision, 'experiment')
+    # The other session looked before the first one wrote.
+    monkeypatch.setattr(intake, 'lookup', lambda *args, **kwargs: None)
+    with pytest.raises(ValueError, match='evaluate again'):
+        bench.record(decision, 'experiment')
+    assert [path.suffix for path in bench.store.iterdir()] == ['.json']
+
+
 def test_records_stay_outside_the_repository_and_a_damaged_one_is_not_skipped(bench):
     decision = bench.evaluate(finding())
     with pytest.raises(ValueError, match='outside the repository'):
@@ -272,7 +334,7 @@ def test_records_stay_outside_the_repository_and_a_damaged_one_is_not_skipped(be
         bench.evaluate(finding())
 
 
-def test_order_survives_a_clock_that_went_back(bench):
+def test_order_does_not_depend_on_the_clock(bench):
     for moment, note in ((datetime(2026, 5, 2, tzinfo=timezone.utc), 'first'),
                          (datetime(2026, 5, 1, tzinfo=timezone.utc), 'second')):
         intake.record_outcome(bench.evaluate(finding()), outcome(note=note), store=bench.store, repo=bench.repo,

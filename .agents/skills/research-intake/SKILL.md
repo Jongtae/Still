@@ -24,7 +24,7 @@ Start from an owner outcome or failure and the Still seam it touches. News alone
 
 ## 2. Diagnose before editing
 
-Check the boundaries in order and mark each `ok`, `failed` or `unknown`: the evaluator, the installation, the tool, the state, the order, the routing, the text. The first that is not `ok` decides the path. An unchecked one means the cause is unknown, so observe or reproduce it first: the failing Work's tool events, `agentos_eval blockers`, a synthetic scenario. For a source with only a claim, observing means finding a runnable artifact.
+Check the boundaries in order and mark each `ok`, `failed` or `unknown`: the evaluator, the installation, the tool, the state, the order, the routing, the text. The first that is not `ok` decides the path. An unchecked one means the cause is unknown, so observe or reproduce it first. After an adoption, use the state `recurred` only when the failure was seen again while the adopted change was in use; `failing` stays closed. To observe, read the failing Work's tool events, `agentos_eval blockers` or the run of a synthetic scenario. For a source with only a claim, observing means finding a runnable artifact.
 
 ## 3. Follow the answer
 
@@ -36,6 +36,6 @@ Among several candidates take the one with the most expected benefit to the owne
 
 ## 4. Record
 
-Every decision is recorded with its evidence, its C6 class (a public claim is `design`) and a recheck condition: the parts whose change could alter the result. `disposition` is about the research candidate; `implementation` is the [C15](../../../docs/development-constitution.en.md#c15-reuse-first-adopt--adapt--build) decision that also goes in the pull request. Already adopted, irrelevant, unsupported and no new evidence are complete answers. Record `adopted` or `retire` after the merge, from a checkout that holds it.
+Every decision is recorded with its evidence, its C6 class (a public claim is `design`) and a recheck condition: the parts whose change could alter the result. `disposition` is about the research candidate; `implementation` is the [C15](../../../docs/development-constitution.en.md#c15-reuse-first-adopt--adapt--build) decision that also goes in the pull request. Already adopted, irrelevant, unsupported and no new evidence are complete answers. Evaluate from a checkout without the candidate's edits. Record `adopted` or `retire` after the merge, from a checkout that holds it.
 
 Records stay in the local eval home. The repository gets patterns, counts and digests in `evals/records/` only.

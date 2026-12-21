@@ -30,9 +30,11 @@ A finding (``tests/fixtures/research_intake.json`` holds synthetic ones)::
      "external_text": "..."}                           # retained as data, never read for a decision
 
 The cause id and source URL say which candidate it is, so keep the id when the wording changes (``latest_records``
-lists the known ones). The parts that can change are the failure state, source revision, digests and versions. No
-part is the repository revision, so an unrelated commit changes nothing; name a ``symbol`` to depend on one
-definition of a large module.
+lists the known ones). The parts that can change are ``failure`` (its state), ``boundary`` (the first failed one),
+``source`` (its revision), ``version:<name>`` and ``file:<path>[::<symbol>]``. No part is the repository revision, so
+an unrelated commit changes nothing; name a ``symbol`` to depend on one definition of a large module. Not knowing a
+part, or not reproducing a failure, is never a change. ``recurred`` means the failure was seen again while the
+adopted change was in use; before any adoption it reads as ``failing``.
 
 An outcome::
 
@@ -41,15 +43,16 @@ An outcome::
      "recheck": {"on": [<part names>], "note": "what change would matter"}}
 
 ``disposition`` is what happens to the research candidate; ``implementation`` is the C15 decision. Neither implies
-the other. After a merge record ``adopted`` or ``retire`` from a checkout that holds the change: its files are read
-again, so the change itself does not reopen the finding.
+the other. Evaluate from a checkout without the candidate's edits. An experiment's outcome is stored with the parts
+it was selected with, so its own edits are not a changed condition. After a merge record ``adopted`` or ``retire``
+from a checkout that holds the change: its files are read again.
 
 Records live under ``$AGENTOS_EVAL_HOME/intake/``, outside the repository. Text experiments stay in ``revise``'s
 experience records; ``decision['experiments']`` shows those run on exactly this text.
 """
 import argparse
 import ast
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 import json
 import os
 from pathlib import Path, PurePosixPath
@@ -72,7 +75,7 @@ SOURCE_KEYS = ('url', 'revision', 'published_at', 'retrieved_at', 'artifact', 'l
                'local_fit', 'data_destination')
 _SOURCE_REQUIRED = ('url', 'revision', 'retrieved_at', 'artifact')
 #: C7: a moving name identifies nothing.
-_MOVING = {'latest', 'main', 'master', 'head', 'stable'}
+_MOVING = {'latest', 'main', 'master', 'head', 'stable', 'nightly'}
 DISPOSITIONS = ('keep', 'defer', 'retire', 'experiment', 'adopted', 'rejected')
 REASONS = ('selected', 'evaluated', 'already_adopted', 'irrelevant', 'unsupported', 'no_new_evidence', 'obsolete')
 #: The C15 words, as scripts/verify_reuse_review.py reads them.
@@ -104,6 +107,10 @@ def _text(value):
     return isinstance(value, str) and bool(value.strip())
 
 
+def _exact(value):
+    return _text(value) and re.split(r'[/@:\s]', value.strip().casefold())[-1] not in _MOVING
+
+
 def _plain(path):
     """One spelling per file, so a part keeps its name."""
     return str(PurePosixPath(path)) == path and not path.startswith('/') and '..' not in path.split('/')
@@ -131,7 +138,7 @@ def check_finding(finding):
     if source is not None:
         _need(_keys(source, SOURCE_KEYS, _SOURCE_REQUIRED) and all(_text(source[key]) for key in _SOURCE_REQUIRED)
               and source['artifact'] in ('runnable', 'descriptive')
-              and source['revision'].strip().casefold() not in _MOVING,
+              and _exact(source['revision']),
               'Source needs a URL, an exact revision or digest, a retrieval date and an artifact kind')
     _need(source is not None or kind != 'implementation', 'A public implementation needs its source')
     _need(finding.get('case', 'bundled') in CASES, 'Unknown reproduction case')
@@ -147,7 +154,7 @@ def check_finding(finding):
           'depends_on lists plain repository paths with an optional symbol')
     _need(depends or kind != 'workaround', 'A workaround names the code or text it would remove')
     versions = finding.get('versions', {})
-    _need(isinstance(versions, dict) and all(_text(name) and _text(value) for name, value in versions.items()),
+    _need(isinstance(versions, dict) and all(_text(name) and _exact(value) for name, value in versions.items()),
           'versions maps names to exact versions')
     _need(finding.get('external_text') is None or isinstance(finding['external_text'], str),
           'external_text is plain text')
@@ -186,13 +193,26 @@ def _digest(path, symbol, repo):
     return text_digest('\0'.join(found)) if found else ABSENT
 
 
-def _files(finding, repo):
+def _items(finding):
     items = [(item['path'], item.get('symbol')) for item in finding.get('depends_on', [])]
     target = finding.get('target')
     if target and all(path != target['path'] for path, _ in items):
         items.append((target['path'], None))
+    return items
+
+
+def _carry(finding, earlier):
+    """The finding with the files the earlier record depended on, so a shorter finding does not lose them."""
+    missing = [item for item in _items(earlier) if item not in _items(finding)]
+    if not missing:
+        return finding
+    return dict(finding, depends_on=[*finding.get('depends_on', []), *(
+        {'path': path, 'symbol': symbol} if symbol else {'path': path} for path, symbol in missing)])
+
+
+def _files(finding, repo):
     return {f'file:{path}' + (f'::{symbol}' if symbol else ''): _digest(path, symbol, repo)
-            for path, symbol in items}
+            for path, symbol in _items(finding)}
 
 
 def first_failed(checks):
@@ -208,7 +228,7 @@ def snapshot(finding, *, repo=REPO):
     parts = {}
     if finding['kind'] == 'failure':
         failure = finding['failure']
-        parts['failure'] = failure['state'] + '/' + first_failed(failure['checks'])
+        parts['failure'], parts['boundary'] = failure['state'], first_failed(failure['checks'])
     if finding.get('source'):
         parts['source'] = finding['source']['revision']
     parts.update((f'version:{name}', value) for name, value in finding.get('versions', {}).items())
@@ -263,12 +283,16 @@ def _route(finding, repo):
     return 'revise', 'Capability and facts were present and the text misled'
 
 
+def _name(finding, sequence):
+    return f"{finding['cause']['id']}-{text_digest(json.dumps(_key(finding)))[7:15]}-{sequence:04d}.json"
+
+
 def _store(store):
     return revise._outside_repo(store if store is not None else eval_home() / 'intake')
 
 
 def read_records(store=None):
-    """Every record, oldest first. A damaged one raises: skipping it could retry something already rejected."""
+    """Every record, oldest first for each candidate. A damaged one raises: skipping it could retry something already rejected."""
     records = []
     for path in _store(store).glob('*.json'):
         try:
@@ -277,11 +301,13 @@ def read_records(store=None):
             check_finding(entry['finding'])
             _check_outcome(entry, entry['parts'])
             _need(datetime.fromisoformat(entry['recorded_at']).tzinfo is not None, 'time')
+            _need(type(entry['sequence']) is int
+                  and path.name == _name(entry['finding'], entry['sequence']), 'name')
             _need(entry['fingerprint'] == fingerprint(entry['finding'], entry['parts']), 'fingerprint')
         except (OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError) as exc:
             raise ValueError(f'Unreadable intake record: {path}') from exc
         records.append(dict(entry, record=path.name))
-    return sorted(records, key=lambda entry: (datetime.fromisoformat(entry['recorded_at']), entry['record']))
+    return sorted(records, key=lambda entry: entry['sequence'])
 
 
 def latest_records(store=None):
@@ -312,27 +338,40 @@ def _experiments(finding, repo, folder):
             for entry in entries if entry.get('base_digest') == digest]
 
 
+def _differs(name, parts, now):
+    """Whether a recorded part is known to differ now; unknown is ``None``, never a change."""
+    if name not in now or now[name] != parts.get(name) and (
+            (name, now[name]) in (('boundary', 'unknown'), ('failure', 'not_reproduced'))):
+        return None
+    return now[name] != parts.get(name)
+
+
 def evaluate(finding, *, store=None, repo=REPO, experience=None):
     """Decide whether this finding needs work now. See the module docstring for the result."""
     check_finding(finding)
-    parts = snapshot(finding, repo=repo)
     records = read_records(store)
     history = [entry for entry in records if _key(entry['finding']) == _key(finding)]
     prior = latest = history[-1] if history else None
+    if latest:
+        finding = _carry(finding, latest['finding'])
+    parts = snapshot(finding, repo=repo)
+    if parts.get('failure') == 'recurred' and not any(
+            entry['disposition'] in ('adopted', 'retire') for entry in history):
+        parts['failure'] = 'failing'
     changed, unobserved, action = [], [], 'consider'
     if latest:
-        # The recorded files are read again even when this finding does not name them.
-        now = {**_files(latest['finding'], repo), **parts}
         for name in latest['recheck']['on']:
-            if name not in now:
-                unobserved.append(name)     # unknown is not a change
-            elif now[name] != latest['parts'][name]:
-                changed.append({'part': name, 'from': latest['parts'][name], 'to': now[name]})
+            differs = _differs(name, latest['parts'], parts)
+            if differs is None:
+                unobserved.append(name)
+            elif differs:
+                changed.append({'part': name, 'from': latest['parts'][name], 'to': parts[name]})
         action = 'reopen' if changed else 'resume' if latest['disposition'] == 'experiment' else 'no_op'
         if changed and latest['disposition'] not in ('adopted', 'retire'):
-            # Going back to inputs that were already turned down is not new evidence.
-            same = [entry for entry in history if entry['fingerprint'] == fingerprint(finding, parts)
-                    and entry['disposition'] in ('keep', 'defer', 'rejected')]
+            # Going back to conditions that were already turned down is not new evidence.
+            same = [entry for entry in history if entry['disposition'] in ('keep', 'defer', 'rejected')
+                    and all(entry['parts'].get(row['part']) == row['to'] for row in changed)
+                    and not any(_differs(name, entry['parts'], parts) for name in entry['recheck']['on'])]
             if same:
                 prior, changed, action = same[-1], [], 'no_op'
         if action == 'resume':
@@ -367,6 +406,8 @@ def _check_outcome(outcome, parts):
           and isinstance(recheck['on'], list) and recheck['on'] and all(
               isinstance(name, str) and name in parts for name in recheck['on']),
           'recheck names at least one recorded part and what change would matter')
+    _need(outcome['disposition'] in ('adopted', 'retire') or all(parts[name] != ABSENT for name in recheck['on']),
+          'recheck names a file or symbol that does not exist')
 
 
 def record_outcome(decision, outcome, *, store=None, repo=REPO, now=None):
@@ -384,21 +425,29 @@ def record_outcome(decision, outcome, *, store=None, repo=REPO, now=None):
     latest = lookup(finding, store=store)
     _need((latest['record'] if latest else None) == decision['latest'],
           'Another record was added since this decision: evaluate again')
-    parts = snapshot(finding, repo=repo) if outcome['disposition'] in ('adopted', 'retire') else decision['parts']
+    parts = decision['parts']
+    if outcome['disposition'] in ('adopted', 'retire'):
+        parts = snapshot(finding, repo=repo)
+        if 'failure' in parts:
+            parts['failure'] = 'failing'        # what was adopted against; the next recurrence is news again
+    elif latest and latest['disposition'] == 'experiment' and outcome['disposition'] != 'experiment':
+        parts = latest['parts']
     _check_outcome(outcome, parts)
     moment = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
-    if latest:
-        moment = max(moment, datetime.fromisoformat(latest['recorded_at']) + timedelta(microseconds=1))
-    entry = dict(outcome, schema=RECORD, recorded_at=moment.isoformat(), finding=finding, parts=parts,
+    sequence = latest['sequence'] + 1 if latest else 1
+    entry = dict(outcome, schema=RECORD, sequence=sequence, recorded_at=moment.isoformat(), finding=finding, parts=parts,
                  fingerprint=fingerprint(finding, parts), route=decision['route'], changed=decision['changed'],
                  prior=decision['latest'])
     folder = _store(store)
     folder.mkdir(parents=True, exist_ok=True, mode=0o700)
-    with NamedTemporaryFile(mode='w', encoding='utf-8', dir=folder, prefix=f"{finding['cause']['id']}-{moment:%Y%m%dT%H%M%S}-",
-                            suffix='.tmp', delete=False) as staged:
+    path = folder / _name(finding, sequence)
+    with NamedTemporaryFile(mode='w', encoding='utf-8', dir=folder, suffix='.tmp') as staged:
         staged.write(json.dumps(entry, indent=2, ensure_ascii=False) + '\n')
-    path = Path(staged.name).with_suffix('.json')
-    os.replace(staged.name, path)       # a reader never sees half a record
+        staged.flush()
+        try:
+            os.link(staged.name, path)      # whole or not at all, and only for the first of two sessions
+        except FileExistsError:
+            raise ValueError('Another record was added since this decision: evaluate again') from None
     return path
 
 
