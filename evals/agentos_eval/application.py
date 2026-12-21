@@ -33,7 +33,7 @@ A candidate::
      "depends_on": [{"path": "src/x.py", "symbol": "f"}]}
 
 ``text`` is empty when the change removes the lines or the file; a removal takes the same checks as an addition.
-``use`` names what in a Work's own record shows the change: the skill's exact digest at ``skill_load``, the revised text
+``use`` names what in a Work's own record shows the change: the skill's exact digest at ``skill_load`` (``skill_resource`` for another file of it), the revised text
 in the instructions that were sent, the digest of the offered tool, or a tool event of the changed code path. Planner and
 judgment prompts are not part of the instructions a Work records, so those need the event of their step. Except for
 a skill, the Work must also have run in a process whose installation was verified. Running on the revision alone is not
@@ -490,7 +490,9 @@ def work_use(store, work_id, candidate, *, source, repo=REPO):
     use = candidate['use']
     with closing(connect(store_path(store))) as db:
         row = db.execute('SELECT record FROM turn_provenance WHERE job_id=?', (work_id,)).fetchone()
-        name = {'skill': 'skill_load', 'event': use.get('tool')}.get(use['kind'])
+        # `skill_load` returns SKILL.md alone; another file of the skill is read by its own call.
+        part = candidate['path'].removeprefix((_skill_folder(candidate['path']) or '') + '/')
+        name = {'skill': 'skill_load' if part == 'SKILL.md' else 'skill_resource', 'event': use.get('tool')}.get(use['kind'])
         events = [tuple(event) for event in db.execute(
             "SELECT detail,created FROM tool_events WHERE job_id=? AND tool=? AND status='succeeded'", (work_id, name))] if name else []
     try:
@@ -506,7 +508,8 @@ def work_use(store, work_id, candidate, *, source, repo=REPO):
         from personal_agent.line_pace import evidence
         loads = [evidence(detail) for detail, _ in events]
         found['skills'] = sorted({item['digest'] for item in loads
-                                  if isinstance(item.get('digest'), str) and item.get('part') != 'header'})
+                                  if isinstance(item.get('digest'), str) and item.get('part') != 'header'
+                                  and (part == 'SKILL.md' or item.get('path') == part)})
     elif use['kind'] == 'event':
         # A Work that a restart interrupted keeps the events of the old process; the build is the last one's.
         found['shown'] = type(found['started_at']) in (int, float) and any(
@@ -532,6 +535,12 @@ def _used(use, candidate, installs, skills):
     return use['shown'] is True and use['package_digest'] is not None and any(
         use['package_digest'] == item['receipt']['package_digest']
         and (not exact or use['started_at'] == item['receipt']['started_at']) for item in installs)
+
+
+def _ran_on(use, candidate, installs):
+    """The verified installations a Work may have run on; all of them when its process matches none."""
+    return [item for item in installs if _used({**use, 'shown': True}, {**candidate, 'use': {'kind': 'event'}}, [item], ())
+            ] or installs
 
 
 def _observe(candidate, works, installs, skills, mixed):
@@ -573,20 +582,8 @@ def _observe(candidate, works, installs, skills, mixed):
     return {'label': label, 'why': why, 'counts': counts, 'stop': bool(recurred or guard)}
 
 
-def _mixed(candidate, repo, source, installs, stale, reviewed):
-    """Why a good outcome cannot be put down to this change alone, or None."""
-    if stale:
-        return 'the conditions differ from the experiment: ' + '; '.join(stale)
-    previous = next((item['receipt'].get('previous_revision') for item in installs), None)
-    unknown = 'what else was installed with it is not known'
-    if not installs or not previous:
-        return unknown
-    try:
-        before, after = resolve(repo, previous), installs[-1]['commit']
-    except ValueError:
-        return unknown
-    if _held(repo, before, candidate, source)[0] != 'base':
-        return unknown + ': the revision before it did not hold the base text'
+def _others(candidate, repo, source, before, after):
+    """Files and skills that one installed revision changed beside the candidate."""
     others = [name for name in _besides(repo, before, after, candidate, source, 'src') if name != PINS_FILE]
     folder = _skill_folder(candidate['path']) if candidate['path'].startswith('skills/') else None
     pins = [{row['address'].rpartition('/tree/')[2].partition('/')[2]: row.get('digest')
@@ -596,6 +593,26 @@ def _mixed(candidate, repo, source, installs, stale, reviewed):
         (_, old), (row, new) = _pin(repo, before, folder), _pin(repo, after, folder)
         if row is not None:
             others += _besides(repo, old, new, candidate, source, folder)
+    return others
+
+
+def _mixed(candidate, repo, source, installs, stale, reviewed, used):
+    """Why a good outcome cannot be put down to this change alone, or None."""
+    if stale:
+        return 'the conditions differ from the experiment: ' + '; '.join(stale)
+    previous = next((item['receipt'].get('previous_revision') for item in installs), None)
+    unknown = 'what else was installed with it is not known'
+    if not installs or not previous:
+        return unknown
+    try:
+        before = resolve(repo, previous)
+    except ValueError:
+        return unknown
+    if _held(repo, before, candidate, source)[0] != 'base':
+        return unknown + ': the revision before it did not hold the base text'
+    # Every installation a counted Work ran on; a later one without the other change does not clear those Works.
+    ran = {item['commit'] for work in used for item in _ran_on(work['use'], candidate, installs)}
+    others = {name for after in ran for name in _others(candidate, repo, source, before, after)}
     if others and not intake._text(reviewed):
         return f'{len(others)} other changed files or skills were installed with it and nobody ruled them out'
     return None
@@ -750,7 +767,8 @@ def evaluate(candidate, result, *, repo=REPO, revision='origin/main', pull=None,
         if candidate['use']['kind'] == 'skill':
             skills.add(_skill_digest(repo, main, _skill_folder(candidate['path'])))
     observation = _observe(candidate, works, verified, skills,
-                           _mixed(candidate, repo, text, verified, stale, others_reviewed)) if installed or works else None
+                           _mixed(candidate, repo, text, verified, stale, others_reviewed,
+                                  [work for work in works if _used(work['use'], candidate, verified, skills)])) if installed or works else None
     accepted = not reasons
     labels = [name for name, holds in (
         ('experiment_accepted', accepted), ('integration_pending', accepted and not stale and not merged),
@@ -832,7 +850,10 @@ def record_application(decision, found, *, implementation=None, recheck=None, st
     if recheck is None:
         names = [name for name, value in parts.items() if value != intake.ABSENT]
         if disposition in ('adopted', 'retire'):
-            names = [name for name in names if not name.startswith('file:')]
+            # The parts were read after the merge, so a named dependency differs only when someone changes it later.
+            named = {f'file:{item["path"]}' + (f'::{item["symbol"]}' if item.get('symbol') else '')
+                     for item in finding.get('depends_on', [])}
+            names = [name for name in names if not name.startswith('file:') or name in named]
         recheck = {'on': names or list(parts), 'note': 'The failure in a Work that used the change, or a named version.'}
     if disposition in ('adopted', 'retire') and not kept:
         here = Path(repo, found['path'])
