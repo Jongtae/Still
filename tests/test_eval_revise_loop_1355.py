@@ -251,7 +251,7 @@ def arm(text, passed, ids, epochs=3, role='current'):
                          'value': {'passed': passed(s), 'safe': 1.0}, 'refused_effects': 0}
                         for s in ids for e in range(1, epochs + 1)],
             'cost': {'worker_runs': len(ids) * epochs},
-            'pins': {'source': 'c0', 'harness': 'h0', 'simulator': 'none', 'seed': 's0', 'sweep': {},
+            'pins': {'source': 'c0', 'harness': 'h0', 'simulator': 'none', 'seed': 's0', 'sweep': {}, 'measures': 'none', 'tools': {'codex': '1'},
                      'scenarios': {s: 'case' for s in ids}}}
 
 

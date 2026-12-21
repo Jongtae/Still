@@ -277,7 +277,7 @@ PYTHONPATH=src:evals python -m agentos_eval revise grader-check --log <sweep.eva
 **Same versions, or no promotion.** An arm records `pins`: `source` (commit), `harness` (git tree of
 `evals/agentos_eval`: scorer, rubric, sandbox), `simulator` (`none` in a sweep), `seed` (digest of the seed's files), `measures`
 (digest of the judged-measures rubric, `none` without one), `tools` (installed worker CLI, Inspect and server Python
-versions), `sweep` (every other run option) and `scenarios` (digest of each case). A comparison reports `comparability`: `matched`,
+versions, and Codex's global `AGENTS.md`, read before and after the sweep), `sweep` (every other run option) and `scenarios` (digest of each case). The revised text (path, lines, base), the Judgment AI that ran and a recorded worker model must match too. A comparison reports `comparability`: `matched`,
 `mismatched` or `unknown`.
 
 | Status | Effect on `verdict` |
@@ -287,7 +287,7 @@ versions), `sweep` (every other run option) and `scenarios` (digest of each case
 | `unknown` (arms from before #2091) | `preferred` becomes `insufficient_evidence`; a rejection stays |
 
 `arm_run.PINNED_INPUTS` and `IGNORED_INPUTS` list every sweep option and `AGENTOS_EVAL_*` variable: which field of the arm
-holds it, or why none does. A test fails for an option in neither. A sweep that was cancelled, failed or logged fewer runs
+holds it, or why none does. A test fails for an option in neither. A loop stops when the versions change under it. A sweep that was cancelled, failed or logged fewer runs
 than it started makes no arm.
 
 What the rule said without this check stays in each candidate's `diagnostic`. Recorded evidence is not rewritten.
@@ -297,7 +297,7 @@ What the rule said without this check stays in each candidate's `diagnostic`. Re
 | Category | Example | In a comparison |
 | --- | --- | --- |
 | `passed`, `behavioral_failure` | failed check, timeout, no reply | counts |
-| `infrastructure_failure` | harness error, provider limit, sign-in, a worker launch the eval budget refused | missing evidence |
+| `infrastructure_failure` | harness error, provider limit, sign-in, a worker launch the eval budget refused, a run without its Judgment AI (#902) | missing evidence |
 | `simulator_failure` | the simulated world gave no result | missing evidence |
 | `grader_call_failure` | the judge call failed | missing evidence, unless a deterministic check already failed |
 | `unknown_evidence` | no score recorded | missing evidence |
@@ -333,7 +333,7 @@ proposer or candidate call, when the baseline already varies by as much as the e
 responses again with the shipped scorer and reports disagreement per dimension, answers that switch between a grade
 and "nothing to assess", and failed calls apart. It runs no worker.
 
-**Held-out.** `revise compare` and `revise final` keep a local count of looks at each held-out case per target text
+**Held-out.** `revise compare`, `compare-routes` and `final` keep a local count of looks at each held-out case per target text
 (`$AGENTOS_EVAL_HOME/heldout-uses/`). `heldout.status` is `fresh`, `reused` or `unknown`. `final_claim` is true only for a
 `preferred` verdict on fresh cases under rules fixed beforehand; for the loop that means `loop --bar`. `final` refuses a
 lower bar and an edited plan. A reused case still gives validation evidence. The count starts with #2091: a case whose

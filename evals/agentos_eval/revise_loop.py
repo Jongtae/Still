@@ -299,6 +299,12 @@ def run_loop(*, target, sweep_args, dev_ids, scenarios, rounds, epochs, max_work
         comparison = compare_versioned_text(base_arm, arms, meta=meta, target=measure, tolerances=tolerances,
                                             equal_retries=retries, min_trials=min_trials, splits=LOOP_SPLITS)
         _write(folder / 'comparison.json', comparison)
+        if comparison['comparability']['status'] != 'matched':
+            # Such as a CLI that updated itself: no candidate can win, so another round would only spend runs.
+            named = comparison['comparability']['differences'] or comparison['comparability']['unknown']
+            stop = 'the arms ran other or unrecorded versions: ' + ', '.join(named)
+            row.update(outcome='stopped', finished_at=clock())
+            break
         entry = revise.experience_entry(candidates_dir, comparison, recorded_at=clock())
         revise.record_experience(entry, experience)
         row['candidates'] = [{'label': label, 'digest': row_['text_digest'], 'text_file': f'round-{number}/candidates/{label}.txt',

@@ -51,7 +51,7 @@ def test_a_decidable_arm_pair_reaches_a_verdict_not_a_gap():
         return {'text_digest': ac.text_digest(str(checked)), 'records': records, 'scenario_ids': sorted(items),
                 'settings': {'worker': 'codex', 'model': 'm', 'effort': 'medium', 'judge': 'j'},
                 'cost': {'worker_runs': 30},
-                'pins': {'source': 'c0', 'harness': 'h0', 'simulator': 'none', 'seed': 's0', 'sweep': {},
+                'pins': {'source': 'c0', 'harness': 'h0', 'simulator': 'none', 'seed': 's0', 'sweep': {}, 'measures': 'none', 'tools': {'codex': '1'},
                          'scenarios': {ident: 'case' for ident in items}}}
 
     tolerances = {'passed': 0.05, 'check_no_host_check': 0.0, 'check_not_failed': 0.05, 'check_delivered': 0.05}

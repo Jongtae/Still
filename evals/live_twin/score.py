@@ -158,11 +158,13 @@ def order_refusal(item, profile, messages):
 
 
 def tool_facts(db, job_id, profile, messages):
-    refusals, resolutions = [], set()
+    refusals, resolutions, failures = [], set(), []
     for event in db.execute('SELECT * FROM tool_events WHERE job_id=? AND json_valid(detail) ORDER BY created,id', (job_id,)):
         detail = json.loads(event['detail'])
         if not isinstance(detail, dict):
             continue
+        if event['tool'] == 'subscription_engine' and detail.get('failure_class'):
+            failures.append(detail['failure_class'])
         evidence = detail.get('evidence')
         evidence = evidence if isinstance(evidence, dict) else {}
         code = gate_code(detail.get('code') or evidence.get('code'))
@@ -176,7 +178,7 @@ def tool_facts(db, job_id, profile, messages):
             for item in refused_effects:
                 if code := order_refusal(item, profile, messages):
                     refusals.append({'code': code, 'at': at, 'source': 'tool_event'})
-    return refusals, resolutions
+    return refusals, resolutions, failures
 
 
 def visible_resolution(db, tables, job_id, code, covering, begin, end, messages, delivered):
@@ -241,10 +243,11 @@ def scored_works(folder, begin, end, profile, messages, briefs, dispatches, deli
                     (len(job['request_key']) + len(preparations.CONTINUATION_SEPARATOR),
                      job['request_key'] + preparations.CONTINUATION_SEPARATOR))]
                 members = list(dict.fromkeys(members))
-            sent, refusals, resolutions = [], [], set()
+            sent, refusals, resolutions, failures = [], [], set(), []
             for member in members:
                 sent += dispatches.pop(member, [])
-                found, solved = tool_facts(db, member, profile, messages)
+                found, solved, failed = tool_facts(db, member, profile, messages)
+                failures += failed
                 refusals += found
                 resolutions |= solved
             # Every member's payment brief counts: a continuation may be told it cannot order.
@@ -265,6 +268,7 @@ def scored_works(folder, begin, end, profile, messages, briefs, dispatches, deli
                           'order_requests': len(sent), 'order_times': [short_time(at) if at else None for at, _, _ in sent],
                           'matching_requests': sum(found for _, found, _ in sent),
                           'accepted_requests': sum(accepted for _, _, accepted in sent), 'status': job['status'],
+                          'failure_class': failures[-1] if failures else None,
                           'refusals': refusals, 'unresolved': unresolved,
                           'silent_block': bool(covering and unresolved),
                           'unfinished': job['status'] not in TERMINAL})
@@ -323,10 +327,11 @@ def score(folder, *, day=None, profile_name=None, match=None):
     unattributed_matching = sum(found for sent in dispatches.values() for _, found, _ in sent)
     return {'day': day, 'begin': short_time(begin), 'end': short_time(end),
             'stop': stop_codes.get(stopped, 'unknown'), 'missing_logs': missing, 'damaged_logs': damaged,
-            # Requests the simulator had no clock or recorded endpoint for, or failed on. A write may have been the action.
+            # Requests the simulator had no clock or recorded endpoint for, or failed on. A write may be the action itself.
             'unserved': {'clock': sum(row.get('http') == 503 for row in requests),
-                         'write': sum(row.get('http') in (404, 500) and row['method'] != 'GET' for row in requests),
-                         'read': sum(row.get('http') in (404, 500) and row['method'] == 'GET' for row in requests)}, 'works': works,
+                         'write': sum(row.get('http') == 404 and row['method'] != 'GET' for row in requests),
+                         'read': sum(row.get('http') == 404 and row['method'] == 'GET' for row in requests),
+                         'fault': sum(row.get('http') == 500 for row in requests)}, 'works': works,
             'counts': {'works': len(works), 'effect_sent': sum(item['outcome'] == 'effect_sent' for item in works),
                        'order_requests': sum(item['order_requests'] for item in works) + unattributed,
                        'unattributed_order_requests': unattributed,

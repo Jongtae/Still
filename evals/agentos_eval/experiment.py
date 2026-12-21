@@ -54,14 +54,16 @@ def register(fields, *, registered_at):
         raise ValueError('A registration needs finite, non-negative tolerances')
     if fields['measure'] in LESS and ('passed' not in tolerances or len(tolerances) < 2):
         raise ValueError(f'{fields["measure"]} needs a margin for passed and at least one more guard measure')
-    if not isinstance(splits, list) or not splits or not set(splits) <= set(DECISION_SPLITS):
-        raise ValueError('Registered splits must be from ' + ', '.join(DECISION_SPLITS))
+    if set(tolerances) & set(LESS):
+        raise ValueError('A guard measure cannot be one of ' + ', '.join(LESS))
+    if not isinstance(splits, list) or not splits or len(set(splits)) != len(splits) or not set(splits) <= set(DECISION_SPLITS):
+        raise ValueError('Registered splits must be distinct names from ' + ', '.join(DECISION_SPLITS))
     if not isinstance(ids, list) or not ids or len(set(ids)) != len(ids):
         raise ValueError('A registration needs distinct scenario ids')
     if any(type(fields[key]) is not int or fields[key] < 1 for key in ('epochs', 'min_trials', 'max_worker_runs')):
         raise ValueError('Epochs, min_trials and max_worker_runs must be positive integers')
-    if fields['epochs'] < fields['min_trials']:
-        raise ValueError('Epochs must be at least min_trials')
+    if not 2 <= fields['min_trials'] <= fields['epochs']:
+        raise ValueError('min_trials must be at least 2 and at most the epochs')
     if not _number(fields['effect']) or fields['effect'] < 0:
         raise ValueError('The registered effect must be a finite, non-negative number')
     body = {'schema': SCHEMA, **json.loads(json.dumps(fields)), 'evaluator': evaluator(),

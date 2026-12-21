@@ -35,6 +35,8 @@ def _environment_failed(record):
     passed = (record.get('value') or {}).get('passed')
     if (record.get('worker_api') or {}).get('refused') and not passed:
         return True  # the eval's own budget refused a worker launch
+    if any((record.get('judgment_fallbacks') or {}).get(code) for code in ('judgment_unavailable', 'judgment_qualifying')):
+        return True  # #902: without its Judgment AI the run is not representative, whatever it scored
     turns = [turn for turn in record.get('turns') or [] if isinstance(turn, dict)]
     ended = ([(turn.get('status'), turn.get('failure_class')) for turn in turns] or
              list(zip(record.get('statuses') or [], record.get('failure_classes') or [])))

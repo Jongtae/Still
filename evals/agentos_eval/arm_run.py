@@ -119,6 +119,7 @@ PINNED_INPUTS = {
     'instances': 'pins.sweep', 'arm': 'pins.sweep', 'judge_seed': 'pins.sweep', 'claude_auth': 'pins.sweep',
     'turn_timeout': 'pins.sweep', 'judgment_timeout': 'pins.sweep',
     'AGENTOS_EVAL_WORKER_RESERVE_USD': 'pins.sweep', 'AGENTOS_EVAL_SERVER_PYTHON': 'pins.tools',
+    'CODEX_HOME': 'pins.tools',
 }
 IGNORED_INPUTS = {
     **dict.fromkeys(('scenarios', 'split', 'no_local', 'limit', 'AGENTOS_EVAL_SCENARIOS'),
@@ -129,6 +130,8 @@ IGNORED_INPUTS = {
                     'a spending cap; a call it refuses is missing evidence, never a grade'),
     **dict.fromkeys(('keep_sandboxes', 'display', 'AGENTOS_EVAL_HOME', 'AGENTOS_EVAL_PORT_LOCK_DIR'),
                     'where files and output go'),
+    **dict.fromkeys(('HOME', 'USER', 'LOGNAME', 'TMPDIR', 'LANG', 'LC_ALL', 'LC_CTYPE', 'SHELL'),
+                    'the machine and account; what a CLI reads there besides its login is pinned as CODEX_HOME'),
     'world': 'run_arm refuses a world sweep',
     'continuity': 'the C2 experiment only, which has its own comparison and makes no arm',
     **dict.fromkeys(('AGENTOS_EVAL_BROWSER_ORIGINS', 'AGENTOS_EVAL_TELEGRAM_ROOT', 'AGENTOS_EVAL_WORKER_PIN',

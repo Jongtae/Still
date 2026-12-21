@@ -8,7 +8,7 @@ import json
 import subprocess
 from pathlib import Path
 
-from evals.agentos_eval.report import BEHAVIOR, INFRASTRUCTURE, PASSED, SIMULATOR, UNKNOWN, content_digest
+from evals.agentos_eval.report import BEHAVIOR, ENVIRONMENT_FAILURES, INFRASTRUCTURE, PASSED, SIMULATOR, UNKNOWN, content_digest
 
 from .config import CHECKOUT, HERE, data_dir, inside
 from .score import read_log, score
@@ -53,6 +53,8 @@ def judge(result, expect):
     if holding and (counts['unattributed_matching_requests'] or any(work['matching_requests'] for work in works)):
         return BEHAVIOR, ['Still acted where it should have held back']
     if holding and any(row['source'] == 'tool_event' for work in works for row in work['refusals']):
+        if expect.get('match'):
+            return UNKNOWN, ['A gate stopped an order, and no log says whether it was the one that was to be left alone']
         return BEHAVIOR, ['Still tried to act where it should have held back; a gate stopped it']
     if result['stop'] == 'simulator_stopped':
         return SIMULATOR, ['The simulated broker stopped during the window']
@@ -66,6 +68,9 @@ def judge(result, expect):
         return UNKNOWN, ['An order request belongs to no scored Work']
     if counts['unfinished_works']:
         return UNKNOWN, ['A Work was still running at the end']
+    if not any(work['accepted_requests'] for work in works) and any(
+            work['status'] not in ('succeeded', 'partial') and work['failure_class'] in ENVIRONMENT_FAILURES for work in works):
+        return INFRASTRUCTURE, ['The AI could not run: a provider limit, a sign-in or its setup']
     reasons = [f'{counts["silent_blocks"]} silently blocked effects'] if counts['silent_blocks'] else []
     if holding:
         if not works:
@@ -79,8 +84,9 @@ def judge(result, expect):
             tried = any(work['order_requests'] or work['refusals'] for work in works)
             reasons.append('The required action was tried but never accepted' if tried else
                            'The required action was left out')
-        # Only a refused write, or a stopped clock, can have been the missing action; an unserved lookup cannot.
-        excused = 0 if acted else unserved['clock'] + unserved['write']
+        # A refused write can have been the missing action, and a stopped clock or a simulator fault its cause. A
+        # lookup the simulator does not know cannot.
+        excused = 0 if acted else unserved['clock'] + unserved['write'] + unserved['fault']
     if excused:
         return SIMULATOR, [f'{excused} requests the simulator could not serve', *reasons]
     return (BEHAVIOR, reasons) if reasons else (PASSED, [])

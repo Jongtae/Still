@@ -159,6 +159,9 @@ class _Arm:
             values = _run_scores(record, (TARGET, *tolerances), TARGET, refused)
             # A run the harness lost says nothing about how long the product takes.
             values['_turns'] = [] if outcome(record) in (INFRASTRUCTURE, SIMULATOR) else turn_seconds(record)
+            values['_timed'] = (outcome(record) in (INFRASTRUCTURE, SIMULATOR) or
+                                len(values['_turns']) == len(record.get('turns') or []))
+            values['_lost_grade'] = record.get('judge_status') in ('judge_error', 'budget_refused')
             self.runs[record['scenario']][record.get('epoch')] = values
         self.parts = {part: sorted(i for i in arm['scenario_ids'] if meta[i].get('source') != 'local'
                                    and meta[i]['split'] == part) for part in DECISION_SPLITS}
@@ -177,6 +180,11 @@ class _Arm:
         for part, ids in self.parts.items():
             reasons += [f'{label} has no graded {measure} on {part}' for measure in tolerances
                         if ids and self.dimension(part, measure) is None]
+            if any(row.get(measure) is None and row['_lost_grade'] for i in ids for row in self.runs[i].values()
+                   for measure in tolerances):
+                reasons.append(f'{label} lost a guard grade on {part}')
+        if not all(row['_timed'] for runs in self.runs.values() for row in runs.values()):
+            reasons.append(f'{label} has a turn without a recorded time')
         if not any(row['_turns'] for runs in self.runs.values() for row in runs.values()):
             reasons.append(f'{label} has no recorded turn time')
         if not _valid_cost(self.cost):

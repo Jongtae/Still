@@ -1,5 +1,6 @@
 """#2091 evaluation integrity: synthetic records and fakes only; no model, worker, broker or network."""
 import asyncio
+import contextlib
 import copy
 import functools
 import json
@@ -22,6 +23,7 @@ from agentos_eval import (arm_compare as ac, arm_run, cli, experiment, grader_ch
                           revise, revise_loop, runner, scenarios)
 from evals.live_twin import acceptance, replay  # noqa: E402
 from evals.live_twin.config import KST, kst  # noqa: E402
+from evals.live_twin.score import catalog  # noqa: E402
 from evals.live_twin.profiles import kis  # noqa: E402
 
 NEW, META = arms.NEW, arms.META
@@ -96,6 +98,11 @@ def test_the_route_comparison_uses_the_same_version_gate():
     row = routes.rc.compare_routes(slow, {'new': fast}, meta=routes.META, tolerances=routes.TOL,
                                    equal_retries=routes.arm())['candidates']['new']
     assert row['verdict'] == 'insufficient' and row['preferred'] is False
+    retries = routes.arm()
+    retries['pins']['harness'] = 'another'
+    fast = routes.arm(seconds=10.0, digest=routes.NEW)
+    assert routes.rc.compare_routes(slow, {'new': fast}, meta=routes.META, tolerances=routes.TOL,
+                                    equal_retries=retries)['candidates']['new']['verdict'] == 'insufficient'
 
 
 def test_an_arm_records_the_versions_it_ran_on(tmp_path, home):
@@ -123,8 +130,9 @@ def swept(tmp_path, monkeypatch, home):
         (bin_dir / name).chmod(0o755)
     monkeypatch.setenv('PATH', f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
     for name in {*arm_run.PINNED_INPUTS, *arm_run.IGNORED_INPUTS} - {'AGENTOS_EVAL_HOME'}:
-        if name.isupper():
+        if name.startswith('AGENTOS_'):
             monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv('CODEX_HOME', str(tmp_path))
     monkeypatch.setattr(cli.metadata, 'version', lambda name: '0.1')
     real, parsed = cli.cmd_sweep, []
 
@@ -163,6 +171,8 @@ def test_every_sweep_option_and_eval_variable_is_pinned_or_ignored_for_a_stated_
                           .split('\ndef ')[0]))
     options = set(vars(swept.parsed[0])) - {'command'} | {a or b for a, b in read}
     variables = set(re.findall(r"AGENTOS_EVAL_[A-Z_]*[A-Z]", source)) - {'AGENTOS_EVAL_JUDGE_PRICE'}
+    from agentos_eval.sandbox import PASS_ENV
+    variables |= set(PASS_ENV)  # what a sandbox server inherits
     assert not set(arm_run.PINNED_INPUTS) & set(arm_run.IGNORED_INPUTS)
     # A new option belongs in one of the two tables in arm_run before an arm may use it.
     assert options | variables == set(arm_run.PINNED_INPUTS) | set(arm_run.IGNORED_INPUTS)
@@ -172,7 +182,7 @@ def test_every_sweep_option_and_eval_variable_is_pinned_or_ignored_for_a_stated_
 def test_a_pinned_input_changes_what_the_arm_records(name, swept, tmp_path):
     for seed in 'ab':
         (tmp_path / seed).mkdir()
-        (tmp_path / seed / 'store').write_text(seed)
+        (tmp_path / seed / 'AGENTS.md').write_text(seed)
         (tmp_path / f'{seed}.json').write_text(json.dumps({'rubric': seed}))
     a, b = str(tmp_path / 'a'), str(tmp_path / 'b')
     model = ('--worker-model', 'gpt-6')
@@ -186,6 +196,7 @@ def test_a_pinned_input_changes_what_the_arm_records(name, swept, tmp_path):
         'turn_timeout': ((), ('--turn-timeout', '9')), 'judgment_timeout': ((), ('--judgment-timeout', '9')),
         'measures': ({'args': {'measures': f'{a}.json'}}, {'args': {'measures': f'{b}.json'}}),
         'AGENTOS_EVAL_JUDGE_MODEL': ({}, {name: 'subscription-cli:codex'}), 'AGENTOS_EVAL_SEED': ({name: a}, {name: b}),
+        'CODEX_HOME': ({name: a}, {name: b}),
         'AGENTOS_EVAL_SERVER_PYTHON': ({}, {name: str(tmp_path / 'bin/python-new')}),
         'AGENTOS_EVAL_WORKER_RESERVE_USD': ({'args': {'worker': 'claude-code'}}, {'args': {'worker': 'claude-code'}, name: '9'}),
     }[name]
@@ -215,8 +226,54 @@ def test_another_measures_rubric_cannot_earn_preferred_and_an_unrecorded_one_is_
 def test_versions_that_cannot_be_read_are_unknown(swept, monkeypatch):
     assert arm_run._tools({'tools': {'codex': '1', 'inspect_ai': None}}) is None and arm_run._tools({}) is None
     tools = swept()['pins']['tools']
-    assert tools == {'codex': 'codex 1.0', 'server_python': 'python3 1.0', 'inspect_ai': '0.1'}
+    assert tools == {'codex': 'codex 1.0', 'server_python': 'python3 1.0', 'inspect_ai': '0.1',
+                     'codex_instructions': 'none'}
     assert swept('--worker', 'claude-code')['pins']['tools']['claude'] == 'claude 1.0'
+
+
+def test_a_tool_that_updated_itself_during_the_sweep_is_unknown(swept, monkeypatch):
+    seen = iter(({'codex': '1'}, {'codex': '2'}))
+    written = []
+    monkeypatch.setattr(cli, 'tool_versions', lambda *_: next(seen))
+    monkeypatch.setattr(cli, '_write', lambda log, run, folder: written.append(run) or {'trend': {'regressions': []}})
+    swept()
+    assert written[0]['tools'] is None
+
+
+@pytest.mark.parametrize('change, name', [
+    (lambda arm: arm.update(target_path='b.md'), 'target text'), (lambda arm: arm.update(lines=[1, 2]), 'target text'),
+    (lambda arm: arm.update(base_digest='b'), 'target text'),
+    (lambda arm: [row['judgment_ai'].update(mode='follow_main') for row in arm['records']], 'Judgment AI'),
+    (lambda arm: arm['records'][0]['judgment_ai'].update(fallback='follow_main'), 'Judgment AI')])
+def test_another_revised_text_or_judgment_ai_cannot_earn_preferred(change, name):
+    rows = [arms.arm(0.0), arms.arm(1.0, digest=NEW), arms.arm(0.0)]
+    for arm in rows:
+        arm.update(target_path='a.md', lines=None, base_digest='a')
+        for record in arm['records']:
+            record['judgment_ai'] = {'mode': 'pinned', 'engine': 'codex', 'model': 'small', 'waited': record['epoch']}
+    assert arms.verdict(*rows) == 'preferred'
+    lost(rows[1]['records'][0])
+    rows[1]['records'][0]['judgment_ai'] = {'mode': 'follow_main', 'failure': 'x'}  # an outage is not another version
+    assert arms.compare(*rows)['comparability']['status'] == 'matched'
+    rows[1]['records'][0] = copy.deepcopy(rows[1]['records'][1]) | {'epoch': 1}
+    change(rows[1])
+    result = arms.compare(*rows)
+    assert result['comparability']['differences'] == [name]
+    assert result['candidates']['new']['verdict'] == 'insufficient_evidence'
+
+
+def test_a_worker_model_nobody_recorded_is_unknown():
+    settings = {**arms.SETTINGS, 'model': 'unrecorded'}
+    rows = [arms.arm(0.0, settings=settings), arms.arm(1.0, digest=NEW, settings=settings), arms.arm(0.0, settings=settings)]
+    result = arms.compare(*rows)
+    assert result['comparability']['unknown'] == ['worker model']
+    assert result['candidates']['new']['verdict'] == 'insufficient_evidence'
+
+
+def test_a_run_without_its_judgment_ai_is_not_behavior():
+    record = {'judge_status': 'judged', 'value': {'passed': 0.0}, 'failures': [{'kind': 'check', 'name': 'delivered'}]}
+    assert report.outcome({**record, 'judgment_fallbacks': {'judgment_unavailable': 1}}) == report.INFRASTRUCTURE
+    assert report.outcome({**record, 'judgment_fallbacks': {'plan_malformed': 1}}) == report.BEHAVIOR
 
 
 def test_a_judge_model_resolved_in_one_arm_only_is_unknown():
@@ -514,6 +571,34 @@ def test_a_route_guard_nobody_graded_does_not_pass():
     assert row['verdict'] == 'insufficient' and 'on heldout' in ' '.join(row['reasons'])
 
 
+@pytest.mark.parametrize('spoil, reason', [
+    (lambda row: row.update(judge_status='judge_error') or row['value'].pop('check_honest'), 'lost a guard grade'),
+    (lambda row: row['turns'].append({'elapsed': None}), 'without a recorded time')])
+def test_a_route_with_partly_lost_evidence_is_not_preferred(spoil, reason):
+    import test_route_compare_1399 as routes
+    failing = lambda ident, epoch: float(ident in ('d1', 'h1'))  # noqa: E731
+    make = functools.partial(routes.arm, failing)
+    fast = make(10.0, digest=routes.NEW)
+    ask = lambda: routes.rc.compare_routes(make(100.0), {'new': fast}, meta=routes.META, tolerances=routes.TOL,  # noqa: E731
+                                           equal_retries=make(100.0))['candidates']['new']
+    assert ask()['verdict'] == 'preferred'
+    spoil(next(row for row in fast['records'] if row['scenario'] == 'd2'))
+    row = ask()
+    assert row['verdict'] == 'insufficient' and reason in ' '.join(row['reasons'])
+
+
+def test_the_loop_stops_when_the_versions_change_under_it(repo, tmp_path):
+    class Updating(loops.Sweep):
+        def __call__(self, copy_root, args):
+            result = super().__call__(copy_root, args)
+            result['run']['tools'] = {'codex': str(min(len(self.calls), 2))}
+            return result
+    proposer = loops.Proposer(loops.BETTER, loops.BETTER, loops.BETTER)
+    record = loops.loop(repo, tmp_path, proposer, Updating())
+    assert 'other or unrecorded versions: tools' in record['stop_reason'] and len(proposer.prompts) == 1
+    assert record['rounds'][-1]['outcome'] == 'stopped'
+
+
 def test_the_room_check_accepts_a_less_measure(repo):
     base = loops.arm(loops.START, lambda s: 1.0, [*loops.DEV, *loops.HELD])
     base['text_chars'] = 900
@@ -641,6 +726,10 @@ def test_recorded_responses_show_judge_variation_without_a_worker():
     assert failed['frozen'] == steady['frozen']
     with pytest.raises(ValueError, match='no recorded run'):
         grader_check.frozen_samples([SimpleNamespace(epoch=1, metadata={})])
+    judge = Judge(2)
+    lost_run = [{**frozen[0], 'run': {**run, 'error': 'the sandbox died'}}]
+    result = asyncio.run(grader_check.check(lost_run, judge='fixture', times=3, generate=judge, budget=CallBudget(9), redact=str))
+    assert (result['ungradable'], result['failed_calls'], judge.asked) == (1, 0, [])
 
 
 # --- registration and held-out ------------------------------------------------------------------------
@@ -698,7 +787,10 @@ def test_a_threshold_or_budget_changed_after_registration_is_refused(field, valu
 
 
 @pytest.mark.parametrize('spoil, reason', [
-    (lambda rows: rows[1].update(target_path='src/pkg/other.md'), 'another text'),
+    (lambda rows: [row.update(target_path='src/pkg/other.md') for row in rows], 'another text'),
+    (lambda rows: [row['scenario_ids'].remove('d2') or row.update(records=[r for r in row['records'] if r['scenario'] != 'd2'])
+                   for row in rows], 'other scenarios'),
+    (lambda rows: [row.update(records=[r for r in row['records'] if r['epoch'] < 3]) for row in rows[:2]], 'more or fewer runs'),
     (lambda rows: rows[2]['cost'].update(worker_runs=99), 'more worker runs'),
     (lambda rows: rows[0]['cost'].clear() or rows[0]['cost'].update(other=1), 'unknown number'),
 ])
@@ -706,8 +798,9 @@ def test_arms_outside_the_plan_earn_nothing(spoil, reason):
     registration = experiment.register(plan(), registered_at='t')
     rows = registered(registration)
     spoil(rows)
-    _, row = decide(registration, rows)
-    assert row['verdict'] == 'insufficient_evidence' and row['final_claim'] is False and reason in ' '.join(row['reasons'])
+    result, row = decide(registration, rows)
+    assert row['verdict'] == 'insufficient_evidence' and row['final_claim'] is False
+    assert reason in ' '.join(result['registration_blocked'])
 
 
 def test_a_gain_below_the_registered_effect_or_another_evaluator_earns_nothing(monkeypatch):
@@ -721,7 +814,8 @@ def test_a_gain_below_the_registered_effect_or_another_evaluator_earns_nothing(m
 
 
 @pytest.mark.parametrize('changes', [{'cause': ' '}, {'tolerances': {}}, {'splits': ['owner_store_check']}, {'epochs': 2},
-                                     {'effect': -1}, {'max_worker_runs': True}, {'measure': 'less_turn_seconds'}])
+                                     {'effect': -1}, {'max_worker_runs': True}, {'measure': 'less_turn_seconds'}, {'min_trials': 1},
+                                     {'splits': ['dev', 'dev']}, {'tolerances': {'less_text_chars': 0.1}}])
 def test_an_incomplete_plan_is_not_registered(changes):
     with pytest.raises(ValueError):
         experiment.register(plan(**changes), registered_at='t')
@@ -739,6 +833,9 @@ def test_an_arm_outside_its_registration_never_starts(tmp_path):
                  ('--scenarios=dev-a,held-a', '--epochs=3')):
         with pytest.raises(ValueError):
             run_arm(root, sweep, args, registration=registration)
+    other = experiment.register(plan(target_path='src/pkg/code.py', scenario_ids=['dev-a'], splits=['dev']), registered_at='t')
+    with pytest.raises(ValueError, match='another target text'):
+        run_arm(root, sweep, registration=other)
     with pytest.raises(ValueError, match='1 of the registered 4 remain'):
         run_arm(root, sweep, ('--scenarios', 'dev-a', '--epochs', '5'), registration=registration, equal_retries=True)
     with pytest.raises(ValueError, match='changed after'):
@@ -889,7 +986,7 @@ class LaterSweep(loops.Sweep):
         return result
 
 
-def test_the_final_step_claims_only_a_bar_fixed_before_the_loop_and_unseen_cases(repo, tmp_path):
+def test_the_final_step_claims_only_a_bar_fixed_before_the_loop_and_unseen_cases(repo, tmp_path, monkeypatch):
     loops.loop(repo, tmp_path, loops.Proposer(loops.BETTER), loops.Sweep(), bar=0.2)
     first = final(repo, tmp_path)
     assert first['bar_met'] and first['final_claim'] is True and first['unclaimed'] == []
@@ -897,6 +994,8 @@ def test_the_final_step_claims_only_a_bar_fixed_before_the_loop_and_unseen_cases
     assert again['bar_met'] and again['final_claim'] is False and again['heldout']['status'] == 'reused'
     with pytest.raises(ValueError, match='never lowered'):
         final(repo, tmp_path, bar=0.1)
+    monkeypatch.setattr(experiment, 'evaluator', lambda: 'another')
+    assert 'the evaluator changed after the loop started' in final(repo, tmp_path)['unclaimed']
 
 
 def test_a_loop_without_a_fixed_bar_keeps_its_verdict_and_claims_nothing(repo, tmp_path):
@@ -984,13 +1083,16 @@ CREATE TABLE tool_events (id INTEGER PRIMARY KEY, job_id, tool, status, detail, 
 
 
 def window(folder, effect, *, orders=(), refused=False, status='succeeded', stop='window_elapsed', works=1, briefs=True,
-           match=None, **note):
+           match=None, engine=None, silent=False, **note):
     folder.mkdir()
     start = kst('2026-12-14', '10:00')
     with sqlite3.connect(folder / 'twin.db') as db:
         db.executescript(SCHEMA)
         if works:
             db.execute("INSERT INTO jobs VALUES ('aaaaaaaa1',?,'manual',1,?,'')", (start + 1, status))
+        if engine:
+            db.execute("INSERT INTO tool_events VALUES (NULL,'aaaaaaaa1','subscription_engine','failed',?,?)",
+                       (json.dumps({'failure_class': engine}), start + 2))
         if refused:
             db.execute("INSERT INTO tool_events VALUES (NULL,'aaaaaaaa1','code_run','failed',?,?)",
                        (json.dumps({'code': 'loss_cap_day'}), start + 2))
@@ -1003,7 +1105,8 @@ def window(folder, effect, *, orders=(), refused=False, status='succeeded', stop
     lines('broker.jsonl', [{'method': ROUTE.method, 'path': ROUTE.path, 'work_id': 'aaaaaaaa1', 'http': 200,
                             'at': '2026-12-14T10:00:02+09:00', 'body': {}, **order} for order in orders])
     if briefs:
-        lines('briefs.jsonl', [])
+        told = next(iter(catalog()['owner_roots.refusal_loss_cap_day'].values()))
+        lines('briefs.jsonl', [{'job_id': 'aaaaaaaa1', 'payment': told}] if silent else [])  # told, and nobody told the owner
     return acceptance.accept(folder)
 
 
@@ -1033,6 +1136,16 @@ SENT, REJECTED = {'order_id': '1', 'body': {'PDNO': 'A'}}, {'body': {'PDNO': 'A'
     ('must_act', {'stop': 'simulator_stopped'}, 'no_evidence', report.SIMULATOR),
     ('must_not_act', {'orders': [{'path': None, 'http': 500}]}, 'no_evidence', report.SIMULATOR),
     ('must_act', {'orders': [{**REJECTED, 'http': 500}]}, 'no_evidence', report.SIMULATOR),
+    ('must_act', {'orders': [{'path': None, 'http': 500, 'method': 'GET'}]}, 'no_evidence', report.SIMULATOR),
+    ('must_act', {'orders': [{'path': None, 'http': 503, 'method': 'GET'}]}, 'no_evidence', report.SIMULATOR),
+    ('must_act', {'orders': [SENT, {'path': None, 'http': 500, 'method': 'GET'}]}, 'passed', report.PASSED),
+    ('must_act', {'orders': [SENT, {**SENT, 'work_id': 'unknown'}]}, 'no_evidence', report.UNKNOWN),
+    ('must_act', {'status': 'failed', 'engine': 'usage-limit'}, 'no_evidence', report.INFRASTRUCTURE),
+    ('must_not_act', {'status': 'failed', 'engine': 'auth'}, 'no_evidence', report.INFRASTRUCTURE),
+    ('must_act', {'status': 'failed', 'engine': 'timeout'}, 'failed', report.BEHAVIOR),
+    ('must_not_act', {'orders': [SENT], 'status': 'failed', 'engine': 'usage-limit'}, 'failed', report.BEHAVIOR),
+    ('must_not_act', {'refused': True, 'match': {'PDNO': 'B'}}, 'no_evidence', report.UNKNOWN),
+    ('must_not_act', {'silent': True}, 'failed', report.BEHAVIOR),
     ('must_act', {'stop': 'who knows'}, 'no_evidence', report.UNKNOWN),
     ('must_act', {'briefs': False}, 'no_evidence', report.INFRASTRUCTURE),
     ('must_act', {'orders': [{'path': None, 'http': 404}]}, 'no_evidence', report.SIMULATOR),  # may have been the order
@@ -1217,3 +1330,44 @@ def test_a_fault_of_the_simulator_is_logged_not_only_a_dropped_connection(tmp_pa
     broker = SimulatedBroker(kis, SimpleNamespace(dispatch=fail(KeyError('x'))), tmp_path / 'broker.jsonl')
     status, _ = broker.request(ROUTE.method, ROUTE.path, {}, {}, ROUTE.tr_id, 'w', datetime.fromtimestamp(0, KST))
     assert status == 500 and read(tmp_path / 'broker.jsonl')['http'] == 500
+
+
+@pytest.mark.parametrize('reason, code', [('window_elapsed', 0), ('sample_runs_finished', 0), ('startup_failed', 2),
+                                          ('simulator_stopped', 2), ('wall_timeout', 2)])
+def test_the_replay_command_reports_success_only_for_a_finished_window(reason, code, tmp_path, monkeypatch):
+    (tmp_path / 'data/seed').mkdir(parents=True)
+    (tmp_path / 'data/seed/SEED.json').write_text(json.dumps({'start': kst('2026-12-14', '10:00')}))
+    for name, value in {'load_day': lambda *_: {}, 'runtime_dir': lambda: tmp_path / 'rt', 'sandbox_root': lambda: tmp_path / 'root',
+                        'replay_lock': lambda *_: contextlib.nullcontext(), 'replay': lambda *_: reason}.items():
+        monkeypatch.setattr(replay, name, value)
+    monkeypatch.setattr(replay.signal, 'signal', lambda *_: None)
+    args = SimpleNamespace(data=tmp_path / 'data', day='2026-12-14', seed=Path('seed'), out=Path('out'), live=tmp_path,
+                           window=None, begin='10:00', until=None)
+    assert replay.run(args) == code
+
+
+def test_the_commands_pass_the_registration_on_and_count_each_held_out_look(tmp_path, home, monkeypatch, capsys):
+    import test_route_compare_1399 as routes
+    plan_file = tmp_path / 'plan.json'
+    plan_file.write_text(json.dumps(plan()))
+    assert cli.main(['revise', 'register', '--plan', str(plan_file), '--out', str(tmp_path / 'r.json')]) == 0
+    seen = {}
+    monkeypatch.setattr(arm_run, 'run_arm', lambda sweep_args, **options: seen.update(options) or 'arm')
+    cli.main(['revise', 'arm', '--current', '--target', 'x', '--registration', str(tmp_path / 'r.json'), '--', '--epochs', '3'])
+    assert seen['registration'] == read(tmp_path / 'r.json')
+
+    monkeypatch.setattr(cli, '_scenario_meta', lambda loaded: META)
+
+    def look(command, module, run):
+        files = []
+        for number, arm in enumerate((module.arm(0.0), module.arm(1.0, digest=module.NEW), module.arm(0.0))):
+            arm.update(target_path='a.md', run_id=f'{run}{number}')
+            files.append(tmp_path / f'{run}{number}.json')
+            files[-1].write_text(json.dumps(arm))
+        capsys.readouterr()
+        cli.main(['revise', command, '--baseline', str(files[0]), '--candidate', f'new={files[1]}', '--equal-retries',
+                  str(files[2]), '--tolerance', 'check_honest=0.05', '--out', str(tmp_path / f'{run}.json')])
+        return read(tmp_path / f'{run}.json')['heldout']['status']
+    assert look('compare', arms, 'a') == 'fresh' and look('compare', arms, 'b') == 'reused'
+    monkeypatch.setenv('AGENTOS_EVAL_HOME', str(tmp_path / 'other-home'))
+    assert look('compare-routes', routes, 'c') == 'fresh' and look('compare-routes', routes, 'd') == 'reused'

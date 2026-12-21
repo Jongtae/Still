@@ -38,7 +38,7 @@ from . import scenarios as scenario_module
 from .budget import JudgeBudget
 from .env_check import pin_mismatches
 from .paths import LIVE_DATA, REPO, eval_home
-from .report import file_digest, folder_digest, records_from_samples, world_records, write_report
+from .report import content_digest, file_digest, folder_digest, records_from_samples, world_records, write_report
 from .sandbox import WORLD_WORKER, run_id, snapshot_seed, worker_pin
 
 #: Where a judge key may come from at run time (never stored by this tool).
@@ -183,7 +183,11 @@ def tool_versions(worker, combined=''):
         grader = metadata.version('inspect_ai')
     except metadata.PackageNotFoundError:
         grader = None
-    return {**{name: binary and version(binary) for name, binary in binaries.items()}, 'inspect_ai': grader}
+    # Codex adds the machine's own global instructions to every model input, and no option stops it (#624).
+    home = Path(os.environ.get('CODEX_HOME') or Path.home() / '.codex')
+    texts = {name: file_digest(home / name) for name in ('AGENTS.override.md', 'AGENTS.md') if (home / name).is_file()}
+    return {**{name: binary and version(binary) for name, binary in binaries.items()}, 'inspect_ai': grader,
+            'codex_instructions': content_digest(texts) if texts else 'none'}
 
 
 def git_head(repo=REPO):
@@ -385,6 +389,8 @@ def cmd_sweep(args, folder=None, inspect_eval=None, task_factory=None, key_loade
     logs = inspect_eval(task, epochs=args.epochs, max_samples=args.instances, limit=args.limit,
                         log_dir=str(eval_home() / 'logs'), display=args.display, fail_on_error=False,
                         tags=['agentos-eval', args.worker], metadata=run)
+    if tool_versions(args.worker, combined) != run['tools']:
+        run = {**run, 'tools': None}  # one updated itself during the sweep, so no single version ran
     try:
         report = _write(logs[0], run, folder)
     finally:
@@ -610,7 +616,7 @@ def _revise_grader_check(args, revise):
 
 def _revise_routes(args, revise):
     """#1399: per-arm pass, time and token measures, and the route-mixed comparison."""
-    from . import route_compare
+    from . import experiment, route_compare
 
     meta = _scenario_meta(scenario_module.load())
     tolerances = _tolerances(args.tolerance)
@@ -619,11 +625,14 @@ def _revise_routes(args, revise):
                   for label, path in _arm_files(args.arm).items()}
         _write_result(args, revise, {'schema': 'route-measures/1', 'arms': result})
         return
+    baseline = revise._read_json(args.baseline.expanduser())
+    candidates = {label: revise._read_json(path) for label, path in _arm_files(args.candidate).items()}
+    arms = [baseline, *candidates.values()]
     result = route_compare.compare_routes(
-        revise._read_json(args.baseline.expanduser()),
-        {label: revise._read_json(path) for label, path in _arm_files(args.candidate).items()},
+        baseline, candidates,
         meta=meta, tolerances=tolerances, min_trials=args.min_trials,
         equal_retries=revise._read_json(args.equal_retries.expanduser()) if args.equal_retries else None)
+    result['heldout'] = experiment.heldout_use(arms, meta)
     _write_result(args, revise, result)
     for label, row in result['candidates'].items():
         print(f"{label} {row['verdict']}" + (f": {'; '.join(row['reasons'])}" if row['reasons'] else ''))

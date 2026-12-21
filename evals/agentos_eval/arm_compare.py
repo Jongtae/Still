@@ -188,6 +188,16 @@ def comparability(arms, meta):
     pins = [arm.get('pins') if isinstance(arm.get('pins'), dict) else {} for arm in arms.values()]
     for name in PINS:
         check(name, [pin.get(name) for pin in pins])
+    if any(arm.get('target_path') for arm in arms.values()):
+        check('target text', [[arm.get('target_path'), arm.get('lines'), arm.get('base_digest')] for arm in arms.values()])
+    if any((arm.get('settings') or {}).get('model') == 'unrecorded' for arm in arms.values()):
+        unknown.append('worker model')
+    # A sandbox whose own judgment route is not ready follows the worker's instead, so what ran is compared.
+    judged = [sorted({json.dumps([row['judgment_ai'].get(key) for key in ('mode', 'engine', 'model', 'fallback')])
+                      for row in arm['records']
+                      if row.get('judgment_ai') and outcome(row) != INFRASTRUCTURE}) or None for arm in arms.values()]
+    if any(judged):
+        check('Judgment AI', judged)
     resolved = [judge_provenance(arm['records'], {}).get('judge_model_resolved') for arm in arms.values()]
     if any(resolved) and not all(resolved):
         unknown.append('resolved judge model')  # two different ones are refused before this

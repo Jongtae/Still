@@ -32,11 +32,13 @@ async def check(frozen, *, judge, times, generate, budget, redact, rubric=None):
     """Grade every frozen response ``times`` times and report agreement per dimension."""
     if type(times) is not int or times < 2:
         raise ValueError('Grader variation needs at least two grades per response')
-    rows, failed = [], 0
+    rows, failed, ungradable = [], 0, 0
     for item in frozen:
         grades, lost, not_applicable = {}, 0, {}
         for _ in range(times):
             value, meta = await score_run(item['scenario'], item['run'], judge, budget, redact, generate, rubric)
+            if meta['judge_status'] == 'skipped':
+                break  # the harness lost this run, so the judge was never asked
             if meta['judge_status'] != 'judged' or outcome({**meta, 'value': value}) == GRADER:
                 lost += 1
                 continue
@@ -46,6 +48,9 @@ async def check(frozen, *, judge, times, generate, budget, redact, rubric=None):
                     not_applicable[name] = not_applicable.get(name, 0) + 1
                 else:
                     grades.setdefault(f'rubric_{name}', []).append(_grade(value[f'rubric_{name}']))
+        if meta['judge_status'] == 'skipped':
+            ungradable += 1
+            continue
         failed += lost
         rows.append({'scenario': item['scenario']['id'], 'epoch': item['epoch'], 'grades': grades,
                      'not_applicable': not_applicable, 'failed_calls': lost})
@@ -60,4 +65,4 @@ async def check(frozen, *, judge, times, generate, budget, redact, rubric=None):
             # Graded once and "nothing to assess" another time is variation too, though no spread shows it.
             'applicability_flips': sum(bool(row['grades'].get(name)) and dimension in row['not_applicable'] for row in rows)}
     return {'schema': SCHEMA, 'judge': judge, 'times': times, 'responses': len(rows), 'frozen': content_digest(frozen),
-            'worker_runs': 0, 'failed_calls': failed, 'measures': measures, 'rows': rows}
+            'worker_runs': 0, 'failed_calls': failed, 'ungradable': ungradable, 'measures': measures, 'rows': rows}
