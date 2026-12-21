@@ -863,3 +863,14 @@ def test_a_candidate_has_exactly_the_documented_form(bench, changes):
         app.check_candidate(bench.candidate(**changes))
     with pytest.raises(ValueError):
         app.check_candidate({**bench.candidate(), 'path': '../x.md'})
+
+
+@pytest.mark.parametrize('now, before, outcome', [
+    ('uncertain_attribution', 'observed_recurrence', 'observed_recurrence'),
+    ('not_observed', 'observed_improvement', 'observed_improvement'),
+    ('observed_recurrence', 'observed_improvement', 'observed_recurrence'),
+    ('uncertain_attribution', 'observed_improvement', 'uncertain_attribution')])
+def test_a_later_look_keeps_what_was_seen_and_a_recurrence_wins(now, before, outcome):
+    earlier = {'merged': True, 'labels': ['merged', 'installed', 'used', before]}
+    assert app._carried(['merged', 'installed', now], earlier) == ['merged', 'installed', 'used', outcome]
+    assert app._carried([], earlier) == []      # nothing is in use any more
