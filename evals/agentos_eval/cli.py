@@ -36,7 +36,7 @@ from . import scenarios as scenario_module
 from .budget import JudgeBudget
 from .env_check import pin_mismatches
 from .paths import LIVE_DATA, REPO, eval_home
-from .report import records_from_samples, world_records, write_report
+from .report import folder_digest, records_from_samples, world_records, write_report
 from .sandbox import WORLD_WORKER, run_id, snapshot_seed, worker_pin
 
 #: Where a judge key may come from at run time (never stored by this tool).
@@ -150,6 +150,11 @@ def resolve_seed(value):
     if path.resolve() == LIVE_DATA.resolve():
         raise SystemExit('Use `snapshot` to make a seed; the live data folder is never used directly.')
     return path
+
+
+def seed_digest(seed):
+    """The content of a seed folder (#2091); two seeds of one name are not the same seed."""
+    return folder_digest(seed) if seed else 'fresh'
 
 
 def git_head(repo=REPO):
@@ -317,8 +322,8 @@ def cmd_sweep(args, folder=None, inspect_eval=None, task_factory=None, key_loade
            **({'claude_auth': getattr(args, 'claude_auth', 'api')} if args.worker != 'codex' else {}),
            'instances': args.instances, 'epochs': args.epochs, 'judge': judge, 'judge_key': key_source,
            'judgment_timeout': getattr(args, 'judgment_timeout', JUDGMENT_TIMEOUT),
-           'seed': seed.name if seed else 'fresh',
-           **({'judge_seed': judge_seed.name} if judge_seed else {}), **({'arm': args.arm} if getattr(args, 'arm', '') else {}),
+           'seed': seed.name if seed else 'fresh', 'seed_digest': seed_digest(seed), 'turn_timeout': args.turn_timeout,
+           **({'judge_seed': judge_seed.name, 'judge_seed_digest': seed_digest(judge_seed)} if judge_seed else {}), **({'arm': args.arm} if getattr(args, 'arm', '') else {}),
            **pinned}
     if getattr(args, 'continuity', None):
         run['continuity'] = args.continuity
@@ -480,6 +485,7 @@ def _id_list(value):
 
 
 def _revise_compare(args, revise):
+    from . import experiment
     from .arm_compare import compare_versioned_text
 
     def arm(path):
@@ -491,10 +497,20 @@ def _revise_compare(args, revise):
         if not separator or not label or label in candidates:
             raise ValueError('--candidate must be a distinct <label>=<arm file>')
         candidates[label] = arm(Path(path))
-    result = compare_versioned_text(arm(args.baseline), candidates, meta=_scenario_meta(scenario_module.load()),
-                                    target=args.measure, tolerances=_tolerances(args.tolerance),
-                                    equal_retries=arm(args.equal_retries) if args.equal_retries else None,
-                                    min_trials=args.min_trials, splits=tuple(_id_list(args.splits)))
+    meta = _scenario_meta(scenario_module.load())
+    baseline, retries = arm(args.baseline), arm(args.equal_retries) if args.equal_retries else None
+    if args.registration:
+        if args.tolerance or args.measure or args.min_trials or args.splits:
+            raise ValueError('A registered comparison takes its measure, tolerances, trials and splits from the registration')
+        result = experiment.compare(experiment.load(args.registration), baseline, candidates, meta=meta,
+                                    equal_retries=retries)
+    else:
+        splits = tuple(_id_list(args.splits or 'dev,heldout'))
+        result = compare_versioned_text(baseline, candidates, meta=meta, target=args.measure or 'passed',
+                                        tolerances=_tolerances(args.tolerance), equal_retries=retries,
+                                        min_trials=args.min_trials or 3, splits=splits)
+        if 'heldout' in splits:
+            result['heldout'] = experiment.heldout_use([baseline, *candidates.values()], meta)
     text = json.dumps(result, indent=2) + '\n'
     if args.out is None:
         print(text, end='')
@@ -526,6 +542,31 @@ def _write_result(args, revise, result):
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(text, encoding='utf-8')
     print(out)
+
+
+def _revise_grader_check(args, revise):
+    """#2091: the judge's own variation on frozen responses."""
+    from . import grader_check
+    from .cli_judge import CallBudget, is_cli_judge
+    from .redaction import Redactor
+
+    if not is_cli_judge(args.judge):
+        raise ValueError('grader-check uses a subscription-cli judge, which costs calls and no USD')
+    frozen = grader_check.frozen_samples(read_log(str(args.log.expanduser())).samples)
+    wanted = set(_id_list(args.scenarios)) if args.scenarios else None
+    frozen = [row for row in frozen if wanted is None or row['scenario']['id'] in wanted]
+    calls = len(frozen) * args.times
+    if not frozen or calls > args.max_judge_calls:
+        raise ValueError(f'This check needs {calls} judge calls; the cap is {args.max_judge_calls}')
+    seed = resolve_seed(args.seed)
+    generate, _, close = revise.make_generate(args.judge, seed=str(seed) if seed else None)
+    try:
+        result = asyncio.run(grader_check.check(frozen, judge=args.judge, times=args.times, generate=generate,
+                                                budget=CallBudget(args.max_judge_calls),
+                                                redact=Redactor.for_seed(str(seed) if seed else None)))
+    finally:
+        close()
+    _write_result(args, revise, result)
 
 
 def _revise_routes(args, revise):
@@ -580,10 +621,25 @@ def cmd_revise(args):
                 scenarios=items, rounds=args.rounds, epochs=args.epochs, max_worker_runs=args.max_worker_runs,
                 generate_factory=lambda: revise.make_generate(args.proposer, seed=args.seed),
                 forbidden=revise.forbidden_ids(), out=args.out.expanduser(), measure=args.measure,
-                tolerances=_tolerances(args.tolerance), compose=args.compose, prior=args.prior))
+                tolerances=_tolerances(args.tolerance), compose=args.compose, prior=args.prior,
+                effect=args.effect, bar=args.bar))
+            return
+        if args.action == 'register':
+            from . import experiment
+
+            path = revise._outside_repo(args.out)
+            fields = json.loads(args.plan.expanduser().read_text(encoding='utf-8'))
+            registration = experiment.register(fields, registered_at=datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ'))
+            path.parent.mkdir(parents=True, exist_ok=True)
+            with path.open('x', encoding='utf-8') as output:  # never replaces an earlier registration
+                output.write(json.dumps(registration, indent=2, ensure_ascii=False) + '\n')
+            print(f"{path}\n{registration['digest']}")
+            return
+        if args.action == 'grader-check':
+            _revise_grader_check(args, revise)
             return
         if args.action == 'arm':
-            from . import arm_run
+            from . import arm_run, experiment
 
             if args.current and args.target is None:
                 raise ValueError('--current requires --target')
@@ -593,7 +649,8 @@ def cmd_revise(args):
             if sweep_args[:1] == ['--']:
                 sweep_args = sweep_args[1:]
             print(arm_run.run_arm(sweep_args, candidate=args.candidate, target=args.target, lines=args.lines,
-                                  equal_retries=args.equal_retries, out=args.out))
+                                  equal_retries=args.equal_retries, out=args.out,
+                                  registration=experiment.load(args.registration) if args.registration else None))
             return
 
         experience = args.experience if args.experience is not None else eval_home() / 'experience'
@@ -607,7 +664,7 @@ def cmd_revise(args):
         target = revise.load_target(args.target, args.lines)
         baseline = revise._read_json(args.baseline.expanduser())
         meta = {item['id']: {'split': item['split'], 'source': item['source']} for item in scenario_module.load()}
-        revise.check_room(baseline, target, meta=meta, measure=args.measure)
+        revise.check_room(baseline, target, meta=meta, measure=args.measure, effect=args.effect)
         cause = {'kind': args.cause_kind, 'source': args.cause_source,
                  'text': args.cause_file.expanduser().read_text(encoding='utf-8')}
         out = revise.candidate_folder(target, args.out)
@@ -991,6 +1048,7 @@ def main(argv=None):
     arm.add_argument('--lines', type=_revision_lines)
     arm.add_argument('--equal-retries', action='store_true')
     arm.add_argument('--out', type=Path)
+    arm.add_argument('--registration', type=Path, help='refuse a run outside this registration and bind the arm to it')
     arm.add_argument('sweep_args', nargs=argparse.REMAINDER)
     proposing = revision_actions.add_parser('propose')
     proposing.add_argument('--target', type=Path, required=True)
@@ -1006,15 +1064,29 @@ def main(argv=None):
     proposing.add_argument('--out', type=Path)
     proposing.add_argument('--experience', type=Path)
     proposing.add_argument('--prior', type=int, default=8)
+    proposing.add_argument('--effect', type=float, help='smallest gain worth finding; stops here when the baseline cannot show it')
     comparing = revision_actions.add_parser('compare', help='compare recorded arms (arm-compare/1); no model call')
     comparing.add_argument('--baseline', type=Path, required=True)
     comparing.add_argument('--candidate', action='append', required=True, help='<label>=<arm file>, repeatable')
     comparing.add_argument('--equal-retries', type=Path)
-    comparing.add_argument('--measure', default='passed')
+    comparing.add_argument('--measure', help='default passed; less_turn_seconds, less_worker_tokens and '
+                                             'less_text_chars ask for less at no worse quality')
+    comparing.add_argument('--registration', type=Path, help='decide by this experiment-registration/1 file only')
     comparing.add_argument('--tolerance', action='append', help='<measure>=<number>, repeatable')
-    comparing.add_argument('--min-trials', type=int, default=3)
-    comparing.add_argument('--splits', default='dev,heldout', help='decision splits (default dev,heldout)')
+    comparing.add_argument('--min-trials', type=int, help='default 3')
+    comparing.add_argument('--splits', help='decision splits (default dev,heldout)')
     comparing.add_argument('--out', type=Path)
+    registering = revision_actions.add_parser('register', help='freeze an experiment before its arms run')
+    registering.add_argument('--plan', type=Path, required=True, help='JSON with every registration field')
+    registering.add_argument('--out', type=Path, required=True)
+    grading = revision_actions.add_parser('grader-check', help='grade recorded responses again; no worker run')
+    grading.add_argument('--log', type=Path, required=True, help='a sweep log (.eval)')
+    grading.add_argument('--judge', required=True)
+    grading.add_argument('--seed')
+    grading.add_argument('--times', type=int, default=3)
+    grading.add_argument('--scenarios', help='comma-separated ids (default: every recorded run)')
+    grading.add_argument('--max-judge-calls', type=int, required=True)
+    grading.add_argument('--out', type=Path)
     route_measures = revision_actions.add_parser('routes', help='pass, time and token measures per arm (#1399)')
     route_measures.add_argument('--arm', action='append', required=True, help='<label>=<arm file>, repeatable')
     route_measures.add_argument('--tolerance', action='append', help='<measure>=<number>, repeatable')
@@ -1040,6 +1112,8 @@ def main(argv=None):
     looping.add_argument('--measure', default='passed')
     looping.add_argument('--tolerance', action='append', help='<measure>=<number>, repeatable')
     looping.add_argument('--prior', type=int, default=8)
+    looping.add_argument('--effect', type=float, help='smallest gain worth finding; stops before any proposal when dev cannot show it')
+    looping.add_argument('--bar', type=float, help='held-out gain fixed now; `final` then accepts no lower bar')
     looping.add_argument('--out', type=Path, required=True)
     looping.add_argument('sweep_args', nargs=argparse.REMAINDER)
     finishing = revision_actions.add_parser('final', help='after a loop: start vs final text on held-out only')

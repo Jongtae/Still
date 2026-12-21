@@ -18,6 +18,9 @@ from personal_agent.work_status import TERMINAL
 from personal_agent.protective_orders import cancel_claims
 
 from .config import CHECKOUT, HERE, WINDOW, data_dir, inside, kst, load_day, readonly, runtime_dir, short_time
+from evals.agentos_eval.report import content_digest, file_digest, folder_digest
+
+from .acceptance import check_expectation, simulator_digest, source_commit
 from .profiles import load_profile
 from .sample_windows import relevant_runs, scheduled_runs
 from .seed import payment_autonomy_at
@@ -316,6 +319,14 @@ def snapshot(work, output):
         src.backup(dst)
 
 
+def recorded_inputs(args, sample, manifest, data):
+    """One digest of everything the window starts from: capture, seed, day manifest, bars and a carried account."""
+    files = [bar['file'] for bar in manifest.get('bars', [])] + [sample[key] for key in ('broker_state',) if sample.get(key)]
+    return content_digest({'capture': file_digest(args.live), 'seed': folder_digest(args.seed), 'day': args.day,
+                           'manifest': manifest, 'window': sample,
+                           'files': {name: file_digest(inside(data, name)) for name in files}})
+
+
 def replay(args, begin, until, sample, manifest, data, rt, root):
     from evals.agentos_eval import sandbox
     from evals.agentos_eval.client import AgentOSClient
@@ -354,7 +365,9 @@ def replay(args, begin, until, sample, manifest, data, rt, root):
             handle.write(json.dumps(entry, ensure_ascii=False) + '\n')
         print(json.dumps(entry, ensure_ascii=False), flush=True)
 
-    note('window', start=begin, end=until, profile=profile.NAME)
+    note('window', start=begin, end=until, profile=profile.NAME, source=source_commit(), simulator=simulator_digest(),
+         inputs=recorded_inputs(args, sample, manifest, data),
+         **({'expect': sample['expect']} if 'expect' in sample else {}))
     (rt / 'offset').unlink(missing_ok=True)
     prepare_runtime(rt)
     fields = {'TWIN_MODE': 'server', 'TWIN_DIR': str(control), 'TWIN_RT': str(rt),
@@ -446,6 +459,8 @@ def run(args):
     sample = manifest.get('windows', {}).get(args.window, {}) if args.window else {}
     if args.window and not sample:
         raise ValueError('unknown recorded window')
+    if 'expect' in sample:
+        check_expectation(sample['expect'])
     begin = kst(args.day, args.begin or sample['begin'])
     until = begin + 60 * sample.get('minutes', WINDOW // 60)
     if deadline := args.until or sample.get('until'):

@@ -2,13 +2,14 @@
 
 Adapt: Harness² (arXiv 2610.14224) Propose/Compose and experience library onto `compare_versioned_text` (#1278) and the eval's judge transport (Inspect model or `cli_judge.CliJudge`); no new dependency.
 """
+import ast
 import json
 import re
 from datetime import datetime, timezone
 from pathlib import Path
 from tempfile import NamedTemporaryFile, TemporaryDirectory
 
-from .arm_compare import DECISION_SPLITS, _exceeds, _TextArm, mean, partition_ids, text_digest
+from .arm_compare import DECISION_SPLITS, LESS, _exceeds, _TextArm, mean, partition_ids, text_digest
 from .paths import REPO, eval_home
 
 #: #1601: the shared adoption rule (``personal_agent.arm_verdict``), never a revision target.
@@ -64,7 +65,7 @@ def load_target(path, lines=None, *, repo=REPO):
     return {'path': path.relative_to(root).as_posix(), 'lines': lines, 'text': text, 'digest': text_digest(text)}
 
 
-def check_room(arm, target, *, meta, measure, min_trials=3, splits=DECISION_SPLITS):
+def check_room(arm, target, *, meta, measure, min_trials=3, splits=DECISION_SPLITS, effect=None):
     """Refuse a baseline against which no candidate could be preferred.
 
     Applies the comparator's own gate (#1331): the target must be able to improve beyond the baseline's
@@ -72,6 +73,9 @@ def check_room(arm, target, *, meta, measure, min_trials=3, splits=DECISION_SPLI
     #1355). Even a candidate that scores the maximum on every run gains
     only 1 minus the baseline mean, so a split at its maximum, or one whose spread is at least that gain,
     leaves nothing a comparison could show.
+
+    ``effect`` is the registered gain the experiment is meant to find (#2091). A baseline that already varies
+    by that much cannot show it, so the experiment stops here, before any proposer or candidate call.
     """
     if (not isinstance(arm, dict) or arm.get('schema') != 'revision-arm/1' or arm.get('role') != 'current'
             or not isinstance(arm.get('records'), list)):
@@ -94,7 +98,8 @@ def check_room(arm, target, *, meta, measure, min_trials=3, splits=DECISION_SPLI
         if current.spreads[part] is None:
             raise ValueError(f'The baseline has incomplete {measure} scores on {part}: every scenario needs '
                              f'at least {min_trials} graded runs over the same epochs')
-        gain = 1.0 - mean((current.scores[i][measure] for i in parts[part]), digits=None)
+        # The most a `less_*` measure can reach is zero seconds, tokens or characters.
+        gain = (0.0 if measure in LESS else 1.0) - mean((current.scores[i][measure] for i in parts[part]), digits=None)
         if not _exceeds(gain, 0.0):
             raise ValueError(f'no_room_on_{part}: {measure} is at its maximum on {part} and no revision '
                              f'can be preferred')
@@ -102,6 +107,9 @@ def check_room(arm, target, *, meta, measure, min_trials=3, splits=DECISION_SPLI
             raise ValueError(f'no_detectable_gain_on_{part}: the largest possible gain on {part} '
                              f'({gain:.4g}) does not exceed the baseline spread ({current.spreads[part]:.4g}); '
                              f'add scenarios or trials to the split')
+        if effect is not None and (_exceeds(effect, gain) or not _exceeds(effect, current.spreads[part])):
+            raise ValueError(f'insufficient_resolution_on_{part}: the registered effect ({effect:.4g}) must exceed the '
+                             f'baseline spread ({current.spreads[part]:.4g}) and fit the possible gain ({gain:.4g})')
 
 
 def _recent(entries, target_path, limit):
@@ -134,6 +142,40 @@ def proposer_input(target, cause, experience, *, forbidden=(), limit=8):
             'text': target['text'], 'cause': cause['text'], 'prior': prior_for_proposer(experience, target, limit)}
 
 
+def _shape(source):
+    """A Python source's syntax tree with every string literal blanked; f-strings keep their expressions."""
+    tree = ast.parse(source)
+    for node in ast.walk(tree):
+        if isinstance(node, ast.JoinedStr):
+            node.values = [part for part in node.values if not isinstance(part, ast.Constant)]
+        elif isinstance(node, ast.Constant) and isinstance(node.value, str):
+            node.value = ''
+    return ast.dump(tree)
+
+
+def changes_code(target, replacement, *, repo=REPO):
+    """Why ``replacement`` is more than a text revision, else None (#2091).
+
+    An arm runs its copy of the product in the process that also hosts the sandbox, so a candidate that could
+    change code could change its own limits. Markdown is text. In a Python file only string literals may change.
+    """
+    suffix = Path(target['path']).suffix
+    if suffix == '.md':
+        return None
+    if suffix != '.py':
+        return f'A candidate may revise Markdown or Python string literals, not {suffix or "this file type"}'
+    text = load_target(target['path'], repo=repo)['text']
+    if target['lines'] is not None:
+        first, last = target['lines']
+        rows = text.splitlines(keepends=True)
+        replacement = ''.join(rows[:first - 1]) + replacement + ''.join(rows[last:])
+    try:
+        same = _shape(replacement) == _shape(text)
+    except (SyntaxError, ValueError):
+        same = False
+    return None if same else 'Candidate changes Python code, not only string literals'
+
+
 def _candidate_refusal(candidate, target, forbidden, available):
     if not isinstance(candidate, dict) or candidate.keys() != _CANDIDATE_KEYS:
         return 'Candidate keys must be scope, path, text, and summary'
@@ -149,7 +191,7 @@ def _candidate_refusal(candidate, target, forbidden, available):
         return 'Candidate summary must be non-empty'
     if any(term in candidate['summary'] for term in forbidden):
         return 'Candidate summary contains a scenario id'
-    return None
+    return changes_code(target, candidate['text'])
 
 
 def _parse_reply(text):

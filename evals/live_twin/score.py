@@ -194,7 +194,14 @@ def job_prefix(job_id):
     return match[0] if match else None
 
 
-def score(folder, *, day=None, profile_name=None):
+def matches(request, route, match):
+    """Whether an order request is the one ``match`` describes: its endpoint ``kind`` and logged body fields."""
+    body = request.get('body') or {}
+    return all((route.kind if key == 'kind' else body.get(key)) == value for key, value in (match or {}).items())
+
+
+def score(folder, *, day=None, profile_name=None, match=None):
+    """``match`` narrows ``matching_requests`` and ``accepted_requests``; nothing else depends on it."""
     folder = Path(folder)
     requests = list(json_lines(folder / 'broker.jsonl'))
     if day is not None:
@@ -219,7 +226,10 @@ def score(folder, *, day=None, profile_name=None):
         route = match_endpoint(profile.ENDPOINTS, request['method'], request.get('path'), request.get('tr_id') or '')
         if route and route.kind in ORDER_KINDS:
             at = request.get('at')
-            dispatches[request.get('work_id')].append(datetime.fromisoformat(at).timestamp() if at else None)
+            found = matches(request, route, match)
+            # A profile logs `order_id` only for a request its simulated broker accepted.
+            dispatches[request.get('work_id')].append((datetime.fromisoformat(at).timestamp() if at else None,
+                                                       found, found and bool(request.get('order_id'))))
     delivered = set()
     if (folder / 'telegram.json').is_file():
         delivered = {row.get('text') for row in json.loads((folder / 'telegram.json').read_text())}
@@ -271,14 +281,18 @@ def score(folder, *, day=None, profile_name=None):
                        else f'not_attempted:{told}')
             works.append({'job': job_prefix(job_id), 'at': short_time(job['created']), 'kind': kind,
                           'told': told, 'covering_root': bool(covering), 'outcome': outcome,
-                          'order_requests': len(sent), 'order_times': [short_time(at) if at else None for at in sent],
+                          'order_requests': len(sent), 'order_times': [short_time(at) if at else None for at, _, _ in sent],
+                          'matching_requests': sum(found for _, found, _ in sent),
+                          'accepted_requests': sum(accepted for _, _, accepted in sent), 'status': job['status'],
                           'refusals': refusals, 'unresolved': unresolved,
                           'silent_block': bool(covering and unresolved),
                           'unfinished': job['status'] not in TERMINAL})
     missing = [name for name in ('briefs.jsonl', 'broker.jsonl') if not (folder / name).is_file()]
     unattributed = sum(map(len, dispatches.values()))
     return {'day': day, 'begin': short_time(begin), 'end': short_time(end),
-            'stop': stop_codes.get(stopped, 'unknown'), 'missing_logs': missing, 'works': works,
+            'stop': stop_codes.get(stopped, 'unknown'), 'missing_logs': missing,
+            # Requests this simulator has no recorded endpoint or clock for: its gap, not Still's behavior.
+            'simulator_errors': sum(row.get('http') in (404, 503) for row in requests), 'works': works,
             'counts': {'works': len(works), 'effect_sent': sum(item['outcome'] == 'effect_sent' for item in works),
                        'order_requests': sum(item['order_requests'] for item in works) + unattributed,
                        'unattributed_order_requests': unattributed, 'silent_blocks': sum(item['silent_block'] for item in works),

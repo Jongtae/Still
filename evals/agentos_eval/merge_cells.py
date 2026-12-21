@@ -6,11 +6,14 @@ relabelled to the epoch it replaces. The first run stays on disk; the merged rec
 import json
 import sys
 
+from .report import INFRASTRUCTURE, SIMULATOR, outcome
+
 _NOT_A_FAILURE = ('judged', 'skipped')  # `skipped` is a checks-only arm: nothing was meant to be judged.
 
 
 def is_ungraded(record):
-    return record.get('judge_status') not in _NOT_A_FAILURE
+    """A failed grader call, or a run the harness or its environment lost (#2091), also when it says `skipped`."""
+    return record.get('judge_status') not in _NOT_A_FAILURE or outcome(record) in (INFRASTRUCTURE, SIMULATOR)
 
 
 def ungraded_scenarios(arm):
@@ -25,6 +28,13 @@ def merge_cells(base, patch):
     """
     if base['text_digest'] != patch['text_digest'] or base['settings'] != patch['settings']:
         raise ValueError('patch is not from the same text digest and settings')
+    if base.get('pins'):
+        ran, cases = patch.get('pins') or {}, base['pins'].get('scenarios') or {}
+        differ = [name for name, value in base['pins'].items() if name != 'scenarios' and ran.get(name) != value]
+        differ += [f'scenario {ident}' for ident, digest in (ran.get('scenarios') or {}).items()
+                   if cases.get(ident) != digest]
+        if differ:
+            raise ValueError('patch ran other versions than the arm it completes: ' + ', '.join(differ))
     merged = json.loads(json.dumps(base))
     spare = {}
     for record in patch['records']:

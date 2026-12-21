@@ -5,16 +5,26 @@ import json
 import math
 import operator
 import re
-from collections import defaultdict
+from collections import Counter, defaultdict
 from itertools import combinations
 
 from personal_agent import arm_verdict
 from personal_agent.arm_verdict import (Arm, comparison, exceeds as _exceeds, mean, paired_deltas, scenario_means,
                                         verdict, worse as _worse)
-from .report import judge_provenance, require_same_judge
+from .report import GRADER, INFRASTRUCTURE, SIMULATOR, judge_provenance, outcome, require_same_judge
 
 DECISION_SPLITS = ('dev', 'heldout')
 PARTITIONS = (*DECISION_SPLITS, 'owner_store_check')
+#: The versions that must match across arms besides `settings` and the scenario ids (#2091). `source` is the
+#: commit, `harness` the scorer, rubric and sandbox code, `simulator` the simulated world or live twin
+#: (`none` when there is none), `seed` the seed's content and `sweep` every other run option.
+PINS = ('source', 'harness', 'simulator', 'seed', 'sweep')
+#: Measures where less is better, negated so that the shared rule's "higher is better" holds.
+EFFICIENCY = ('less_turn_seconds', 'less_worker_tokens')
+SIMPLIFICATION = ('less_text_chars',)
+LESS = EFFICIENCY + SIMPLIFICATION
+#: Graded runs a guard measure needs per scenario when its other runs had nothing to grade.
+MIN_APPLICABLE = 2
 _DIGEST = re.compile(r'sha256:[0-9a-f]{64}')
 
 
@@ -90,6 +100,86 @@ def _reported_cost(cost):
     return cost
 
 
+def turn_seconds(record):
+    """Each owner turn's recorded elapsed seconds."""
+    return [turn['elapsed'] for turn in record.get('turns') or []
+            if isinstance(turn, dict) and _finite_number(turn.get('elapsed'))]
+
+
+def worker_tokens(record):
+    """Summed engine usage of one run's Works."""
+    total = Counter()
+    for work in (record.get('work') or {}).values():
+        for engine in (work or {}).get('engine') or []:
+            usage = engine.get('usage') if isinstance(engine, dict) else None
+            for key, value in (usage or {}).items():
+                if type(value) is int:
+                    total[key] += value
+    return dict(total)
+
+
+def objective(target):
+    """What a comparison on ``target`` can claim: better quality, or no worse quality with less of something."""
+    kind = 'efficiency' if target in EFFICIENCY else 'simplification' if target in SIMPLIFICATION else 'quality'
+    return {'kind': kind, 'measure': target}
+
+
+def _less(record, measure, arm):
+    if measure == 'less_turn_seconds':
+        seconds = turn_seconds(record)
+        return -sum(seconds) if seconds else None
+    if measure == 'less_worker_tokens':
+        tokens = worker_tokens(record)
+        return -(tokens['input_tokens'] + tokens['output_tokens']) if {'input_tokens', 'output_tokens'} <= set(tokens) else None
+    size = arm.get('text_chars')
+    return -size if type(size) is int and size >= 0 else None
+
+
+def comparability(arms, meta):
+    """Whether arms differ only in the text under test: ``matched``, ``mismatched`` or ``unknown``.
+
+    ``arms`` maps a label to an arm. A version an arm does not record is unknown, never assumed equal: records
+    from before #2091 stay readable and decide nothing.
+    """
+    differences, unknown = [], []
+
+    def check(name, values):
+        if any(value is None for value in values):
+            unknown.append(name)
+        known = [json.dumps(value, sort_keys=True) for value in values if value is not None]
+        if len(set(known)) > 1:
+            differences.append(name)
+
+    pins = [arm.get('pins') if isinstance(arm.get('pins'), dict) else {} for arm in arms.values()]
+    for name in PINS:
+        check(name, [pin.get(name) for pin in pins])
+    commits = {arm['git_head'] for arm in arms.values() if arm.get('git_head')}
+    if len(commits) > 1 and 'source' not in differences:
+        differences.append('source')
+    for ident in sorted({ident for arm in arms.values() for ident in arm['scenario_ids']}):
+        check(f'scenario {ident}', [(pin.get('scenarios') or {}).get(ident)
+                                    for arm, pin in zip(arms.values(), pins) if ident in arm['scenario_ids']])
+    for arm in arms.values():
+        for record in arm['records']:
+            split, name = record.get('split'), f'split of {record.get("scenario")}'
+            if split and split != (meta.get(record.get('scenario')) or {}).get('split') and name not in differences:
+                differences.append(name)
+    status = 'mismatched' if differences else 'unknown' if unknown else 'matched'
+    return {'status': status, 'differences': differences, 'unknown': unknown}
+
+
+def gate(verdict, reasons, comparable, insufficient=arm_verdict.INSUFFICIENT):
+    """``(verdict, reasons)`` after the version check: only matched arms can earn ``preferred``.
+
+    Mismatched arms decide nothing in either direction. Arms with unknown versions keep a rejection.
+    """
+    if comparable['status'] == 'mismatched':
+        return insufficient, ['Diagnostic only, the arms differ in: ' + ', '.join(comparable['differences'])]
+    if comparable['status'] == 'unknown' and verdict == arm_verdict.PREFERRED:
+        return insufficient, ['Diagnostic only, versions not recorded: ' + ', '.join(comparable['unknown'])]
+    return verdict, reasons
+
+
 _PIN_HINT = 'pin every arm\'s worker with `sweep --worker-model` (and `--worker-effort`)'
 
 
@@ -154,7 +244,15 @@ def _validate_arm(arm, baseline, meta, *, same_text, splits=DECISION_SPLITS):
 
 
 def _run_scores(record, measures, target, refused):
+    ended = outcome(record)
+    if ended in (INFRASTRUCTURE, SIMULATOR):
+        # The run never showed the behavior: every grade it carries, zeros included, is missing evidence.
+        return {measure: None for measure in measures}
     values = {measure: score(record, measure, finite=True) for measure in measures}
+    if ended == GRADER and 'passed' in values:
+        values['passed'] = None
+    if target in LESS:
+        target = 'passed'  # a refused run counts against quality, never as a saving
     if refused is True:
         values[target] = 0.0
     elif (values[target] is not None and values[target] > 0 and
@@ -163,19 +261,49 @@ def _run_scores(record, measures, target, refused):
     return values
 
 
+def _nothing_to_grade(record, measure):
+    """The judge answered and found no occasion for this dimension, which is not a failed grader call."""
+    dimensions = (record.get('judgment') or {}).get('dimensions') or {}
+    row = dimensions.get(measure.removeprefix('rubric_')) if measure.startswith('rubric_') else None
+    return record.get('judge_status') == 'judged' and isinstance(row, dict) and 'score' in row and row['score'] is None
+
+
 class _TextArm(Arm):
+    def graded(self, ident, measure, min_trials):
+        runs = self.runs.get(ident) or {}
+        skipped = self.not_applicable.get((ident, measure), set())
+        if measure == self.target or not skipped:
+            return super().graded(ident, measure, min_trials)
+        graded = sum(row[measure] is not None for row in runs.values())
+        return (len(runs) >= min_trials and graded >= MIN_APPLICABLE and
+                all(row[measure] is not None or epoch in skipped for epoch, row in runs.items()))
+
+    def spread(self, ids, measure, min_trials):
+        return self._spread(ids, measure, min_trials)
+
     def __init__(self, arm, parts, measures, target, min_trials):
         records = arm['records']
+        self.target, self.not_applicable = target, defaultdict(set)
         refusals = [record_refused(record) for record in records]
         runs = {ident: {} for ids in parts.values() for ident in ids}
         for record, refused in zip(records, refusals):
-            runs[record['scenario']][record.get('epoch')] = _run_scores(record, measures, target, refused)
+            values = _run_scores(record, measures, target, refused)
+            runs[record['scenario']][record.get('epoch')] = values
+            for measure in measures:
+                if measure in LESS and outcome(record) not in (INFRASTRUCTURE, SIMULATOR):
+                    values[measure] = _less(record, measure, arm)
+                elif _nothing_to_grade(record, measure):
+                    self.not_applicable[record['scenario'], measure].add(record.get('epoch'))
         cost = _reported_cost(arm.get('cost'))
         super().__init__(runs, parts, measures, target, min_trials, splits=DECISION_SPLITS, cost=cost)
         observed = {ident for ident, by_epoch in runs.items() if by_epoch}
         self.report = {
             'text_digest': arm['text_digest'], 'executions': len(records), 'cost': cost,
             'refused_runs': refusals.count(True),
+            'outcomes': dict(sorted(Counter(map(outcome, records)).items())),
+            'not_applicable': {measure: count for measure in measures if
+                               (count := sum(len(epochs) for (_, name), epochs in self.not_applicable.items()
+                                             if name == measure))},
             'partitions': {
                 part: {measure: mean(self.scores[i][measure] for i in ids if i in self.scores)
                        for measure in measures} |
@@ -191,6 +319,16 @@ def _verdict(arm, base, retries, against, parts, tolerances, target, min_trials,
                    improve_splits=splits, guard_splits=splits, cost_valid=_valid_cost)
 
 
+def _unresolved_quality(arms, parts, margin, min_trials, splits):
+    """Splits where ``passed`` itself varies by more than the margin that is to show it did not fall."""
+    reasons = []
+    for part in splits:
+        spreads = [arm.spread(parts[part], 'passed', min_trials) for arm in arms]
+        if None in spreads or _exceeds(max(spreads), margin):
+            reasons.append(f'passed varies by more than its margin on {part}, so no loss cannot be shown')
+    return reasons
+
+
 def compare_versioned_text(baseline, candidates, *, meta, target, tolerances, equal_retries=None, min_trials=3,
                            splits=DECISION_SPLITS):
     """Report paired deltas and decide each candidate against baseline and equal retries.
@@ -198,11 +336,18 @@ def compare_versioned_text(baseline, candidates, *, meta, target, tolerances, eq
     ``splits`` narrows the decision to a subset of ``DECISION_SPLITS`` (#1355): an automatic loop decides on
     dev alone so that held-out stays unseen, and its final step decides on held-out alone. Every arm's
     scenarios must then lie in those splits.
+
+    A ``target`` of ``LESS`` asks another question than quality: is the text cheaper, faster or shorter with
+    no worse quality? ``passed`` and at least one more guard must then be in ``tolerances``.
     """
     if not candidates:
         raise ValueError('At least one candidate is required')
     if not tolerances or any(not _finite_number(t) or t < 0 for t in tolerances.values()):
         raise ValueError('At least one finite, non-negative tolerance is required')
+    if target in LESS and ('passed' not in tolerances or len(tolerances) < 2 or set(tolerances) & set(LESS)):
+        raise ValueError(f'{target} needs a margin for passed and at least one more guard measure')
+    if target not in LESS and set(tolerances) & set(LESS):
+        raise ValueError('A less_* measure is a target, not a guard')
     if type(min_trials) is not int or min_trials < 2:
         raise ValueError('At least two trials per scenario are required')
     splits = tuple(splits)
@@ -220,7 +365,9 @@ def compare_versioned_text(baseline, candidates, *, meta, target, tolerances, eq
     judges = [judge_provenance(arm['records'], {'judge': arm['settings'].get('judge')}) for arm in arms]
     for first, second in combinations(judges, 2):
         require_same_judge(first, second)
-    statuses = {record.get('judge_status') for arm in arms for record in arm['records']}
+    # A harness error is never judged; it is missing evidence, not a checks-only run (#1619).
+    statuses = {record.get('judge_status') for arm in arms for record in arm['records']
+                if outcome(record) not in (INFRASTRUCTURE, SIMULATOR)}
     if {'judged', 'skipped'} <= statuses:
         raise ValueError('Cannot compare judged and checks-only runs')
 
@@ -232,6 +379,8 @@ def compare_versioned_text(baseline, candidates, *, meta, target, tolerances, eq
     texts = {label: _TextArm(arm, parts, measures, target, min_trials) for label, arm in candidates.items()}
     candidate_runs = {i: sum(len(arm.runs[i]) for arm in texts.values())
                       for part in splits for i in parts[part]}
+    comparable = comparability({'baseline': baseline, **{f'candidate {label}': arm for label, arm in candidates.items()},
+                                **({'equal_retries': equal_retries} if equal_retries is not None else {})}, meta)
     rows = {}
     for label, arm in texts.items():
         against = {'baseline': comparison(arm, base, parts, measures)}
@@ -239,14 +388,20 @@ def compare_versioned_text(baseline, candidates, *, meta, target, tolerances, eq
             against['equal_retries'] = comparison(arm, retries, parts, measures)
         verdict, reasons = _verdict(arm, base, retries, against, parts, tolerances, target,
                                     min_trials, candidate_runs, splits)
+        if target in LESS and verdict == arm_verdict.PREFERRED:
+            reasons = _unresolved_quality((base, arm, retries), parts, tolerances['passed'], min_trials, splits)
+            verdict = arm_verdict.INSUFFICIENT if reasons else verdict
+        diagnostic = {'verdict': verdict, 'reasons': reasons}
+        verdict, reasons = gate(verdict, reasons, comparable)
         for deltas in against.values():
             for row in deltas.values():
                 for measure in measures:
                     if row[measure] is not None:
                         row[measure] = round(row[measure], 4)
         rows[label] = {**arm.report, 'verdict': verdict, 'preferred': verdict == 'preferred',
-                       'reasons': reasons, 'against': against}
-    return {'schema': 'arm-compare/1', 'target': target, 'tolerances': dict(tolerances), 'min_trials': min_trials,
+                       'reasons': reasons, 'diagnostic': diagnostic, 'against': against}
+    return {'schema': 'arm-compare/1', 'target': target, 'objective': objective(target),
+            'comparability': comparable, 'pins': baseline.get('pins'), 'tolerances': dict(tolerances), 'min_trials': min_trials,
             'splits': list(splits),
             'settings': dict(baseline['settings']), 'scenario_ids': ids,
             'candidate_path_executions': sum(row['executions'] for row in rows.values()),

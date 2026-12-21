@@ -18,11 +18,15 @@ import re
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import arm_run, merge_cells, revise
-from .arm_compare import DECISION_SPLITS, compare_versioned_text, mean, records_by_scenario, text_digest
+from . import arm_run, experiment, merge_cells, revise
+from .arm_compare import DECISION_SPLITS, LESS, compare_versioned_text, mean, records_by_scenario, text_digest
+from .report import content_digest
 
 LOOP_SCHEMA = 'revision-loop/1'
 FINAL_SCHEMA = 'revision-loop-final/1'
+#: What the loop fixed before its first run; `final_heldout` decides by these and nothing else (#2091).
+PLAN_FIELDS = ('target_path', 'lines', 'start_digest', 'measure', 'tolerances', 'min_trials', 'epochs', 'rounds_planned',
+               'dev_ids', 'sweep_args', 'max_worker_runs', 'compose', 'effect', 'bar', 'evaluator')
 LOOP_SPLITS = ('dev',)
 FINAL_SPLITS = ('heldout',)
 _LOOP_OWNED = ('--scenarios', '--split', '--epochs', '--world')
@@ -31,6 +35,10 @@ _CAUSE_LIMIT = 6000
 
 def _now():
     return datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
+
+
+def _plan_digest(record):
+    return content_digest({key: record.get(key) for key in PLAN_FIELDS})
 
 
 def owned_flags(sweep_args):
@@ -163,17 +171,22 @@ def _winner(comparison, measure):
 
 def run_loop(*, target, sweep_args, dev_ids, scenarios, rounds, epochs, max_worker_runs, generate_factory,
              forbidden, out, measure='passed', tolerances, compose=False, min_trials=3, prior=8,
-             arm_runner=arm_run.run_arm, clock=_now):
+             effect=None, bar=None, arm_runner=arm_run.run_arm, clock=_now):
     """Run up to ``rounds`` rounds with no human step between them and write ``loop.json`` after each.
 
     ``target`` comes from `revise.load_target` (committed text). ``scenarios`` is the loaded scenario set
     (true splits); ``dev_ids`` must all be bundled dev scenarios. ``generate_factory()`` returns the
     proposer transport ``(generate, settings, close)`` for one round.
+
+    ``effect`` is the smallest gain worth finding: when dev cannot show it, the loop stops before any proposal.
+    ``bar`` is the held-out gain fixed now; without it the final step can report a verdict but claim nothing.
     """
     if owned_flags(sweep_args):
         raise ValueError('The loop sets these sweep flags itself: ' + ', '.join(owned_flags(sweep_args)))
     if type(rounds) is not int or rounds < 1 or type(epochs) is not int or epochs < min_trials:
         raise ValueError('Rounds must be at least 1 and epochs at least min_trials')
+    if measure in LESS:
+        raise ValueError('The loop learns from failed runs, so it revises for quality only; compare arms for a less_* measure')
     meta = {item['id']: {'split': item['split'], 'source': item.get('source', 'bundled')} for item in scenarios}
     dev_ids = split_ids(dev_ids, meta, 'dev')
     out = revise._outside_repo(out)
@@ -186,7 +199,9 @@ def run_loop(*, target, sweep_args, dev_ids, scenarios, rounds, epochs, max_work
               'start_digest': target['digest'], 'start_text_file': 'start.txt', 'measure': measure,
               'tolerances': dict(tolerances), 'min_trials': min_trials, 'epochs': epochs, 'rounds_planned': rounds,
               'dev_ids': dev_ids, 'sweep_args': list(sweep_args), 'max_worker_runs': max_worker_runs,
-              'compose': compose, 'started_at': clock(), 'rounds': [], 'state': 'running'}
+              'compose': compose, 'effect': effect, 'bar': bar, 'evaluator': experiment.evaluator(),
+              'started_at': clock(), 'rounds': [], 'state': 'running'}
+    record['plan_digest'] = _plan_digest(record)
     out.mkdir(parents=True, exist_ok=True)
     (out / 'start.txt').write_text(start['text'], encoding='utf-8', newline='')
     _write(out / 'loop.json', record)
@@ -241,13 +256,14 @@ def run_loop(*, target, sweep_args, dev_ids, scenarios, rounds, epochs, max_work
         row['arms']['base'] = _arm_summary(base_arm, measure)
         record['rounds'].append(row)
         try:
-            revise.check_room(base_arm, view, meta=meta, measure=measure, min_trials=min_trials, splits=LOOP_SPLITS)
+            revise.check_room(base_arm, view, meta=meta, measure=measure, min_trials=min_trials, splits=LOOP_SPLITS,
+                              effect=effect)
         except ValueError as exc:
             if re.match(r'The baseline has incomplete ', str(exc)):
                 stop = f'ungraded base arm after one replacement: {exc}'
                 row.update(outcome='stopped', finished_at=clock())
                 break
-            if not re.match(r'no_(room|detectable_gain)_on_', str(exc)):
+            if not re.match(r'(no_(room|detectable_gain)|insufficient_resolution)_on_', str(exc)):
                 raise
             stop = f'no room: {exc}'
             row.update(outcome='stopped', finished_at=clock())
@@ -329,6 +345,11 @@ def final_heldout(loop_file, *, heldout_ids, scenarios, epochs, bar, max_worker_
     loop = revise._read_json(loop_file)
     if loop.get('schema') != LOOP_SCHEMA or loop.get('state') != 'finished':
         raise ValueError('The final step needs a finished revision-loop/1 record')
+    if 'plan_digest' in loop and loop['plan_digest'] != _plan_digest(loop):
+        raise ValueError('The loop plan (measure, tolerances, trials, budget or bar) was changed after it was made')
+    registered = loop.get('bar')
+    if registered is not None and bar < registered:
+        raise ValueError(f'The bar was fixed at {registered}; it is never lowered after results')
     out = revise._outside_repo(loop_file.parent)
     meta = {item['id']: {'split': item['split'], 'source': item.get('source', 'bundled')} for item in scenarios}
     heldout_ids = split_ids(heldout_ids, meta, 'heldout')
@@ -363,13 +384,21 @@ def final_heldout(loop_file, *, heldout_ids, scenarios, epochs, bar, max_worker_
     comparison = compare_versioned_text(arms['start'], {'final': arms['final']}, meta=meta, target=loop['measure'],
                                         tolerances=loop['tolerances'], equal_retries=arms['equal_retries'],
                                         min_trials=loop['min_trials'], splits=FINAL_SPLITS)
+    heldout = experiment.heldout_use(arms.values(), meta)
+    comparison['heldout'] = heldout
     _write(folder / 'comparison.json', comparison)
     row = comparison['candidates']['final']
     gains = {label: row['against'][label]['heldout'][loop['measure']] for label in ('baseline', 'equal_retries')}
     noise = {label: row['against'][label]['heldout']['noise'] for label in ('baseline', 'equal_retries')}
     met = row['verdict'] == 'preferred' and all(
         g is not None and (g > bar or math.isclose(g, bar, abs_tol=1e-9)) for g in gains.values())
-    result.update(outcome='compared', verdict=row['verdict'], reasons=row['reasons'], gain=gains, noise=noise,
+    unclaimed = [reason for reason, holds in (
+        ('the verdict and bar are not both met', not met),
+        ('the plan or its bar was not fixed before the loop', 'plan_digest' not in loop or registered is None),
+        ('the evaluator changed after the loop started', loop.get('evaluator') != experiment.evaluator()),
+        ('these held-out cases were looked at before', heldout['status'] != 'fresh')) if holds]
+    result.update(outcome='compared', final_claim=not unclaimed, unclaimed=unclaimed, heldout=heldout,
+                  comparability=comparison['comparability'], verdict=row['verdict'], reasons=row['reasons'], gain=gains, noise=noise,
                   bar_met=met, arms={label: _arm_summary(arm, loop['measure']) for label, arm in arms.items()},
                   cost=_cost_total(arm['cost'] for arm in arms.values()), finished_at=clock())
     _write(folder / 'final.json', result)

@@ -1,0 +1,162 @@
+"""Freeze an experiment before its runs, and keep count of who has already looked at a held-out case (#2091).
+
+Adapt: the pre-registration this repository already writes by hand (`evals/records/*/README.md`) and the
+fields `revise_loop` already froze in `loop.json`, as one checked record. The decision itself stays in
+`arm_compare.compare_versioned_text`; nothing here scores a run or calls a model.
+
+A registration carries the digest of its own content. Every arm run under it records that digest, so a
+threshold, budget or case list changed later no longer matches the arms and cannot earn a promotion.
+"""
+import json
+import math
+import sys
+from datetime import datetime, timezone
+from pathlib import Path
+from tempfile import NamedTemporaryFile
+
+from personal_agent import arm_verdict
+from personal_agent.arm_verdict import INSUFFICIENT, PREFERRED
+
+from . import arm_compare, report
+from .arm_compare import DECISION_SPLITS, LESS, compare_versioned_text
+from .paths import eval_home
+from .report import content_digest
+
+SCHEMA = 'experiment-registration/1'
+USE_SCHEMA = 'heldout-use/1'
+#: Every field is required, so nothing about the question is decided after the results.
+FIELDS = ('cause', 'change', 'target_path', 'measure', 'tolerances', 'splits', 'scenario_ids', 'epochs',
+          'min_trials', 'effect', 'max_worker_runs', 'stopping_rule')
+
+
+def evaluator():
+    """The code that decides: a comparison made by other code is another experiment."""
+    return content_digest({name: Path(module.__file__).read_text(encoding='utf-8')
+                           for name, module in (('arm_compare', arm_compare), ('arm_verdict', arm_verdict),
+                                                ('experiment', sys.modules[__name__]), ('report', report))})
+
+
+def _number(value):
+    return type(value) in (int, float) and math.isfinite(value)
+
+
+def register(fields, *, registered_at):
+    """A frozen registration. ``effect`` is the smallest gain worth adopting, in the target's own unit."""
+    if not isinstance(fields, dict) or fields.keys() != set(FIELDS):
+        raise ValueError('A registration needs exactly: ' + ', '.join(FIELDS))
+    text = ('cause', 'change', 'target_path', 'measure', 'stopping_rule')
+    if any(not isinstance(fields[key], str) or not fields[key].strip() for key in text):
+        raise ValueError('Registration text fields must be non-empty: ' + ', '.join(text))
+    tolerances, splits, ids = fields['tolerances'], fields['splits'], fields['scenario_ids']
+    if not isinstance(tolerances, dict) or not tolerances or any(not _number(v) or v < 0 for v in tolerances.values()):
+        raise ValueError('A registration needs finite, non-negative tolerances')
+    if fields['measure'] in LESS and ('passed' not in tolerances or len(tolerances) < 2):
+        raise ValueError(f'{fields["measure"]} needs a margin for passed and at least one more guard measure')
+    if not isinstance(splits, list) or not splits or not set(splits) <= set(DECISION_SPLITS):
+        raise ValueError('Registered splits must be from ' + ', '.join(DECISION_SPLITS))
+    if not isinstance(ids, list) or not ids or len(set(ids)) != len(ids):
+        raise ValueError('A registration needs distinct scenario ids')
+    if any(type(fields[key]) is not int or fields[key] < 1 for key in ('epochs', 'min_trials', 'max_worker_runs')):
+        raise ValueError('Epochs, min_trials and max_worker_runs must be positive integers')
+    if fields['epochs'] < fields['min_trials']:
+        raise ValueError('Epochs must be at least min_trials')
+    if not _number(fields['effect']) or fields['effect'] < 0:
+        raise ValueError('The registered effect must be a finite, non-negative number')
+    body = {'schema': SCHEMA, **json.loads(json.dumps(fields)), 'evaluator': evaluator(),
+            'registered_at': registered_at}
+    return {**body, 'digest': content_digest(body)}
+
+
+def verify(registration):
+    """The registration unchanged since it was made; refuses one whose content no longer matches its digest."""
+    if not isinstance(registration, dict) or registration.get('schema') != SCHEMA:
+        raise ValueError('Expected an experiment-registration/1 record')
+    body = {key: value for key, value in registration.items() if key != 'digest'}
+    if content_digest(body) != registration.get('digest'):
+        raise ValueError('The registration was changed after it was made')
+    return registration
+
+
+def compare(registration, baseline, candidates, *, meta, equal_retries):
+    """Decide with the registered rule only; the caller cannot pass another target, tolerance, split or bar."""
+    verify(registration)
+    result = compare_versioned_text(
+        baseline, candidates, meta=meta, target=registration['measure'], tolerances=registration['tolerances'],
+        equal_retries=equal_retries, min_trials=registration['min_trials'], splits=tuple(registration['splits']))
+    arms = [baseline, *candidates.values(), *([equal_retries] if equal_retries is not None else [])]
+    blocked = []
+    if registration['evaluator'] != evaluator():
+        blocked.append('The evaluator changed after registration; register again and rerun every arm')
+    if any(arm.get('registration') != registration['digest'] for arm in arms):
+        blocked.append('An arm was not run under this registration')
+    if sorted(baseline['scenario_ids']) != sorted(registration['scenario_ids']):
+        blocked.append('The arms ran other scenarios than registered')
+    if any(arm.get('target_path') != registration['target_path'] for arm in arms):
+        blocked.append('The arms revised another text than registered')
+    cells = len(registration['scenario_ids']) * registration['epochs']
+    if any(len(arm['records']) != cells for arm in arms[:1 + len(candidates)]):
+        blocked.append('An arm has more or fewer runs than registered')
+    spent = [(arm.get('cost') or {}).get('worker_runs') for arm in arms]
+    if any(type(runs) is not int for runs in spent) or sum(spent) > registration['max_worker_runs']:
+        blocked.append('The arms used more worker runs than registered, or an unknown number')
+    for row in result['candidates'].values():
+        short = [f'{registration["measure"]} gains less than the registered effect against {label} on {part}'
+                 for label, deltas in row['against'].items() for part in registration['splits']
+                 if deltas[part][registration['measure']] is None or
+                 deltas[part][registration['measure']] < registration['effect'] - 1e-9]
+        if row['verdict'] == PREFERRED and (blocked or short):
+            row.update(verdict=INSUFFICIENT, preferred=False, reasons=blocked + short)
+    heldout = heldout_use([baseline, *candidates.values()], meta)
+    for row in result['candidates'].values():
+        # A verdict on dev alone, or on held-out cases already looked at, is evidence for the next step only.
+        row['final_claim'] = row['preferred'] and heldout is not None and heldout['status'] == 'fresh'
+    return {**result, 'registration': registration['digest'], 'registration_blocked': blocked, 'heldout': heldout}
+
+
+def _uses(target_path):
+    from .revise import _slug
+    return eval_home() / 'heldout-uses' / _slug(target_path)
+
+
+def heldout_use(arms, meta, *, now=None):
+    """Record that these arms' held-out results were looked at, and say whether they were still unseen.
+
+    ``fresh``: no earlier look at any of these exact cases for the same target text. ``reused``: an earlier
+    look exists, so the result is validation evidence, not a final claim. ``unknown``: a case's content or the
+    run is not recorded. Looking again at the same runs, or some of them, is the same look. A case whose content changed is new.
+    """
+    cases, runs, targets = {}, set(), set()
+    for arm in arms:
+        targets.add(arm.get('target_path'))
+        runs.add(arm.get('run_id'))
+        for ident in arm['scenario_ids']:
+            row = meta.get(ident) or {}
+            if row.get('source') != 'local' and row.get('split') == 'heldout':
+                cases[ident] = ((arm.get('pins') or {}).get('scenarios') or {}).get(ident)
+    if not cases:
+        return None
+    if None in cases.values() or None in runs or None in targets or len(targets) != 1:
+        return {'status': 'unknown', 'cases': len(cases), 'earlier_looks': None}
+    target = targets.pop()
+    digests, folder = sorted(set(cases.values())), _uses(target)
+    earlier, same = 0, None
+    for path in sorted(folder.glob('*.json')):
+        # An unreadable entry may be an earlier look; it must not make a case look fresh.
+        entry = json.loads(path.read_text(encoding='utf-8'))
+        if runs <= set(entry['runs']):
+            same = entry
+        elif set(entry['cases']) & set(digests):
+            earlier += 1
+    if same is not None:
+        return {'status': same['status'], 'cases': len(cases), 'earlier_looks': same['earlier_looks']}
+    status = 'reused' if earlier else 'fresh'
+    entry = {'schema': USE_SCHEMA, 'target_path': target, 'runs': sorted(runs), 'cases': digests, 'status': status,
+             'earlier_looks': earlier, 'looked_at': (now or datetime.now(timezone.utc)).strftime('%Y-%m-%dT%H:%M:%SZ')}
+    folder.mkdir(parents=True, exist_ok=True)
+    with NamedTemporaryFile(mode='w', encoding='utf-8', dir=folder, suffix='.json', delete=False) as output:
+        output.write(json.dumps(entry, indent=2) + '\n')
+    return {'status': status, 'cases': len(cases), 'earlier_looks': earlier}
+
+
+def load(path):
+    return verify(json.loads(Path(path).expanduser().read_text(encoding='utf-8')))

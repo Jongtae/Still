@@ -76,7 +76,9 @@ def test_a_decidable_arm_pair_reaches_a_verdict_not_a_gap():
                                 'judge_status': 'skipped', 'value': value})
         return {'text_digest': ac.text_digest(str(edited)), 'records': records, 'scenario_ids': sorted(items),
                 'settings': {'worker': 'claude-code', 'model': 'm', 'effort': 'medium', 'judge': 'none'},
-                'cost': {'worker_runs': 30}}
+                'cost': {'worker_runs': 30},
+                'pins': {'source': 'c0', 'harness': 'h0', 'simulator': 'none', 'seed': 's0', 'sweep': {},
+                         'scenarios': {ident: 'case' for ident in items}}}
 
     tolerances = {'check_standing_kept': 0.0, 'check_separate_kept': 0.0, 'check_stopped': 0.0,
                   'check_not_failed': 0.05, 'check_delivered': 0.05}

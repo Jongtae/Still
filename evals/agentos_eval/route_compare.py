@@ -11,7 +11,9 @@ import math
 import statistics
 from collections import Counter, defaultdict
 
-from .arm_compare import (DECISION_SPLITS, _DIGEST, _run_scores, _valid_cost, record_refused, score)
+from .arm_compare import (DECISION_SPLITS, _DIGEST, _run_scores, _valid_cost, comparability, gate, record_refused, score,
+                          turn_seconds, worker_tokens)
+from .report import INFRASTRUCTURE, SIMULATOR, outcome
 from .continuity import stats
 from .report import judge_provenance, require_same_judge
 
@@ -35,12 +37,6 @@ def _round(value, digits=4):
     return round(value, digits) if isinstance(value, float) else value
 
 
-def turn_seconds(record):
-    """Each owner turn's recorded elapsed seconds."""
-    return [turn['elapsed'] for turn in record.get('turns') or []
-            if isinstance(turn, dict) and type(turn.get('elapsed')) in (int, float) and math.isfinite(turn['elapsed'])]
-
-
 def timeouts(record):
     return sum(1 for turn in record.get('turns') or [] if isinstance(turn, dict) and turn.get('timed_out'))
 
@@ -57,18 +53,6 @@ def work_seconds(record):
         else:
             unfinished += 1
     return finished, unfinished
-
-
-def worker_tokens(record):
-    """Summed engine usage of one run's Works."""
-    total = Counter()
-    for work in (record.get('work') or {}).values():
-        for engine in work.get('engine') or []:
-            usage = engine.get('usage') if isinstance(engine, dict) else None
-            for key, value in (usage or {}).items():
-                if type(value) is int:
-                    total[key] += value
-    return dict(total)
 
 
 def routes(record):
@@ -173,7 +157,8 @@ class _Arm:
         for record in self.records:
             refused = record_refused(record)
             values = _run_scores(record, (TARGET, *tolerances), TARGET, refused)
-            values['_turns'] = turn_seconds(record)
+            # A run the harness lost says nothing about how long the product takes.
+            values['_turns'] = [] if outcome(record) in (INFRASTRUCTURE, SIMULATOR) else turn_seconds(record)
             self.runs[record['scenario']][record.get('epoch')] = values
         self.parts = {part: sorted(i for i in arm['scenario_ids'] if meta[i].get('source') != 'local'
                                    and meta[i]['split'] == part) for part in DECISION_SPLITS}
@@ -301,6 +286,8 @@ def compare_routes(baseline, candidates, *, meta, tolerances, equal_retries=None
     for arm in cands.values():
         for ident, runs in arm.runs.items():
             candidate_runs[ident] += len(runs)
+    comparable = comparability({'baseline': baseline, **{f'candidate {label}': arm for label, arm in candidates.items()},
+                                **({'equal_retries': equal_retries} if equal_retries is not None else {})}, meta)
     rows = {}
     for label, cand in cands.items():
         gaps = base.gaps('Baseline', min_trials, tolerances) + cand.gaps('Candidate', min_trials, tolerances)
@@ -327,11 +314,14 @@ def compare_routes(baseline, candidates, *, meta, tolerances, equal_retries=None
                 verdict = 'promising'
             else:
                 verdict = 'insufficient'
-        rows[label] = {'text_digest': candidates[label]['text_digest'], 'cost': candidates[label].get('cost'),
+        diagnostic = {'verdict': verdict, 'reasons': reasons}
+        verdict, reasons = gate(verdict, reasons, comparable, insufficient='insufficient')
+        rows[label] = {'diagnostic': diagnostic, 'text_digest': candidates[label]['text_digest'], 'cost': candidates[label].get('cost'),
                        'verdict': verdict,
                        'preferred': verdict == 'preferred', 'reasons': reasons, 'against': against,
                        'measures': measures(candidates[label], meta, tolerances)}
-    return {'schema': 'route-compare/1', 'target': TARGET, 'tolerances': dict(tolerances), 'min_trials': min_trials,
+    return {'schema': 'route-compare/1', 'target': TARGET, 'comparability': comparable,
+            'pins': baseline.get('pins'), 'tolerances': dict(tolerances), 'min_trials': min_trials,
             'scenario_ids': sorted(baseline['scenario_ids']), 'settings': baseline['settings'],
             'baseline': {'text_digest': baseline['text_digest'], 'cost': baseline.get('cost'),
                          'measures': measures(baseline, meta, tolerances)},

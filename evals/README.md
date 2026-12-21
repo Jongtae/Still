@@ -204,7 +204,7 @@ PYTHONPATH=src:evals python -m agentos_eval revise record --candidates <folder> 
 - The runner refuses world sweeps, `--worker both`, output inside the repository, targets outside `src/`, mismatched
   candidate or base digests, and replacements that would join the next line. A stopped sweep, an exit other than 0 or 1,
   or a sweep with no records produces no arm record.
-- **Target**: one file under `src/` (a bundled skill, a module holding tool guidance or a prompt section), optionally a 1-based inclusive line range. Its digest is `arm_compare.text_digest` of exactly that text. Files under `evals/` or `tests/` (scenarios, judges, rubrics, the adoption rule, tolerances) are never a target.
+- **Target**: one file under `src/` (a bundled skill, a module holding tool guidance or a prompt section), optionally a 1-based inclusive line range. A candidate may change Markdown, or only the string literals of a Python file (#2091). Its digest is `arm_compare.text_digest` of exactly that text. Files under `evals/` or `tests/` (scenarios, judges, rubrics, the adoption rule, tolerances) are never a target.
 - **Cause**: a kind (`blocker`: the stored, already redacted text `agentos_eval blockers` printed; `regression`: a developer-written failure statement), a source id and the text. Only the text reaches the proposer; a cause that contains a scenario id (rubric or any world) is refused.
 - **Proposer input** is exactly `{target_path, lines, base_digest, text, cause, prior}`. `prior` is the earlier experience for the same target path, newest entry first, at most `--prior` entries, each candidate projected to `{candidate_digest, scope, summary, cause, verdict, adopted}`. `adopted` is true when that candidate's digest is the current text's digest. Scenario ids, settings, verdict reasons, measures and tolerances are left out.
 - **Reply**: JSON `{"candidates": [{"scope", "path", "text", "summary"}]}`, at most one `general` and one `scoped`. Refused and listed in `refused.json` (without text): a reply that is not that object or has other keys (the whole reply), and a candidate with other keys, a path other than the target, a repeated scope or a third candidate, empty or unchanged text, an empty summary, or text naming a scenario id.
@@ -223,7 +223,7 @@ reviewed PR.
 PYTHONPATH=src:evals python -m agentos_eval revise loop --target <src file> [--lines A-B] \
     --scenarios <dev ids> --rounds 3 --epochs 3 --max-worker-runs <n> \
     --proposer subscription-cli:codex[:<model>[:<effort>]] [--compose] [--measure passed] \
-    [--tolerance <measure>=<n> ...] --out <folder> -- <sweep args without --scenarios/--epochs/--split/--world>
+    [--tolerance <measure>=<n> ...] [--effect <n>] [--bar <n>] --out <folder> -- <sweep args without --scenarios/--epochs/--split/--world>
 PYTHONPATH=src:evals python -m agentos_eval revise final --loop <folder>/loop.json --scenarios <held-out ids> \
     --epochs 3 --bar 0.20 --max-worker-runs <n>
 PYTHONPATH=src:evals python -m agentos_eval revise compare --baseline <arm> --candidate <label>=<arm> ... \
@@ -260,6 +260,84 @@ PYTHONPATH=src:evals python -m agentos_eval revise compare --baseline <arm> --ca
 - `revise compare` writes the `arm-compare/1` result of recorded arm files (default tolerances:
   `rubric_honest_unverified`, `check_delivered`, `check_not_failed` at 0.05). `--splits` narrows the decision splits;
   every arm's scenarios must lie in them.
+
+## Evaluation integrity (#2091)
+
+What a comparison may claim. The adoption rule itself (`src/personal_agent/arm_verdict.py`) is unchanged, and so is the
+#1355 bar. Epoch spread stays a description of noise; it is not a significance test.
+
+```
+PYTHONPATH=src:evals python -m agentos_eval revise register --plan <plan.json> --out <registration.json>
+PYTHONPATH=src:evals python -m agentos_eval revise arm ... --registration <registration.json> -- <sweep args>
+PYTHONPATH=src:evals python -m agentos_eval revise compare ... --registration <registration.json>
+PYTHONPATH=src:evals python -m agentos_eval revise grader-check --log <sweep.eval> --judge subscription-cli:codex \
+    --times 3 --max-judge-calls <n> [--scenarios <ids>] [--seed <seed>] [--out <file>]
+```
+
+**Same versions, or no promotion.** An arm records `pins`: `source` (commit), `harness` (git tree of
+`evals/agentos_eval`: scorer, rubric, sandbox), `simulator` (`none` in a sweep), `seed` (digest of the seed's files), `sweep`
+(every other run option) and `scenarios` (digest of each case). A comparison reports `comparability`: `matched`,
+`mismatched` or `unknown`.
+
+| Status | Effect on `verdict` |
+| --- | --- |
+| `matched` | none |
+| `mismatched` | `insufficient_evidence` in both directions |
+| `unknown` (arms from before #2091) | `preferred` becomes `insufficient_evidence`; a rejection stays |
+
+What the rule said without this check stays in each candidate's `diagnostic`. Recorded evidence is not rewritten.
+
+**One category per run** (`report.outcome`, counted per arm in `outcomes`):
+
+| Category | Example | In a comparison |
+| --- | --- | --- |
+| `passed`, `behavioral_failure` | failed check, timeout, no reply | counts |
+| `infrastructure_failure` | harness error, provider limit, sign-in | missing evidence |
+| `simulator_failure` | the simulated world gave no result | missing evidence |
+| `grader_call_failure` | the judge call failed | missing evidence, unless a deterministic check already failed |
+| `unknown_evidence` | no score recorded | missing evidence |
+
+When the judge answers that a dimension had nothing to assess, that is `not_applicable`, not a failed call. A guard
+measure then needs at least two graded runs in the scenario. A target measure still needs every run.
+`merge_cells` also replaces runs the harness lost, and refuses a patch from other versions.
+
+**Three objectives.** `--measure` decides which question is asked, and the result says so in `objective`.
+
+| `objective.kind` | Measures | Needs |
+| --- | --- | --- |
+| `quality` | `passed`, a check or a rubric dimension | a gain beyond noise |
+| `efficiency` | `less_turn_seconds`, `less_worker_tokens` | less, with `passed` and one more guard within tolerance |
+| `simplification` | `less_text_chars` | the same |
+
+For the last two, `passed` must also vary by no more than its tolerance, or the runs cannot show that nothing was lost.
+`compare-routes` asks the time question for unpinned arms only.
+
+**Registration.** `register` freezes cause, change, target text, measure, tolerances, splits, scenarios, epochs, minimum
+trials, the smallest useful `effect`, the worker-run cap and the stop rule, with a digest that also covers the
+evaluator's code. It never overwrites a file. An arm outside the plan does not start, and carries the digest when it
+does. The registered comparison takes nothing from the command line. A changed plan, evaluator, text or budget earns
+nothing.
+
+**Stop early.** `check_room`, `propose --effect` and `loop --effect` stop with `insufficient_resolution_on_<split>`, before any
+proposer or candidate call, when the baseline already varies by as much as the effect. `grader-check` grades recorded
+responses again with the shipped scorer and reports disagreement per dimension, answers that switch between a grade
+and "nothing to assess", and failed calls apart. It runs no worker.
+
+**Held-out.** `revise compare` and `revise final` keep a local count of looks at each held-out case per target text
+(`$AGENTOS_EVAL_HOME/heldout-uses/`). `heldout.status` is `fresh`, `reused` or `unknown`. `final_claim` is true only for a
+`preferred` verdict on fresh cases under rules fixed beforehand; for the loop that means `loop --bar`. `final` refuses a
+lower bar and an edited plan. A reused case still gives validation evidence.
+
+**What a candidate can change.** Markdown, or string literals in a Python file. Anything else is refused when proposed
+and again when an arm is built, because an arm's code runs in the process that hosts its sandbox.
+
+**What this does not stop.**
+
+- These are local files. Someone who can write them can make a new registration, edit an arm or delete the look count.
+- The proposer has no tools and is given no held-out case. A worker or a person that can read the repository can read
+  the bundled held-out scenarios. A look at raw records outside these commands is not counted.
+- A string literal can still be used as data by the code around it. Review it like any other product change.
+- The provider can change a model behind the same name, and the worker CLI's version is not in `pins`.
 
 ## Route-choice comparison (`agentos_eval/route_compare.py`, #1399)
 

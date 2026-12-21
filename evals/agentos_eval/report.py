@@ -11,6 +11,7 @@ AI against simulated apps, never live services).  It has no rubric results.
 """
 import hashlib
 import json
+import math
 import time
 from collections import Counter, defaultdict
 from pathlib import Path
@@ -18,6 +19,65 @@ from pathlib import Path
 SCORER = 'secretary'
 #: A drop of at least this much in a pass rate or rubric mean is a regression.
 REGRESSION_DROP = 0.10
+
+
+#: What one recorded run says (#2091). Only the first two are evidence about the text or code under test.
+PASSED, BEHAVIOR, INFRASTRUCTURE = 'passed', 'behavioral_failure', 'infrastructure_failure'
+SIMULATOR, GRADER, UNKNOWN = 'simulator_failure', 'grader_call_failure', 'unknown_evidence'
+#: A Work that ended this way never reached the behavior under test: Still's own failure classes for a
+#: provider limit, a sign-in, a CLI that did not start or an isolation or route setup that was not ready.
+ENVIRONMENT_FAILURES = frozenset({'usage-limit', 'auth', 'start-failed', 'isolation-unqualified',
+                                  'cloud-not-configured', 'invalid-configuration'})
+_JUDGE_CALLS = {('infra', 'judge'), ('infra', 'measures_judge')}
+
+
+def _environment_failed(record):
+    turns = [turn for turn in record.get('turns') or [] if isinstance(turn, dict)]
+    ended = ([(turn.get('status'), turn.get('failure_class')) for turn in turns] or
+             list(zip(record.get('statuses') or [], record.get('failure_classes') or [])))
+    return any(status not in ('succeeded', 'partial') and failure in ENVIRONMENT_FAILURES
+               for status, failure in ended)
+
+
+def outcome(record):
+    """The one category of a recorded run, so an outage or a failed grader call never reads as behavior.
+
+    A timeout or a missing reply is a behavioral failure: the owner got nothing. A failed grader call hides
+    the grade, but not a deterministic check that already failed.
+    """
+    failures = {(row.get('kind'), row.get('name')) for row in record.get('failures') or []}
+    status = record.get('judge_status')
+    if (status == 'not_scored' or _environment_failed(record) or
+            any(kind == 'infra' for kind, _ in failures - _JUDGE_CALLS)):
+        return INFRASTRUCTURE
+    world = record.get('world')
+    if any(kind == 'simulator' for kind, _ in failures) or isinstance(world, dict) and world.get('result') is None:
+        return SIMULATOR
+    if status in ('judge_error', 'budget_refused') or failures & _JUDGE_CALLS:
+        return BEHAVIOR if any(kind in ('check', 'world', 'rubric') for kind, _ in failures) else GRADER
+    passed = (record.get('value') or {}).get('passed')
+    if type(passed) not in (int, float) or not math.isfinite(passed):
+        return UNKNOWN
+    return PASSED if passed > 0 else BEHAVIOR
+
+
+def content_digest(value):
+    """SHA-256 of a JSON value in one canonical form."""
+    text = json.dumps(value, sort_keys=True, ensure_ascii=False, separators=(',', ':'))
+    return 'sha256:' + hashlib.sha256(text.encode('utf-8')).hexdigest()
+
+
+def file_digest(path):
+    """SHA-256 of a file's bytes, read in parts."""
+    with open(path, 'rb') as source:
+        return 'sha256:' + hashlib.file_digest(source, 'sha256').hexdigest()
+
+
+def folder_digest(root):
+    """One digest over the names and bytes of every file in a folder."""
+    root = Path(root)
+    return content_digest({path.relative_to(root).as_posix(): file_digest(path)
+                           for path in sorted(root.rglob('*')) if path.is_file()})
 
 
 def require_same_judge(baseline, candidate, error=ValueError):
@@ -63,6 +123,9 @@ def records_from_samples(samples, scorer=SCORER):
         for key in ('turns', 'due_observations', 'observation_version', 'worker_api', 'worker_pin'):
             if key in run:
                 measurements[key] = run[key]
+        ran = (getattr(sample, 'metadata', None) or {}).get('scenario')
+        if isinstance(ran, dict):
+            measurements['scenario_digest'] = content_digest(ran)  # #2091: the exact case this run got
         if score is None:
             meta = getattr(sample, 'metadata', None) or {}
             scenario = meta.get('scenario') if isinstance(meta.get('scenario'), dict) else {}
