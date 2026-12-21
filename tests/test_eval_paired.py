@@ -85,7 +85,7 @@ def test_partner_partition_covers_existing_cases_and_new_cases_once():
     assert not dev_ids & held_ids
     assert set(data['roles']) == {c['role'] for c in old['cases']}
     lookup = {c['id']: c for c in old['cases'] + held['cases'] + added['cases']}
-    assert len(p.partners(sorted(dev_ids))) == 104
+    assert len(p.partners(sorted(dev_ids))) == 107
     assert data['version'] == 'judgment-heldout-partners/6'
     assert data['case_sets'] == ['evals/judgments/cases-v1.json', 'evals/judgments/heldout-v1.json',
                                  'evals/judgments/cases-v2-202.json', 'evals/judgments/cases-v3-202-plan.json',

@@ -196,8 +196,10 @@ class JudgmentTests(unittest.TestCase):
 
     def test_schedule_and_recorded_changes_reach_the_judgment_when_the_caller_reads_them(self):
         # #2107: the two records the Work's own judgment gets; an older caller without them is still measured.
-        cases = subset(j.load_cases(ROOT / 'evals/judgments/cases-v6-2107-schedule-part.json'), 'part-once-later-ko')
-        given = cases['cases'][0]['input']
+        cases = subset(j.load_cases(ROOT / 'evals/judgments/cases-v6-2107-schedule-part.json'), 'part-once-detailed-ko')
+        given = dict(cases['cases'][0]['input'])
+        self.assertIn(given['schedule'][0]['goal'], j.schedule_text(given['schedule']))
+        given['schedule'] = j.schedule_text(given['schedule'])
 
         class BaselineCaller(s.conversation_handoff.ConversationJudgments):
             def goal_reached(self, request, observations, answer='', *, conversation='', owner_context=''):

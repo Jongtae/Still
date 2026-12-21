@@ -186,8 +186,28 @@ def _validate_input(role, values):
                 if (any(not isinstance(item[k], str) for k in item if k != 'answers')
                         or not isinstance(item['answers'], list) or any(not isinstance(v, str) for v in item['answers'])):
                     raise CaseError('Invalid open item')
+        elif key == 'schedule':
+            # #2107: the rows, not their wording: ``schedule_text`` says them in the measured revision's own words.
+            if not isinstance(value, list) or not value:
+                raise CaseError('Missing schedule rows')
+            for row in value:
+                _keys(row, {'shape', 'id', 'state', 'next', 'end'}, {'goal', 'run'})
+                if row['shape'] not in SCHEDULE_SHAPES or (row['shape'] == 'run') != ('run' in row) \
+                        or (row['shape'] == 'set_up') != ('goal' in row):
+                    raise CaseError('Invalid schedule row')
         elif not isinstance(value, str):
             raise CaseError(f'Expected text: {key}')
+
+
+#: The two lines Still's schedule record is made of (``PreparationsService.work_schedule_fact``).
+SCHEDULE_SHAPES = {'run': 'preparations.schedule_run', 'set_up': 'preparations.schedule_set_up'}
+
+
+def schedule_text(rows):
+    """A case's schedule rows in the measured revision's shipped lines; a revision whose line does not say what a row
+    does leaves it out, as it does live.  Always in Korean, the language ``work_schedule_fact`` uses."""
+    from personal_agent.messages import msg
+    return '\n'.join(msg(SCHEDULE_SHAPES[row['shape']], **{k: v for k, v in row.items() if k != 'shape'}) for row in rows)
 
 
 def _entries(cases):
@@ -303,6 +323,8 @@ def _call(case, cases, judgments, engine, policy, keep_text, *, delivery=None):
             # the caller before forwarding the new optional fact; never retry
             # a judgment after TypeError (it may already have made a call).
             optional = {name: inputs.pop(name) for name in ('plan_reading', 'schedule', 'recorded_changes') if name in inputs}
+            if 'schedule' in optional:
+                optional['schedule'] = schedule_text(optional['schedule'])
             parameters = inspect.signature(judgments.goal_reached).parameters
             for name, fact in optional.items():
                 accepts = (name in parameters and parameters[name].kind

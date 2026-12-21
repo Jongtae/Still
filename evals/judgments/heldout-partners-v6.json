@@ -259,11 +259,14 @@
         "goal-202-plan-narrowed-ko",
         "goal-202-plan-conversation-en",
         "goal-202-plan-conversation-ko",
-        "part-once-later-ko",
+        "part-once-detailed-ko",
+        "part-once-trip-ko",
+        "part-once-detailed-en",
         "part-window-setup-ko",
         "part-run-of-window-ko",
         "part-run-books-next-en",
         "part-wrong-time-ko",
+        "part-wrong-content-ko",
         "part-now-missing-en",
         "part-run-did-nothing-ko",
         "part-once-for-daily-en"
@@ -305,12 +308,14 @@
         "heldout-202-plan-narrowed-ko",
         "heldout-202-plan-conversation-en",
         "heldout-202-plan-conversation-ko",
-        "heldout-part-once-later-en",
+        "heldout-part-once-detailed-ko",
+        "heldout-part-once-detailed-en",
         "heldout-part-tomorrow-ko",
         "heldout-part-window-setup-en",
         "heldout-part-run-of-window-ko",
         "heldout-part-run-books-next-ko",
         "heldout-part-wrong-time-en",
+        "heldout-part-wrong-content-en",
         "heldout-part-now-missing-ko",
         "heldout-part-run-did-nothing-en",
         "heldout-part-once-for-weekly-ko",
@@ -587,13 +592,21 @@
             "reason": "Reject a literal reading contradicted by conversation; abstract game availability replaces memo tone."
           }
         ],
-        "part-once-later-ko": [
+        "part-once-detailed-ko": [
           {
-            "id": "heldout-part-once-later-en",
+            "id": "heldout-part-once-detailed-ko",
             "reason": "The same relation of this Work to its schedule, with another task, time and language or wording."
-          },
+          }
+        ],
+        "part-once-trip-ko": [
           {
             "id": "heldout-part-tomorrow-ko",
+            "reason": "The same relation of this Work to its schedule, with another task, time and language or wording."
+          }
+        ],
+        "part-once-detailed-en": [
+          {
+            "id": "heldout-part-once-detailed-en",
             "reason": "The same relation of this Work to its schedule, with another task, time and language or wording."
           }
         ],
@@ -618,6 +631,12 @@
         "part-wrong-time-ko": [
           {
             "id": "heldout-part-wrong-time-en",
+            "reason": "The same relation of this Work to its schedule, with another task, time and language or wording."
+          }
+        ],
+        "part-wrong-content-ko": [
+          {
+            "id": "heldout-part-wrong-content-en",
             "reason": "The same relation of this Work to its schedule, with another task, time and language or wording."
           }
         ],
