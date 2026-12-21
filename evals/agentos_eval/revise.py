@@ -160,6 +160,7 @@ def _shape(source):
 def _messages(source):
     """The message catalogue without its wording: every key in order, and the placeholders of each text."""
     def fields(text):
+        text.encode('utf-8')        # an escaped lone surrogate would break every page that shows the catalogue
         return 'text', sorted((name, spec, conversion or '') for _, name, spec, conversion in Formatter().parse(text)
                               if name is not None)
     return json.loads(source, object_pairs_hook=lambda pairs: [

@@ -1075,7 +1075,7 @@ CATALOGUE = '{\n "a.b": {\n  "ko": "이전 {old!r} 지금 {new:>4}",\n  "en": "w
     ('was {old!r} now {new:>4}', 'now {new:>4}, was {old!r}', True), ('plain', 'other words', True),
     ('was {old!r} now', 'was {old} now', False), ('now {new:>4}', 'now {new}', False),
     ('now {new:>4}', 'now {new.__class__:>4}', False), ('was {old!r} ', 'was ', False),
-    ('plain', 'plain {x}', False), ('plain', 'plain {', False),
+    ('plain', 'plain {x}', False), ('plain', 'plain {', False), ('plain', '\\ud800', False),
     ('"plain"', '{}', False), ('"plain"', '[]', False), ('"plain"', '3', False), ('"plain"', '"x", "ja": "x"', False),
     ('"plain"', '"x", "en": "y"', False), ('"c"', '"d"', False), ('"plain"\n }\n}', '"plain"', False)])
 def test_a_message_candidate_changes_only_the_wording_between_the_same_keys_and_placeholders(tmp_path, old, new, allowed):
