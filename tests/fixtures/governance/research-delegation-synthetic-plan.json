@@ -1,0 +1,58 @@
+{
+  "_note": "SYNTHETIC fixture (#2089). Grants nothing: the check reads authority only from the reviewed delivery-plan.yaml.",
+  "version": 11,
+  "repository": "example/synthetic",
+  "history": {
+    "documented_completed_iterations": []
+  },
+  "iterations": [
+    {
+      "id": "SYNTHETIC-RESEARCH-01",
+      "issue": 1,
+      "milestone": "synthetic",
+      "activation_status": "owner-activated-goal-ready",
+      "depends_on": [],
+      "summary": "Synthetic bounded research program for model-free tests.",
+      "research_delegation": {
+        "schema": "research-delegation/1",
+        "state": "active",
+        "objective": "Reduce a synthetic failure pattern in one versioned text.",
+        "starts_at": "2026-01-01T00:00:00+00:00",
+        "expires_at": "2026-01-08T00:00:00+00:00",
+        "allowed": {
+          "paths": [
+            "src/personal_agent/prompts/",
+            "docs/example.en.md"
+          ],
+          "data_sources": [
+            "public_web",
+            "synthetic_scenarios"
+          ],
+          "effects": [
+            "experiment",
+            "change_proposal"
+          ]
+        },
+        "budget": {
+          "worker_runs": 60,
+          "model_calls": 40,
+          "wall_clock_minutes": 240,
+          "api_usd": 0
+        },
+        "activated_by": {
+          "issue": 1,
+          "date": "2026-01-01",
+          "reason": "Synthetic owner decision used only by model-free tests."
+        }
+      }
+    }
+  ],
+  "milestones": {},
+  "programs": {},
+  "completion_claims": {},
+  "next_goal": {
+    "id": "SYNTHETIC-RESEARCH-01",
+    "status": "active",
+    "action": "Synthetic."
+  }
+}

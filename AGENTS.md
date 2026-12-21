@@ -20,6 +20,7 @@ When two texts disagree, this order decides:
 | Architecture and product invariants | [Still Architecture](docs/personal-agentos-architecture.en.md), including *Product invariants*, and the [contracts by responsibility](docs/README.md#current-contracts-by-responsibility) |
 | Research and evaluation | [Research index](docs/research/README.md), [evals](evals/README.md) |
 | Goal selection | root `delivery-plan.yaml` `next_goal` |
+| Research delegation (proposed, not in force) | [Goal Execution, *Proposed: bounded research delegation*](docs/goal-execution-contract.en.md#proposed-bounded-research-delegation) |
 | Execution status | GitHub Issues, Pull Requests and Checks |
 | Contribution | [Development Governance](docs/development-governance.en.md), [Goal Execution](docs/goal-execution-contract.en.md), [Incremental Delivery](docs/incremental-delivery.en.md) |
 | People, review and release | [GOVERNANCE.md](GOVERNANCE.md), [CONTRIBUTING](.github/CONTRIBUTING.md), [AI contribution and review](docs/governance/ai-contribution-review.en.md), [Release Policy](docs/governance/release-policy.en.md) |
