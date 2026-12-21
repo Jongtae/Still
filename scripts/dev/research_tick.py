@@ -54,7 +54,7 @@ import time
 from typing import Callable
 import xml.etree.ElementTree as ElementTree
 
-from . import research_delegation as delegation
+from . import bounded_run, research_delegation as delegation
 from .delivery import DeliveryError, DeliveryPlan
 
 ROOT = delegation.ROOT
@@ -459,7 +459,8 @@ def _environment(clone):
     env = {key: value for key, value in os.environ.items()
            if not re.search(r'API_?KEY|TOKEN|SECRET|PASSWORD', key, re.I) and not key.startswith('AGENTOS_')}
     return {**env, 'AGENTOS_EVAL_HOME': str(eval_home()), 'PYTHONPATH': os.pathsep.join(
-        (str(clone / 'src'), str(clone / 'evals'), str(clone))), 'PYTHONDONTWRITEBYTECODE': '1'}
+        (str(clone / 'src'), str(clone / 'evals'), str(clone))), 'PYTHONDONTWRITEBYTECODE': '1',
+        bounded_run.RUN_PREFIX + 'TICK': '1'}
 
 
 def _artifact(state, step, number):
@@ -630,6 +631,11 @@ def _collect(setup, state, attempt, *, ended, minutes=None):
     observed = dict(evidence['observed']) if evidence and not evidence['wrong'] else {}
     if step['kind'] == 'twin':
         observed['worker_runs'] = _twin_jobs(artifact)
+    left = _marker(state, attempt).with_suffix('.left')
+    left = set(left.read_text().split()) if left.exists() else set()
+    if left:
+        # Something ran on after the runner had counted, so its count is not the cost.
+        observed.update(worker_runs=None, model_calls=None)
     _settle(attempt, observed, minutes)
     attempt['ended_at'] = setup.now().isoformat()
     text = log.read_text(encoding='utf-8', errors='replace') if log.is_file() else ''
@@ -648,6 +654,9 @@ def _collect(setup, state, attempt, *, ended, minutes=None):
         why = 'evidence does not match: ' + ', '.join(evidence['wrong']) if evidence else 'the runner recorded no result'
         attempt.update(state='failed', reason=ended if ended == 'time_limit' else why)
         state.update(state='blocked', reason=f'{step["id"]}: {attempt["reason"]}')
+    if 'unplaced' in left:
+        # It may still run and spend, so nothing else of this experiment starts until somebody has looked.
+        state.update(state='blocked', reason=f'{step["id"]}: a process that may have come from it outlived it')
     _save(state)
 
 
@@ -704,11 +713,12 @@ def _attempt(setup, state, step, lock):
     marker, begun, ended = _marker(state, attempt), None, None
     checked = time.monotonic()
     here = [sys.executable, str(Path(__file__).with_name('bounded_run.py'))]
-    inner = [*here, '--started', str(marker), str(seconds), '--', *command]
+    left_over = ['--left', str(marker.with_suffix('.left'))]
+    inner = [*here, '--started', str(marker), *left_over, str(seconds), '--', *command]
     longest = min(seconds + QUEUE_SECONDS, max(0.0, left.total_seconds()))
     with (folder / f'attempt-{number}.log').open('w') as log:
         child = subprocess.Popen(
-            [*here, str(longest), '--', *setup.machine_lock, *inner],
+            [*here, *left_over, str(longest), '--', *setup.machine_lock, *inner],
             cwd=clone, env=_environment(clone), stdin=subprocess.PIPE, stdout=log, stderr=subprocess.STDOUT,
             pass_fds=(lock,), start_new_session=True)
         try:
@@ -925,12 +935,12 @@ def _take(setup, scope, state, lock):
 
 def _after(setup, state, attempt, did):
     result = {'did': did, 'step': attempt['step'], 'attempt': attempt['state'], 'notice': None}
-    if attempt['state'] == 'done' and _next(state) is None:
-        return {**result, **_decide(setup, state), 'did': did}
-    if attempt['state'] != 'done':
+    if state['state'] == 'blocked':
+        result.update(reasons=[attempt['reason'] or state['reason']], notice=f'{state["id"]} is blocked: {state["reason"]}')
+    elif attempt['state'] != 'done':
         result['reasons'] = [attempt['reason']]
-        if state['state'] == 'blocked':
-            result['notice'] = f'{state["id"]} is blocked: {state["reason"]}'
+    elif _next(state) is None:
+        return {**result, **_decide(setup, state), 'did': did}
     return result
 
 
