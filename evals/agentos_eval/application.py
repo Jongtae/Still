@@ -8,10 +8,11 @@ judgment comparison; this module also reads that receipt.
 Interface (used by #2092 and #2094)::
 
     result = load_result(path, registration=None)          # arm-compare/1, a loop's final.json, or promotion-record/1
+    candidate, result = read_handoff(path, use=…, minimum=…, escalated=…)   # a research tick's handoff.json
     found = evaluate(candidate, result, ...)               # stage, evidence and one next action; writes nothing
     text = markdown(found)                                 # aggregates only, for the issue or pull request
     record_application(decision, found, implementation=…)  # intake.record_outcome, once per state
-    earlier = earlier_application(finding, digest)         # what those records already established, for evaluate()
+    earlier = earlier_application(finding, digest, ref=…)  # what those records already established, for evaluate()
 
     pull = read_pull(branch)                               # GitHub's own answer, never stored
     receipt = read_installation(checkout, candidate, build=…, evidence_class=…)
@@ -60,7 +61,7 @@ from tempfile import NamedTemporaryFile, TemporaryDirectory, TemporaryFile
 from . import experiment, intake, promotion, revise, revise_loop
 from .arm_compare import text_digest
 from .paths import REPO, SRC, eval_home
-from .report import content_digest
+from .report import content_digest, file_digest
 
 if str(SRC) not in sys.path:
     sys.path.append(str(SRC))
@@ -68,6 +69,8 @@ from personal_agent.attempt_identity import short_digest  # noqa: E402
 from personal_agent.service_control import package_digest, shipped_file  # noqa: E402
 
 SCHEMA = 'application-evidence/1'
+#: The research tick's handoff and the mark it leaves in intake (scripts/dev/research_tick.py, #2092).
+HANDOFF, TICK = 'research-tick-handoff/1', 'research-tick:'
 PACKAGE = 'src/personal_agent'
 PINS_FILE = PACKAGE + '/skill_references.json'
 BUNDLED = PACKAGE + '/bundled_skills/'
@@ -226,6 +229,56 @@ def load_result(path, *, registration=None):
             'registration': experiment.load(registration) if registration is not None else None}
 
 
+def _block(base, text):
+    """``(lines, base text, text)`` of the one block in which two versions of a file differ; no lines for a whole file."""
+    old, new = base.splitlines(keepends=True), text.splitlines(keepends=True)
+    if not old or not new:
+        return None, base, text
+    first = next((n for n, pair in enumerate(zip(old, new)) if pair[0] != pair[1]), min(len(old), len(new)))
+    most = min(len(old), len(new)) - first
+    same = next((n for n in range(most) if old[-1 - n] != new[-1 - n]), most)
+    if first == len(old) - same:        # only added lines: name one that was there, so that the place exists
+        first, same = (first - 1, same) if first else (first, same - 1)
+    return [first + 1, len(old) - same], ''.join(old[first:len(old) - same]), ''.join(new[first:len(new) - same])
+
+
+def read_handoff(path, *, use, minimum, escalated, label=None, depends_on=(), repo=REPO):
+    """``(candidate, result)`` for ``evaluate`` from the ``handoff.json`` of a research tick.
+
+    The caller states what the tick does not know: what shows the use, how many Works an improvement needs, the review
+    class and the named code. ``label`` chooses the text to apply when several were preferred.
+    """
+    path = Path(path).expanduser()
+    record = revise._read_json(path)
+    _need(isinstance(record, dict) and record.get('schema') == HANDOFF, f'Expected {HANDOFF}')
+    for row in record['evidence']:      # a replay's artifact is a folder; the tick alone checked that one
+        artifact = Path(row['artifact'])
+        _need(artifact.is_dir() or artifact.is_file() and file_digest(artifact) == row['digest'],
+              f'The evidence of step {row["step"]} is gone or was changed after the handoff')
+    tested, files, last = record['candidate'], path.parent / 'files', record['evidence'][-1]
+    if 'registration' in tested['digests']:
+        preferred = [name for name, verdict in last['found']['candidates'].items() if verdict == 'preferred']
+        _need(label in preferred if label else len(preferred) == 1, 'Name one preferred text: ' + ', '.join(preferred))
+        label, target = label or preferred[0], tested['paths'][0]
+        text = (files / f'{label}.txt').read_bytes().decode('utf-8')
+        _need(text_digest(text) == tested['digests'][label], 'The text was changed after the handoff')
+        lines, base = revise._read_json(files / f'{label}.json').get('lines'), _content(repo, tested['base'], target) or ''
+        if lines:
+            base = ''.join(base.splitlines(keepends=True)[lines[0] - 1:lines[1]])
+        result = load_result(last['artifact'], registration=files / 'registration.json')
+    else:
+        targets = [name for name in tested['paths'] if not name.startswith('tests/')]
+        _need(len(targets) == 1 and len(tested['commits']) == 1,
+              'Only a change of one file beside its tests has a candidate form')
+        target, result = targets[0], {'schema': HANDOFF, 'record': record}
+        lines, base, text = _block(*(_content(repo, at, target) or '' for at in (tested['base'], tested['commits'][0])))
+    candidate = {'id': record['experiment'], 'path': target, 'lines': lines, 'base_text': base, 'text': text,
+                 'evidence_class': record['evidence_class'], 'ref': TICK + record['experiment'], 'use': use, 'minimum': minimum,
+                 'escalated': escalated, 'depends_on': list(depends_on), **({'label': label} if label else {})}
+    check_candidate(candidate)
+    return candidate, result
+
+
 def _experiment(candidate, result, repo):
     """What the experiment showed: its verdict, the reasons it cannot be applied, and the commit it ran on."""
     record, schema, reasons = result['record'], result['schema'], []
@@ -244,6 +297,18 @@ def _experiment(candidate, result, repo):
             reasons.append(f'the comparison also changed {len(others)} other product files')
         if candidate['evidence_class'] != _PAIRED_CLASSES[record['evidence_class']]:
             reasons.append(f'the record holds {record["evidence_class"]} evidence, not {candidate["evidence_class"]}')
+    elif schema == HANDOFF:
+        source, (head,) = record['candidate']['base'], record['candidate']['commits']
+        verdict, pins, cost = record['verdict'], {}, record['usage']['attempts']
+        same = {'status': 'matched' if {row['commit'] for row in record['evidence']} == {source, head} else 'unknown'}
+        # A deterministic check samples nothing, so it has no held-out claim to make; one replay a side makes none.
+        final = None if any(row['class'] == 'local deterministic' for row in record['evidence']) else False
+        before = _content(repo, source, candidate['path']) or ''
+        if _state(before, candidate, before) != 'base' or \
+                _state(_content(repo, head, candidate['path']), candidate, before) != 'candidate':
+            reasons.append('the checks ran on other texts than this candidate')
+        elif others := _besides(repo, source, head, candidate, before, 'src', 'skills'):
+            reasons.append(f'the tested commit also changed {len(others)} other product files')
     else:
         final_step = schema == revise_loop.FINAL_SCHEMA
         compared = result['comparison'] if final_step else record
@@ -277,7 +342,7 @@ def _experiment(candidate, result, repo):
         reasons.append(f'the verdict is {verdict}')
     if same.get('status') != 'matched':
         reasons.append(f'the arms are {same.get("status")}, not matched')
-    if not final:
+    if final is False:
         reasons.append('it carries no final claim on unseen held-out cases')
     return {'verdict': verdict, 'source': source, 'pins': pins, 'cost': cost, 'reasons': reasons,
             'comparability': same.get('status'), 'final_claim': final}
@@ -596,8 +661,17 @@ def _carried(labels, earlier):
     return [name for name in intake.APPLICATION if name in {*set(labels) - set(OUTCOMES), *use, *outcome}]
 
 
-def earlier_application(finding, candidate_digest, *, store=None):
-    """What intake records already say about this change since the last experiment: ``{'merged', 'labels'}``."""
+def _ticks(entry, ref):
+    """Whether the research tick filed this record, without labels, for the experiment ``ref`` names."""
+    return bool(ref) and ref.startswith(TICK) and not entry.get('application') and \
+        any(row['ref'] == ref for row in entry['evidence'])
+
+
+def earlier_application(finding, candidate_digest, *, store=None, ref=None):
+    """What intake records already say about this change since the last experiment: ``{'merged', 'labels'}``.
+
+    With the candidate's ``ref``, an adoption the research tick filed for it counts too; that one holds no labels.
+    """
     merged, labels = False, []
     for entry in intake.candidate_history(finding, store=store):
         if entry['disposition'] == 'experiment':
@@ -605,6 +679,8 @@ def earlier_application(finding, candidate_digest, *, store=None):
         elif (entry.get('application') or {}).get('candidate') == candidate_digest:
             merged = merged or 'merged' in entry['application']['labels']
             labels = entry['application']['labels']
+        elif entry['disposition'] in ('adopted', 'retire') and _ticks(entry, ref):
+            merged, labels = True, ['merged']
     return {'merged': merged, 'labels': labels}
 
 
@@ -722,11 +798,13 @@ def markdown(found):
 def record_application(decision, found, *, implementation=None, recheck=None, store=None, repo=REPO, now=None):
     """Store how far the candidate got as the outcome of its ``intake`` decision; returns the file.
 
-    A resumed session that finds the same state recorded gets that file back and writes nothing.
+    A resumed session that finds the same state recorded gets that file back and writes nothing. The same holds for a
+    research tick's candidate: until it is merged its record is the tick's own, and a merge is filed once, by
+    ``research_tick adopted`` or here, whichever comes first.
     """
     _need(found.get('schema') == SCHEMA, 'Expected an application-evidence/1')
     finding, latest = decision['finding'], intake.lookup(decision['finding'], store=store)
-    earlier = earlier_application(finding, found['candidate_digest'], store=store)
+    earlier = earlier_application(finding, found['candidate_digest'], store=store, ref=found['ref'])
     labels = _carried(found['labels'], earlier)
     if 'merged' in labels:
         disposition = 'retire' if finding['kind'] == 'workaround' else 'adopted'
@@ -736,6 +814,10 @@ def record_application(decision, found, *, implementation=None, recheck=None, st
         disposition = 'keep'        # wanted, not on the integration branch: nothing to research again
     else:
         disposition = 'rejected' if found['experiment']['verdict'] == 'rejected' else 'defer'
+    if latest and _ticks(latest, found['ref']) and (
+            latest['disposition'] == 'experiment' and 'merged' not in labels or
+            latest['disposition'] == disposition and set(labels) <= {'experiment_accepted', 'merged'}):
+        return intake._store(store) / latest['record']
     application = {'candidate': found['candidate_digest'], 'path': found['path'], 'labels': labels}
     note = (f'{", ".join(labels) or "nothing established"}; next: {found["next"]["action"] or "none"} '
             f'({found["next"]["resume"]})')
@@ -879,8 +961,9 @@ def rollback(candidate, commit, *, source, repo=REPO, revision='origin/main', ef
 
 def main(argv=None):
     parser = argparse.ArgumentParser(prog='agentos_eval.application', description='Application evidence (#2093); no effect')
-    parser.add_argument('candidate', type=Path)
-    parser.add_argument('result', type=Path, help='comparison.json, a loop\'s final/final.json or a promotion record')
+    parser.add_argument('candidate', type=Path, help='for a handoff only use, minimum, escalated, label and depends_on')
+    parser.add_argument('result', type=Path,
+                        help='comparison.json, a loop\'s final/final.json, a promotion record or a tick\'s handoff.json')
     parser.add_argument('--registration', type=Path, help='the registration of an arm-compare/1 comparison')
     parser.add_argument('--evidence', type=Path, help='JSON with evaluate()\'s other arguments; keep it local')
     parser.add_argument('--revision', default='origin/main', help='fetch it first')
@@ -888,8 +971,12 @@ def main(argv=None):
     args = parser.parse_args(argv)
     try:
         extra = revise._read_json(args.evidence) if args.evidence else {}
-        found = evaluate(revise._read_json(args.candidate), load_result(args.result, registration=args.registration),
-                         revision=args.revision, **extra)
+        candidate, handed = revise._read_json(args.candidate), revise._read_json(args.result)
+        if isinstance(handed, dict) and handed.get('schema') == HANDOFF:
+            candidate, result = read_handoff(args.result, **candidate)
+        else:
+            result = load_result(args.result, registration=args.registration)
+        found = evaluate(candidate, result, revision=args.revision, **extra)
     except (OSError, ValueError, KeyError, TypeError) as exc:
         print(f'{type(exc).__name__}: {exc}', file=sys.stderr)
         return 1

@@ -846,9 +846,35 @@ PYTHONPATH=src:evals python -m agentos_eval.application <candidate.json> <compar
 The running code digest covers modules and web files only. Prompts, bundled skills and skill pins are therefore read from the installed files, which must be older than the process start, and a Work counts only for the process that was checked.
 A removed text is shown by the lines around it, never by its absence. Planner and judgment prompts are not in the instructions a Work records, so a change to them needs an event of that step.
 
+For a [research tick](#research-tick-scriptsdevresearch_tickpy-2092) pass its `handoff.json` as the second file; the first then holds only `use`, `minimum`, `escalated` and, when needed, `label` and `depends_on`. A handoff says `preferred` also without a final claim, so this check comes before the pull request. A code change needs one changed file beside its tests and at least one deterministic check; a replay alone carries no final claim. Until the merge the tick's record stands. The merge is filed once, by `research_tick adopted` or by `record_application`, whichever comes first; run `adopted` in both cases, because it closes the experiment.
+
 `record_application` stores the labels in the intake record, so a later session can tell a change that was never installed, one no Work used and one that did not help apart.
 
 **What this does not stop.** A session can write a false receipt or a false `occasion`, `failed` or `other_cause`; those are the reader's judgment. The evidence class of a text comparison is the caller's statement; only a paired record carries its own. `once` protects sessions that use it on one machine. An action that dies while its request is still on the way can be repeated by the next session, unless the target refuses a second one, as GitHub does for a second open pull request of a branch. A whole-code change without a compared text has no candidate form here.
+
+## Research tick (`scripts/dev/research_tick.py`, #2092)
+
+Takes one step of one experiment, checkpoints it and exits: intake, scope check, reservation, one existing runner, its recorded evidence, then an intake outcome or a handoff. It runs only under the [research delegation](../docs/goal-execution-contract.en.md#proposed-bounded-research-delegation), which is **not in force**, so today `run` refuses with `not_adopted` and writes nothing. It has no timer and no model of its own. The experiment file and what each step needs are in the module docstring.
+
+```
+python3 -m scripts.dev.research_tick status
+python3 -m scripts.dev.research_tick plan [<experiment.json>]     # next step, its command and what refuses it; writes nothing
+python3 -m scripts.dev.research_tick run [<experiment.json>]      # exit 0: a step ran; 3: nothing to do, with the reason
+python3 -m scripts.dev.research_tick pause --by owner|session --note <why>
+python3 -m scripts.dev.research_tick resume --by owner|session [--changed <what>] [<experiment>]
+python3 -m scripts.dev.research_tick close <experiment> --note <why>
+python3 -m scripts.dev.research_tick settle <experiment> --worker-runs <n> --note <how it is known>
+python3 -m scripts.dev.research_tick adopted <experiment> --merge <sha> [--retire]
+```
+
+- **A run the owner asks for directly does not go through the tick.** Nothing a session can read locally proves who wrote an authorisation, so there is no option for one. Use the runner itself (`revise arm --registration`, `live_twin replay`), whose own caps apply, and record the outcome with `intake`.
+- **Runners.** Text: `revise arm` and `revise compare` under a registration. Code: `pytest`. Twin: `live_twin replay`, judged by `accept`. Code and twin checks run in pairs, the same check on the base and on the candidate commit. Each runner uses this Python or the evaluation venv, whichever has its module (`inspect_ai`, `pytest`, `time_machine`). A step counts only through what its runner recorded, with matching commit, registration, text and run ledger. Each works in a fresh clone of an exact commit.
+- **Budget.** The worst case of a step is reserved before it starts and shared by every experiment of the program. What the runner recorded replaces it. What was not observed keeps the worst case and is listed as `unobserved`. That includes the sandboxes' own Judgment AI calls, which no record counts. A twin replay is not held to its reserved worker runs, so if they cannot be read back the total is unknown and spending stops until `settle` states a number, never below the reservation. Queueing for the machine lock is not charged.
+- **Live Still first.** A sweep or replay starts only while the last Codex reading, at most a day old, shows less than 80 % of the 5-hour window and 85 % of the weekly one used. A usage limit stops every later run until its reset; an unknown reset waits for `resume --changed`. Only Codex subscription routes run; an API-billed option is refused.
+- **Interruption.** One tick owns a candidate through a file lock that its runner also holds. If the tick dies, a supervisor (`bounded_run.py`) stops the runner and everything it started. The next tick reads what the runner recorded before it repeats anything. A step cut off twice, or one that failed, waits for `resume --changed`.
+- **Quiet.** `notice` is set only for a verdict or a new blocker. The tick notifies nobody.
+
+**What this does not stop.** The checkpoints and `$AGENTOS_EVAL_HOME` are local: someone who can write them, or who points the variable elsewhere, can forget spent budget. `--by owner` is a statement, not proof. Runs and proposer calls made outside the tick are not counted. The reading of Codex use is taken before a run, not during it. If the supervisor itself is killed, its runner can go on. Not supported: `revise loop` and `final`, world sweeps, Claude workers and any API spending.
 
 ## Task coverage map
 

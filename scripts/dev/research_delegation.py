@@ -31,6 +31,7 @@ PROTECTED = (
     'docs/goal-execution-contract.en.md', 'docs/incremental-delivery.en.md', 'docs/governance/',
     'schemas/dev/', 'scripts/dev/', 'scripts/ci/', '.github/', '.githooks/', '.agents/', '.claude/',
     '.cursor/', '.windsurf/', '.windsurfrules', 'tests/test_research_delegation_2089.py',
+    'tests/test_research_tick_2092.py',
     'tests/fixtures/governance/',
     'evals/', 'src/personal_agent/arm_verdict.py',
 )

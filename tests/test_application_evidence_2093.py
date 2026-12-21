@@ -13,6 +13,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / 'evals'), str(ROOT / 'tests'), str(ROOT)]
 import test_eval_promotion as pairs  # noqa: E402
 import test_evaluation_integrity_2091 as integrity  # noqa: E402
+import test_research_tick_2092 as ticks  # noqa: E402
 from agentos_eval import application as app, experiment, intake, promotion, revise_loop  # noqa: E402
 from agentos_eval.arm_compare import text_digest  # noqa: E402
 from personal_agent.attempt_identity import short_digest  # noqa: E402
@@ -20,6 +21,7 @@ from personal_agent.quickstart_store import QuickStore  # noqa: E402
 
 git, loops, arms = integrity.loops.git, integrity.loops, integrity.arms
 home, loop_repo, paired_inputs = loops.home, loops.repo, pairs.inputs
+template, tick_bench = ticks.template, ticks.bench
 PROMPT, CODE, SKILL = 'src/personal_agent/prompts/check.md', 'src/personal_agent/core.py', 'skills/method/SKILL.md'
 BASE, BETTER = 'Stop before the check.\n', 'Check the result first.\n'
 HEAD = '# One\ntwo\nthree\nfour\nfive\n'
@@ -885,3 +887,128 @@ def test_a_later_look_keeps_what_was_seen_and_a_recurrence_wins(now, before, out
     earlier = {'merged': True, 'labels': ['merged', 'installed', 'used', before]}
     assert app._carried(['merged', 'installed', now], earlier) == ['merged', 'installed', 'used', outcome]
     assert app._carried([], earlier) == []      # nothing is in use any more
+
+
+# --- the research tick's handoff (#2092) -----------------------------------------------------------------
+
+HELD_OUT = 'watch-promise3-second-check-tram'
+CHOICES = {'use': {'kind': 'instructions'}, 'minimum': 2, 'escalated': False}
+
+
+def handed_over(bench, spec):
+    assert ticks.finish(bench, bench.write(spec))[-1]['verdict'] == 'preferred'
+    path = Path(bench.state()['handoff'])
+    return path, *app.read_handoff(path, repo=bench.repo, **CHOICES)
+
+
+@pytest.fixture
+def unseen(tick_bench, monkeypatch):
+    """The tick's bench with a held-out case; its own text experiment looks at a dev case only."""
+    task = tick_bench.repo / 'evals/agentos_eval/task.py'
+    task.write_text(task.read_text().replace("'split': 'dev'", "'split': 'heldout'"))
+    git(tick_bench.repo, 'commit', '-qam', 'a held-out case')
+    tick_bench.base = git(tick_bench.repo, 'rev-parse', 'HEAD').strip()
+    case, register = HELD_OUT, experiment.register
+    monkeypatch.setattr(ticks, 'CASE', case)
+    monkeypatch.setattr(ticks, 'SWEEP', ['--worker', 'codex', '--scenarios', case, '--epochs', '3'])
+    monkeypatch.setattr(experiment, 'register', lambda plan, **options: register({**plan, 'splits': ['heldout']}, **options))
+    return tick_bench
+
+
+def merge(bench, path, text):
+    (bench.repo / path).write_text(text)
+    git(bench.repo, 'commit', '-qam', 'merge')
+    return git(bench.repo, 'rev-parse', 'HEAD').strip()
+
+
+def looked(bench, candidate, result, finding):
+    earlier = app.earlier_application(finding, text_digest(candidate['text']), ref=candidate['ref'])
+    return app.evaluate(candidate, result, repo=bench.repo, revision='main', authority=ALL, earlier=earlier)
+
+
+def record(bench, found, finding):
+    return app.record_application(intake.evaluate(finding, repo=bench.repo), found, implementation='N/A', repo=bench.repo)
+
+
+@pytest.mark.parametrize('first', ['tick', 'application'])
+@pytest.mark.parametrize('kind', ['text', 'code'])
+def test_a_ticks_handoff_is_read_and_its_merge_is_filed_once(unseen, kind, first):
+    bench = unseen
+    spec = bench.text() if kind == 'text' else bench.code(bench.commit())
+    path, candidate, result = handed_over(bench, spec)
+    finding, target = spec['finding'], spec['paths'][0]
+    assert (candidate['path'], candidate['base_text'], candidate['text']) == (target, ticks.BASE, ticks.BETTER)
+    found = looked(bench, candidate, result, finding)
+    assert found['labels'] == ['experiment_accepted', 'integration_pending'], found['experiment']['reasons']
+    assert found['next']['action'] == 'open_pull_request'
+    # Before the merge the tick's own record stands, or `adopted` would refuse later.
+    count = lambda: len(intake.candidate_history(finding))  # noqa: E731
+    assert record(bench, found, finding).name == bench.state()['record'] and count() == 1
+    merged = merge(bench, target, ticks.BETTER)
+    found, ident = looked(bench, candidate, result, finding), bench.state()['id']
+    assert found['labels'] == ['experiment_accepted', 'merged']
+    steps = [lambda: ticks.rt.adopted(bench.setup(), ident, merged), lambda: record(bench, found, finding)]
+    for step in steps if first == 'tick' else reversed(steps):
+        step()
+    assert count() == 2 and intake.lookup(finding)['disposition'] == 'adopted' and bench.state()['state'] == 'closed'
+    assert record(bench, found, finding).name == intake.lookup(finding)['record'] and count() == 2
+    # Either way a later revert is seen as one.
+    merge(bench, target, ticks.BASE)
+    found = looked(bench, candidate, result, finding)
+    assert 'it was applied before and has left the integration branch' in found['stale']
+    record(bench, found, finding)
+    assert intake.lookup(finding)['disposition'] == 'rejected' and count() == 3
+
+
+def test_a_later_stage_is_added_to_the_adoption_the_tick_filed(unseen):
+    bench = unseen
+    spec = bench.text()
+    _, candidate, result = handed_over(bench, spec)
+    merged = merge(bench, ticks.TARGET, ticks.BETTER)
+    ticks.rt.adopted(bench.setup(), bench.state()['id'], merged)
+    found = looked(bench, candidate, result, spec['finding'])
+    record(bench, {**found, 'labels': [*found['labels'], 'installed', 'not_observed']}, spec['finding'])
+    latest = intake.lookup(spec['finding'])
+    assert latest['disposition'] == 'adopted' and latest['application']['labels'][-2:] == ['installed', 'not_observed']
+
+
+def test_a_handoff_is_read_from_the_command_line_and_not_after_its_evidence_changed(unseen, monkeypatch, capsys):
+    bench = unseen
+    path, candidate, result = handed_over(bench, bench.text())
+    choices = bench.write(CHOICES, 'choices.json')
+    for name in ('read_handoff', 'evaluate'):
+        monkeypatch.setitem(getattr(app, name).__kwdefaults__, 'repo', bench.repo)
+    assert app.main([str(choices), str(path), '--revision', 'main', '--json']) == 0
+    assert json.loads(capsys.readouterr().out)['labels'] == ['experiment_accepted', 'integration_pending']
+    text = path.parent / 'files/general.txt'
+    text.write_text('Another text.\n')
+    with pytest.raises(ValueError, match='changed after the handoff'):
+        app.read_handoff(path, repo=bench.repo, **CHOICES)
+    text.write_text(ticks.BETTER)
+    with open(json.loads(path.read_text())['evidence'][-1]['artifact'], 'a') as artifact:
+        artifact.write(' ')
+    with pytest.raises(ValueError, match='compare is gone or was changed'):
+        app.read_handoff(path, repo=bench.repo, **CHOICES)
+
+
+@pytest.mark.parametrize('kind', ['dev text', 'replay'])
+def test_a_preferred_handoff_without_a_final_claim_goes_no_further(tick_bench, kind):
+    spec = tick_bench.text() if kind == 'dev text' else tick_bench.twin(tick_bench.commit())
+    _, candidate, result = handed_over(tick_bench, spec)
+    found = app.evaluate(candidate, result, repo=tick_bench.repo, revision='main', authority=ALL)
+    assert found['labels'] == [] and found['experiment']['reasons'] == ['it carries no final claim on unseen held-out cases']
+
+
+@pytest.mark.parametrize('base, text, expected', [
+    ('a\nb\nc\n', 'a\nX\nc\n', ([2, 2], 'b\n', 'X\n')),
+    ('a\nc\n', 'a\nb\nc\n', ([1, 1], 'a\n', 'a\nb\n')),
+    ('b\n', 'a\nb\n', ([1, 1], 'b\n', 'a\nb\n')),
+    ('a\nb\nc\n', 'a\nc\n', ([2, 2], 'b\n', '')),
+    ('a\na\n', 'a\n', ([2, 2], 'a\n', '')),
+    ('', 'a\n', (None, '', 'a\n')), ('a\n', '', (None, 'a\n', ''))])
+def test_a_tested_commit_is_reduced_to_the_block_it_changed(base, text, expected):
+    lines, old, new = app._block(base, text)
+    assert (lines, old, new) == expected
+    if lines:
+        rows = base.splitlines(keepends=True)
+        assert ''.join(rows[:lines[0] - 1]) + new + ''.join(rows[lines[1]:]) == text
