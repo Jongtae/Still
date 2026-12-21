@@ -54,7 +54,7 @@ This delegation is not authority for automatic installation, permission escalati
 
 ## Proposed: bounded research delegation
 
-> **Status: proposed, not in force** (#2089, program [#2088](https://github.com/Jongtae/Still/issues/2088)). The owner has not adopted it. Until then C13, the enumerated-substep rule above and the on-demand eval policy ([evals](../evals/README.md)) apply unchanged, and no session may choose its own research candidate. This section is the only home of these semantics; skills, adapters and tools link here.
+> **Status: proposed, not in force** (#2089, program #2088). The owner has not adopted it. Until then C13, the enumerated-substep rule above and the on-demand eval policy ([evals](../evals/README.md)) apply unchanged, and no session may choose its own research candidate. This section is the only home of these semantics; skills, adapters and tools link here.
 
 **What it would change.** C13 lets a session run only a goal or enumerated substep the owner activated. For research, the next candidate is not known in advance. Under this proposal the owner activates one bounded program, and the session may choose research candidates inside it without asking again for each experiment. C13 still holds: the program is what the owner activates, a finished program selects no successor, and anything outside the record is not authorised.
 
