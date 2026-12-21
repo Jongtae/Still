@@ -838,7 +838,7 @@ PYTHONPATH=src:evals python -m agentos_eval.application <candidate.json> <compar
 | `integration_pending` | accepted, the tested base text is still on the integration branch, and no named condition changed |
 | `merged` | the integration branch holds the text at its place |
 | `installed` | the running code digest and the installed files are one revision that holds the text; for a root `skills/` change, the skill pin of that revision |
-| `used` | a Work's own record: the exact skill digest it loaded, the revised text in the instructions it was sent, the offered tool's digest, or an event of the changed code path |
+| `used` | a Work's own record: the exact skill digest it loaded (or read, for another file of the skill), the revised text in the instructions it was sent, the offered tool's digest, or an event of the changed code path |
 | `observed_improvement` | the number of Works fixed beforehand met the original situation while using the change, none failed, no guard failed, and nothing else installed with it can explain it |
 | `observed_recurrence` | the original failure in a Work that used the change |
 | `not_observed`, `uncertain_attribution` | no such Work; or a mixed, unknown or too small outcome |
