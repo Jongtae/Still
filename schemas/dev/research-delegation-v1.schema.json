@@ -1,0 +1,233 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Bounded research delegation (development process)",
+  "description": "Machine-readable form of the PROPOSED delegation in docs/goal-execution-contract.en.md#proposed-bounded-research-delegation. Not a Still runtime Grant. A valid record grants nothing by itself.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "state",
+    "objective",
+    "starts_at",
+    "expires_at",
+    "allowed",
+    "budget"
+  ],
+  "properties": {
+    "schema": {
+      "const": "research-delegation/1"
+    },
+    "state": {
+      "enum": [
+        "proposed",
+        "active",
+        "paused",
+        "revoked"
+      ]
+    },
+    "objective": {
+      "type": "string",
+      "pattern": "\\S"
+    },
+    "ends_when": {
+      "type": "string",
+      "pattern": "\\S",
+      "description": "Optional earlier end, judged by the session; expires_at always applies."
+    },
+    "starts_at": {
+      "type": "string",
+      "format": "date-time",
+      "description": "RFC 3339 with an explicit offset."
+    },
+    "expires_at": {
+      "type": "string",
+      "format": "date-time",
+      "description": "RFC 3339 with an explicit offset."
+    },
+    "allowed": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "paths",
+        "data_sources",
+        "effects"
+      ],
+      "properties": {
+        "paths": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "pattern": "\\S"
+          },
+          "description": "Repository-relative files, or directories ending in '/', that a candidate may change. No globs."
+        },
+        "data_sources": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "pattern": "\\S"
+          },
+          "description": "Names of the sources an experiment may read; compared exactly."
+        },
+        "effects": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "enum": [
+              "experiment",
+              "change_proposal"
+            ]
+          },
+          "description": "experiment: sandboxed runs and local records. change_proposal: issue, branch and pull request. Merge, installation, restart and live observation cannot be delegated here."
+        }
+      }
+    },
+    "budget": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "worker_runs",
+        "model_calls",
+        "wall_clock_minutes",
+        "api_usd"
+      ],
+      "description": "Totals for the whole delegation, set-up, retries and judging included. Zero means none is authorised.",
+      "properties": {
+        "worker_runs": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "model_calls": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Proposer, judge and other direct model calls."
+        },
+        "wall_clock_minutes": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "api_usd": {
+          "type": "number",
+          "minimum": 0
+        }
+      }
+    },
+    "activated_by": {
+      "$ref": "#/$defs/owner_record"
+    },
+    "paused_by": {
+      "$ref": "#/$defs/owner_record"
+    },
+    "revoked_by": {
+      "$ref": "#/$defs/owner_record"
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "state": {
+            "const": "active"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "activated_by"
+        ]
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "state": {
+            "const": "paused"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "activated_by",
+          "paused_by"
+        ]
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "state": {
+            "const": "revoked"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "revoked_by"
+        ]
+      }
+    },
+    {
+      "if": {
+        "required": [
+          "revoked_by"
+        ]
+      },
+      "then": {
+        "properties": {
+          "state": {
+            "const": "revoked"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "required": [
+          "paused_by"
+        ]
+      },
+      "then": {
+        "properties": {
+          "state": {
+            "enum": [
+              "paused",
+              "revoked"
+            ]
+          }
+        }
+      }
+    }
+  ],
+  "$defs": {
+    "owner_record": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "issue",
+        "date",
+        "reason"
+      ],
+      "properties": {
+        "issue": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "date": {
+          "type": "string",
+          "format": "date",
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+        },
+        "reason": {
+          "type": "string",
+          "minLength": 24
+        }
+      },
+      "description": "The owner's decision: the issue that records it, its date and what was decided."
+    }
+  }
+}

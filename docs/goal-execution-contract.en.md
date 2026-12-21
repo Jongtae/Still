@@ -52,6 +52,53 @@ For a cycle explicitly delegated by the owner, the Agent does not wait for owner
 
 This delegation is not authority for automatic installation, permission escalation, or an operating-mode transition. The Agent may create an issue and `<type>/<issue>-<slug>` branch only for an already enumerated, dependency-satisfied substep of the active top-level goal. It must not select an unlisted successor, start a new feature, or reactivate a reserved proposal. It must stop before credential or OAuth configuration, a new external connection/endpoint, permission or scope expansion, a consequential external action, expansion of a personal-data boundary, a security/governance boundary change, or Master Plan cycle completion unless that exact action is explicitly authorized in the active goal-ready record. If a next selection would be needed, it reports candidates and evidence instead of starting implementation.
 
+## Proposed: bounded research delegation
+
+> **Status: proposed, not in force** (#2089, program #2088). The owner has not adopted it. Until then C13, the enumerated-substep rule above and the on-demand eval policy ([evals](../evals/README.md)) apply unchanged, and no session may choose its own research candidate. This section is the only home of these semantics; skills, adapters and tools link here.
+
+**What it would change.** C13 lets a session run only a goal or enumerated substep the owner activated. For research, the next candidate is not known in advance. Under this proposal the owner activates one bounded program, and the session may choose research candidates inside it without asking again for each experiment. C13 still holds: the program is what the owner activates, a finished program selects no successor, and anything outside the record is not authorised.
+
+**The record.** A `research_delegation` object on the selected iteration in root `delivery-plan.yaml`, in the form of [`research-delegation-v1.schema.json`](../schemas/dev/research-delegation-v1.schema.json):
+
+| Field | Meaning |
+| --- | --- |
+| `objective` | The one owner outcome the candidates serve. |
+| `allowed.paths` | Files or directories a candidate may change. |
+| `allowed.data_sources` | Named sources an experiment may read. Owner replay data is included only when named, and stays on the owner's machine. |
+| `allowed.effects` | `experiment` (sandboxed runs, local records) and, when listed, `change_proposal` (issue, branch, pull request). Nothing else can be delegated here. |
+| `budget` | Totals for the whole program: worker runs, other model calls, wall-clock minutes and API dollars. Set-up, screening, retries and judging count. Zero means none; unknown use is not zero. |
+| `starts_at`, `expires_at`, `ends_when` | The start, the fixed end, and an optional earlier end condition. |
+| `state` | `proposed`, `active`, `paused` or `revoked`, with the owner decision (`activated_by`, `paused_by`, `revoked_by`: issue, date, reason). |
+
+**Activation takes two owner decisions, in order.**
+
+1. *Adoption.* The owner adopts this section. One pull request marks it in force and turns on `IN_FORCE` in the check. It changes durable authority, so it takes the escalated review and the owner merges it.
+2. *A program.* The owner names an objective, scope, budget and end. The plan records them on a goal-ready iteration that `next_goal` selects with status `active`.
+
+An issue, a merged proposal, a research result, a synthetic fixture, an installed hook or an existing timer activates nothing.
+
+**Five separate authorities.** Having one never implies another.
+
+| Authority | Decided by |
+| --- | --- |
+| Implementing a change | A direct owner request or the active goal ([AGENTS](../AGENTS.md#before-you-start)) |
+| Running research and spending its call budget | A direct owner request or the active goal, for the runs it covers; or, once in force, this record |
+| Merging | [GOVERNANCE](../GOVERNANCE.md#decision-rights): required CI, and the owner for an escalated change |
+| Installing, or restarting the live Still | The owner's own permission for that step. A merge, a verdict or a research record is not that permission |
+| Observing live behavior | Allowed use of the running product, reported in its own evidence class (C6) |
+
+A missing later authority does not hold back an earlier one. Finish the safe work and hand over the rest. Inside an active record there is no extra approval per experiment.
+
+**Pause, revoke, expire.** The owner's word stops new steps at once, in whatever form it arrives; the plan record follows. A session may stop or narrow its own work, but only the owner resumes, widens or extends it. Expiry needs no action. After any of the three, start no new run, let nothing consequential continue, keep the evidence and write the handoff. Without an active record and remaining budget, no experiment runs on this delegation; a run the owner asks for directly is unaffected.
+
+**Trying again.** An attempt is identified by its cause, the source revision, the digests of the code or text it depends on, and the model, tool and evaluator versions. An attempt that was rejected or deferred may be repeated only when one of these changed and could change the result; the new attempt names which. An unrelated commit, the passage of time or a new session is not a changed condition.
+
+**Handoff.** When a step needs authority the record does not give, stop at that step and leave: the candidate and its digests, the evidence and its class, the budget used and left, the exact missing authority, who gives it, and one resume action. Use the [handoff receipt](incremental-delivery.en.md#required-handoff-receipt); do not open another status record.
+
+**Changing the method itself.** A candidate never changes the rules that judge it: this section, its own record or budget, the evaluator, tolerances, held-out cases or a bar already fixed. A better protocol or evaluator is a separate reviewed change with its own version and evidence. It applies to experiments registered after it merges, and earlier verdicts stay as recorded (C12).
+
+**The check.** [`scripts/dev/research_delegation.py`](../scripts/dev/research_delegation.py) answers whether one step is inside the record, without a model: `python3 -m scripts.dev.research_delegation <request.json>`. Once in force it fetches `main` from `origin` and reads the plan there, not from a working copy, so a merged pause or revocation counts at the next step. It refuses everything while this section is not in force. If the fetch fails, the answer is a refusal. It cannot tell whether a recorded owner decision is genuine, and it stops only the tools that call it. Review of the plan change covers the first; a tool that runs experiments must call it from a reviewed checkout before each consequential step.
+
 ## Delegation and escalated review
 
 The active issue records model-routed delegation only where it makes work independently reviewable. Roles are named by job (primary worker, exploration/document inspection, bounded implementation), not by model brand; the model for each is chosen per issue. When a material security/authority boundary triggers escalated review, that review is the Codex review of the exact final head (Development Constitution, *Escalated review*). A requested model is not a claim that it was available. The record distinguishes requested, accepted, and observed settings and assigns files so two implementers do not edit the same file concurrently.
