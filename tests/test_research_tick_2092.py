@@ -1004,6 +1004,60 @@ def test_capacity_is_kept_for_the_live_still(bench):
     assert len(bench.calls) == 1
 
 
+APP_SERVER = """
+import json, sys, time
+for line in sys.stdin:
+    asked = json.loads(line)
+    if asked['method'] == 'initialize':
+        print(json.dumps({'method': 'configWarning', 'params': {}}), flush=True)
+        print(json.dumps({'id': asked['id'], 'result': {}}), flush=True)
+    if asked['method'] == 'account/rateLimits/read':
+        %s
+"""
+
+
+@pytest.mark.parametrize('answer, reasons', [
+    # One weekly window, as on this machine, and two windows, as on other plans.
+    ({'primary': (10080, 40)}, []), ({'primary': (10080, 85)}, ['live_reserve_10080_minutes']),
+    ({'primary': (300, 10), 'secondary': (10080, 20)}, []), ({'primary': (300, 81), 'secondary': (10080, 20)}, ['live_reserve_300_minutes']),
+    ({'primary': (300, 10), 'secondary': (10080, 99)}, ['live_reserve_10080_minutes']),
+    # A limit the provider names holds at any percentage, also after the time it would reset.
+    *[({'primary': (10080, 1), **said}, ['live_reserve_10080_minutes']) for said in (
+        {'rateLimitReachedType': 'workspace_member_usage_limit_reached'}, {'spendControlReached': True}, {'ordinaryUsageAllowed': False})],
+    # Nothing readable is not free capacity: signed out, an older CLI, a silent or a broken one, a renamed field.
+    ('error', ['capacity_unknown']), ('silent', ['capacity_unknown']), ('closed', ['capacity_unknown']),
+    ('far', ['capacity_unknown']), ('wrapped', ['capacity_unknown']),
+    ('garbled', ['capacity_unknown']), ('renamed', ['capacity_unknown']), ('no window', ['capacity_unknown'])])
+def test_the_account_is_asked_for_its_use_now(tmp_path, monkeypatch, answer, reasons):
+    """#2094: a session file told of another day; a live Still that writes none left the tick without a reading."""
+    monkeypatch.setenv('AGENTOS_EVAL_HOME', str(tmp_path))
+    if isinstance(answer, dict):
+        limits = {name: {'usedPercent': said[1], 'windowDurationMins': said[0], 'resetsAt': int(time.time()) + 9000}
+                  if isinstance(said, tuple) else said for name, said in answer.items()}
+        if len(answer) == 2 and 'primary' in answer and 'secondary' not in answer:
+            limits['primary']['resetsAt'] = 1
+    else:
+        limits = {'renamed': {'primary': {'used': 1}}, 'far': {'primary': {'usedPercent': 1, 'resetsAt': 10 ** 20}}}.get(answer, {})
+    allowed = limits.pop('ordinaryUsageAllowed', True)
+    reply = {'error': "print(json.dumps({'id': 2, 'error': {'code': -32601}}), flush=True)", 'silent': 'time.sleep(60)',
+             'closed': 'sys.exit(1)', 'garbled': "print('{', flush=True)",
+             'wrapped': "import subprocess; subprocess.run([sys.executable, '-c', 'import time; time.sleep(30)'])"}.get(
+                 str(answer), f"print(json.dumps({{'id': 2, 'result': {{'rateLimits': {limits!r}, 'ordinaryUsageAllowed': {allowed}}}}}), flush=True)")
+    server = tmp_path / 'server.py'
+    server.write_text(APP_SERVER % reply)
+    begun = time.monotonic()
+    meter = rt._codex_meter((sys.executable, str(server)), seconds=2)
+    assert time.monotonic() - begun < 15        # also when the process that holds the pipe is a child of the command
+    found = []
+    try:
+        rt._capacity(rt.Setup(repo=ROOT, in_force=delegation.IN_FORCE, main=None, now=lambda: datetime.now(timezone.utc),
+                              meter=lambda: meter, python=None))
+    except rt.Refused as exc:
+        found = exc.reasons
+    assert found == reasons
+    assert rt._codex_meter((str(tmp_path / 'missing'),)) is None
+
+
 def test_an_unchanged_failure_is_not_retried(bench):
     path = bench.write(bench.text())
     bench.mode('lie')

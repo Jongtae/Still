@@ -35,21 +35,22 @@ The base is the reviewed commit the tick ran from when it selected the experimen
 clone of an exact commit. State is one JSON checkpoint per experiment under ``$AGENTOS_EVAL_HOME/research-ticks/``.
 """
 import argparse
-from contextlib import closing, contextmanager
+from contextlib import closing, contextmanager, suppress
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 import fcntl
-import importlib.util
 import json
 import math
 import os
 from pathlib import Path
 import re
 import shutil
+import signal
 import sqlite3
 import subprocess
 import sys
 from tempfile import NamedTemporaryFile, TemporaryDirectory
+import threading
 import time
 from typing import Callable
 import xml.etree.ElementTree as ElementTree
@@ -86,7 +87,7 @@ SWEEP_FLAGS = {'--worker', '--worker-model', '--worker-effort', '--engine-transp
                '--scenarios', '--judge', '--judge-seed', '--max-judge-calls', '--turn-timeout', '--judgment-timeout'}
 #: Percent of each Codex plan window left to the live Still, by window length in minutes (the lane rule: 80 % and 85 %).
 LIVE_RESERVE = {300: 20, 10080: 15}
-METER_MAX_AGE = timedelta(days=1)
+METER_MAX_AGE = timedelta(minutes=5)
 RECHECK_SECONDS = 300
 #: A step cut off by a crash runs again once by itself; after that somebody has to say what changed.
 MAX_CRASHES = 2
@@ -1226,26 +1227,50 @@ def _reviewed_main():
     return text, _git(ROOT, 'rev-parse', 'FETCH_HEAD')
 
 
-def _codex_meter():
-    """The account-wide reading the parallel-lanes skill already takes from Codex's own session files."""
-    source = MACHINE / 'codex_usage.py'
-    if not source.is_file():
-        return None
-    module_spec = importlib.util.spec_from_file_location('codex_usage', source)
-    module = importlib.util.module_from_spec(module_spec)
-    module_spec.loader.exec_module(module)
-    limits, read_at = module.latest_snapshot()
-    if not limits:
+def _codex_meter(command=('codex', 'app-server'), seconds=30):
+    """The account's use now, asked of the official CLI without a model call; ``None`` when it does not answer."""
+    try:
+        process = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True,
+                                   start_new_session=True)
+    except OSError:
         return None
 
-    def moment(value):
-        return datetime.fromtimestamp(value, timezone.utc) if value else None
-    windows = [limits[key] for key in ('primary', 'secondary') if limits.get(key)]
-    if any(type(window.get('used_percent')) not in (int, float) for window in windows):
+    def end():
+        with suppress(ProcessLookupError, PermissionError):
+            os.killpg(process.pid, signal.SIGKILL)      # the CLI may be a wrapper around the process that answers
+    watchdog = threading.Timer(seconds, end)
+    watchdog.start()
+    try:
+        def ask(ident, method, params):
+            process.stdin.write(json.dumps({'id': ident, 'method': method, 'params': params}) + '\n')
+            process.stdin.flush()
+            for line in process.stdout:     # notifications come between the answers
+                answer = json.loads(line)
+                if answer.get('id') == ident:
+                    return answer['result']
+            raise ValueError('no answer')
+        ask(1, 'initialize', {'clientInfo': {'name': 'still_research_tick', 'version': '1'}})
+        process.stdin.write('{"method": "initialized"}\n')
+        account = ask(2, 'account/rateLimits/read', None)
+        limits = account['rateLimits']
+        # The provider's own word that a limit holds counts before any percentage or reset time.
+        held = account.get('ordinaryUsageAllowed') is False or limits.get('rateLimitReachedType') or limits.get('spendControlReached')
+        windows = [limits[key] for key in ('primary', 'secondary') if limits.get(key)]
+        if any(type(window['usedPercent']) not in (int, float) for window in windows):
+            return None
+        return {'read_at': datetime.now(timezone.utc), 'windows': [
+            {'minutes': window.get('windowDurationMins'), 'used_percent': 100 if held else window['usedPercent'],
+             'resets_at': datetime.fromtimestamp(window['resetsAt'], timezone.utc) if window.get('resetsAt') and not held else None}
+            for window in windows]}
+    except (ArithmeticError, OSError, ValueError, KeyError, TypeError, AttributeError):
         return None
-    return {'read_at': moment(read_at), 'windows': [
-        {'minutes': window.get('window_minutes'), 'used_percent': window['used_percent'],
-         'resets_at': moment(window.get('resets_at'))} for window in windows]}
+    finally:
+        watchdog.cancel()
+        end()
+        process.wait()
+        process.stdout.close()
+        with suppress(OSError):
+            process.stdin.close()
 
 
 def real_setup():
