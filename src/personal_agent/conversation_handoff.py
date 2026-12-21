@@ -1709,7 +1709,11 @@ class ConversationJudgments:
                                                          'owner_rules': owner_rules or 'none',
                                                          'proposed_change': change},
                                 # #968: Still writes the whole change; none of it may be cut from the judgment.
-                                uncut=('owner_message', 'recent_conversation', 'proposed_change'), work_id=work_id,
+                                # #2085: nor the rules it is compared with, which the line's own limits bound
+                                # (``MAX_RULES`` rules with their owner words); a long rule set overflowed the
+                                # generic bound, was refused before any call and read as the owner not asking.
+                                uncut=('owner_message', 'recent_conversation', 'owner_rules', 'proposed_change'),
+                                work_id=work_id,
                                 host=True)
         decision = self.engine.judge(context, LINE_DIRECTION_PROPOSITION if directed else LINE_CHANGE_PROPOSITION)
         verdict = self.policy.binary(decision)
