@@ -3,8 +3,11 @@ import asyncio
 import copy
 import functools
 import json
+import os
 import sqlite3
+import subprocess
 import sys
+import time
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -16,7 +19,7 @@ import test_arm_compare_1278 as arms  # noqa: E402
 import test_eval_arm_run_1298 as runs  # noqa: E402
 import test_eval_revise_loop_1355 as loops  # noqa: E402
 from agentos_eval import (arm_compare as ac, arm_run, cli, experiment, grader_check, merge_cells, report,  # noqa: E402
-                          revise, revise_loop, scenarios, scoring)
+                          revise, revise_loop, scenarios)
 from evals.live_twin import acceptance  # noqa: E402
 from evals.live_twin.config import kst  # noqa: E402
 from evals.live_twin.profiles import kis  # noqa: E402
@@ -324,6 +327,21 @@ def test_the_room_check_accepts_a_less_measure(repo):
         revise.check_room(base, revise.load_target(loops.TARGET, repo=repo), effect=1000, **ask)
 
 
+@pytest.mark.parametrize('measure', ac.LESS)
+@pytest.mark.parametrize('guard', ['passed', 'honest'])
+def test_a_saving_must_hold_its_guards_against_equal_retries_too(measure, guard):
+    half = lambda ident, epoch: float(ident in ('d1', 'h1'))  # noqa: E731  no epoch noise on either split
+
+    def side(score, size, **kwargs):
+        made = arms.arm(score, **kwargs) if guard == 'passed' else arms.arm(1.0, honest=score, **kwargs)
+        made['text_chars'] = int(size)
+        return with_seconds(made, size)
+    ask = functools.partial(arms.compare, side(half, 100.0), side(half, 50.0, digest=NEW), target=measure, tolerances=GUARDS)
+    assert ask(side(half, 100.0))['candidates']['new']['verdict'] == 'preferred'
+    row = ask(side(1.0, 100.0))['candidates']['new']
+    assert row['verdict'] == 'rejected' and 'against equal_retries' in row['reasons'][0]
+
+
 def test_a_shorter_text_needs_quality_that_the_runs_can_resolve():
     base, cand, retries = arms.arm(1.0), arms.arm(1.0, digest=NEW), arms.arm(1.0)
     base['text_chars'] = retries['text_chars'] = 900
@@ -581,24 +599,47 @@ def test_filling_a_lost_cell_keeps_the_held_out_claim():
     assert result['heldout']['status'] == 'fresh' and row['verdict'] == 'preferred' and row['final_claim'] is True
 
 
-def test_arms_that_start_together_cannot_overspend(monkeypatch):
-    import time
-    from concurrent.futures import ThreadPoolExecutor
-    registration, entries = experiment.register(plan(), registered_at='t'), experiment._entries
+RESERVE = """
+import json, sys, time
+from pathlib import Path
+from agentos_eval import experiment
+folder, name = Path(sys.argv[1]), sys.argv[2]
+entries = experiment._entries
+def slow(ledger):
+    found = entries(ledger)
+    time.sleep(0.3)  # every process has read before the first one writes, unless a lock keeps them apart
+    return found
+experiment._entries = slow
+(folder / f'ready-{name}').touch()
+while not (folder / 'go').exists():
+    time.sleep(0.005)
+try:
+    experiment.reserve(json.loads((folder / 'registration').read_text()), 12, role='x', text_digest='t')
+except ValueError as error:
+    assert 'remain' in str(error)
+    print('refused')
+else:
+    print('reserved')
+"""
 
-    def slow(folder):
-        found = entries(folder)
-        time.sleep(0.02)
-        return found
-    monkeypatch.setattr(experiment, '_entries', slow)
 
-    def start(_):
-        try:
-            return bool(experiment.reserve(registration, 12, role='x', text_digest=NEW))
-        except ValueError:
-            return False
-    with ThreadPoolExecutor(8) as pool:
-        assert sum(pool.map(start, range(8))) == 3
+def test_processes_that_start_together_cannot_overspend_the_cap(tmp_path, home):
+    registration = experiment.register(plan(max_worker_runs=12), registered_at='t')
+    (tmp_path / 'registration').write_text(json.dumps(registration))
+    env = {**os.environ, 'PYTHONPATH': os.pathsep.join((str(ROOT / 'src'), str(ROOT / 'evals')))}
+    children = [subprocess.Popen([sys.executable, '-c', RESERVE, str(tmp_path), str(n)], env=env, text=True,
+                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE) for n in range(4)]
+    try:
+        deadline = time.monotonic() + 60
+        while len(list(tmp_path.glob('ready-*'))) < 4 and time.monotonic() < deadline:
+            time.sleep(0.01)
+        (tmp_path / 'go').touch()
+        done = [(*child.communicate(timeout=60), child.returncode) for child in children]
+    finally:
+        for child in children:
+            child.kill()
+    assert sorted(out.strip() for out, _, _ in done) == ['refused'] * 3 + ['reserved'], done
+    assert sum(entry['worker_runs'] for entry in experiment._entries(experiment._ledger(registration))) == 12
 
 
 def test_a_failed_baseline_run_with_a_lost_grade_neither_blocks_nor_helps_a_candidate():

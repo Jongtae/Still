@@ -312,7 +312,8 @@ a lost guard grade counts as the best possible one. On a candidate it stays miss
 | `simplification` | `less_text_chars` | the same |
 
 A measurement that is partly missing counts as missing. Worker tokens leave out Still's own judgment calls.
-For the last two, `passed` must also vary by no more than its tolerance, or the runs cannot show that nothing was lost.
+For the last two, every guard must hold against equal retries as well as the baseline, and `passed` must vary by no more
+than its tolerance, or the runs cannot show that nothing was lost.
 `compare-routes` asks the time question for unpinned arms only.
 
 **Registration.** `register` freezes cause, change, target text, measure, tolerances, splits, scenarios, epochs, minimum

@@ -11,6 +11,7 @@ import fcntl
 import json
 import math
 import sys
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from tempfile import NamedTemporaryFile
@@ -94,27 +95,31 @@ def _add(folder, entry):
     return Path(output.name)
 
 
+@contextmanager
+def _locked(folder):
+    """One process at a time over a ledger folder, as `budget.JudgeBudget` does over its file."""
+    folder.mkdir(parents=True, exist_ok=True)
+    with (folder / 'lock').open('w') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)  # closing the file releases it
+        yield
+
+
 def reserve(registration, runs, *, role, text_digest):
     """Charge an arm's runs to the registered cap before it starts; one that dies keeps its charge."""
     folder = _ledger(registration)
-    folder.mkdir(parents=True, exist_ok=True)
-    with (folder / 'lock').open('w') as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)  # arms may start together; closing the file releases it
-        return _charge(folder, registration, runs, role, text_digest)
-
-
-def _charge(folder, registration, runs, role, text_digest):
-    spent = sum(entry['worker_runs'] for entry in _entries(folder))
-    if spent + runs > registration['max_worker_runs']:
-        raise ValueError(f'This arm needs {runs} worker runs; {registration["max_worker_runs"] - spent} of the registered '
-                         f'{registration["max_worker_runs"]} remain')
-    return _add(folder, {'role': role, 'text_digest': text_digest, 'worker_runs': runs, 'run_id': None})
+    with _locked(folder):
+        spent = sum(entry['worker_runs'] for entry in _entries(folder))
+        if spent + runs > registration['max_worker_runs']:
+            raise ValueError(f'This arm needs {runs} worker runs; {registration["max_worker_runs"] - spent} of the '
+                             f'registered {registration["max_worker_runs"]} remain')
+        return _add(folder, {'role': role, 'text_digest': text_digest, 'worker_runs': runs, 'run_id': None})
 
 
 def settle(path, run_id, runs):
-    entry = json.loads(path.read_text(encoding='utf-8'))
-    path.write_text(json.dumps({**entry, 'run_id': run_id, 'worker_runs': max(runs, entry['worker_runs'])}, indent=2) + '\n',
-                    encoding='utf-8')
+    with _locked(path.parent):
+        entry = json.loads(path.read_text(encoding='utf-8'))
+        path.write_text(json.dumps({**entry, 'run_id': run_id, 'worker_runs': max(runs, entry['worker_runs'])},
+                                   indent=2) + '\n', encoding='utf-8')
 
 
 def _run_ids(arm):
@@ -141,7 +146,8 @@ def compare(registration, baseline, candidates, *, meta, equal_retries):
     if any(len(arm['records']) != cells for arm in arms[:1 + len(candidates)]):
         blocked.append('An arm has more or fewer runs than registered')
     shown = set().union(*map(_run_ids, arms))
-    finished = {entry['run_id'] for entry in _entries(_ledger(registration))} - {None}
+    with _locked(_ledger(registration)):
+        finished = {entry['run_id'] for entry in _entries(_ledger(registration))} - {None}
     if hidden := finished - shown:
         blocked.append(f'{len(hidden)} finished arms of this registration are not in the comparison')
     if shown - finished:
@@ -196,15 +202,16 @@ def heldout_use(arms, meta, *, now=None):
         return any(ident in entry['cases'] and (None in (digest, entry['cases'][ident]) or digest == entry['cases'][ident])
                    for ident, digest in cases.items())
 
-    earlier = 0
-    for entry in _entries(folder):
-        if known and entry['status'] != 'unknown' and runs <= set(entry['runs']):
-            return {'status': entry['status'], 'cases': len(cases), 'earlier_looks': entry['earlier_looks']}
-        earlier += seen(entry)
-    status = 'reused' if earlier else 'fresh' if known else 'unknown'
-    entry = {'schema': USE_SCHEMA, 'target_path': target, 'runs': sorted(runs), 'cases': cases, 'status': status,
-             'earlier_looks': earlier, 'looked_at': (now or datetime.now(timezone.utc)).strftime('%Y-%m-%dT%H:%M:%SZ')}
-    _add(folder, entry)
+    with _locked(folder):
+        earlier = 0
+        for entry in _entries(folder):
+            if known and entry['status'] != 'unknown' and runs <= set(entry['runs']):
+                return {'status': entry['status'], 'cases': len(cases), 'earlier_looks': entry['earlier_looks']}
+            earlier += seen(entry)
+        status = 'reused' if earlier else 'fresh' if known else 'unknown'
+        entry = {'schema': USE_SCHEMA, 'target_path': target, 'runs': sorted(runs), 'cases': cases, 'status': status,
+                 'earlier_looks': earlier, 'looked_at': (now or datetime.now(timezone.utc)).strftime('%Y-%m-%dT%H:%M:%SZ')}
+        _add(folder, entry)
     return {'status': status, 'cases': len(cases), 'earlier_looks': earlier}
 
 

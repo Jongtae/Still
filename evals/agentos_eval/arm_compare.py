@@ -417,7 +417,14 @@ def compare_versioned_text(baseline, candidates, *, meta, target, tolerances, eq
             against['equal_retries'] = comparison(arm, retries, parts, measures)
         verdict, reasons = _verdict(arm, base, retries, against, parts, tolerances, target,
                                     min_trials, candidate_runs, splits)
-        if target in LESS and verdict == arm_verdict.PREFERRED:
+        lost = [f'{measure} falls beyond its tolerance against equal_retries' for measure, tolerance in tolerances.items()
+                if verdict == arm_verdict.PREFERRED and target in LESS and not dimension_within_tolerance(
+                    against['equal_retries'], measure, tolerance, splits=splits,
+                    at_most=lambda loss, limit: not _exceeds(loss, limit))]
+        if lost:
+            # The shared rule holds guards against the baseline only. A saving is a claim about what was not lost.
+            verdict, reasons = arm_verdict.REJECTED, lost
+        elif target in LESS and verdict == arm_verdict.PREFERRED:
             reasons = _unresolved_quality((base, arm, retries), parts, tolerances['passed'], min_trials, splits)
             verdict = arm_verdict.INSUFFICIENT if reasons else verdict
         diagnostic = {'verdict': verdict, 'reasons': reasons}
