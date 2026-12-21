@@ -822,6 +822,33 @@ affected.
 
 Looks up whether a public source or finding was already decided, says which condition changed, and names the existing experiment path for the first failed boundary. It calls no model and starts nothing. The procedure is the [research-intake skill](../.agents/skills/research-intake/SKILL.md); fields and functions are in the module docstring. Records are local JSON files under `$AGENTOS_EVAL_HOME/intake/`, refused inside the repository. Text experiments keep their own experience records, which intake reads.
 
+## Application evidence (`agentos_eval/application.py`, #2093)
+
+Says how far a validated change got, each stage from its own evidence. It calls no model and never merges, installs, restarts or reverts. The labels, fields and functions are in the module docstring; who may take each step is [Goal Execution, *Five separate authorities*](../docs/goal-execution-contract.en.md#proposed-bounded-research-delegation).
+
+```
+git fetch origin main
+PYTHONPATH=src:evals python -m agentos_eval.application <candidate.json> <comparison.json or final/final.json> \
+    [--registration <registration.json>] [--evidence <other arguments.json>] [--json]
+```
+
+| Label | Evidence it needs |
+| --- | --- |
+| `experiment_accepted` | `preferred`, `matched` arms and `final_claim`, on exactly these texts; a paired `promotion-record/1` that says `promote` also counts |
+| `integration_pending` | accepted, the tested base text is still on the integration branch, and no named condition changed |
+| `merged` | the integration branch holds the text at its place |
+| `installed` | the running code digest and the installed files are one revision that holds the text; for a root `skills/` change, the skill pin of that revision |
+| `used` | a Work's own record: the exact skill digest it loaded, the revised text in the instructions it was sent, the offered tool's digest, or an event of the changed code path |
+| `observed_improvement` | the number of Works fixed beforehand met the original situation while using the change, none failed, no guard failed, and nothing else installed with it can explain it |
+| `observed_recurrence` | the original failure in a Work that used the change |
+| `not_observed`, `uncertain_attribution` | no such Work; or a mixed, unknown or too small outcome |
+
+The running code digest covers modules and web files only. Prompts, bundled skills and skill pins are therefore read from the installed files, which must be older than the process start, and a Work counts only for the process that was checked.
+
+`record_application` stores the labels in the intake record, so a later session can tell a change that was never installed, one no Work used and one that did not help apart.
+
+**What this does not stop.** A session can write a false receipt or a false `occasion`, `failed` or `other_cause`; those are the reader's judgment. `once` protects sessions that use it on one machine. An action that dies while its request is still on the way can be repeated by the next session, unless the target refuses a second one, as GitHub does for a second open pull request of a branch. A whole-code change without a compared text has no candidate form here.
+
 ## Task coverage map
 
 `task-coverage/` pins public taxonomies and records each row's evidence class,
