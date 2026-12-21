@@ -3217,6 +3217,10 @@ class PreparationsService:
         if day_rules:result['today_rules']=day_rules
         terms=self.terms_service.read_part(line_id)
         if terms:result={**result,'terms':terms['terms'],'text':result['text']+'\n'+terms['terms_text']}
+        # #2084: the owner command the line's work acts under, with its end, so no older delegation's end is read as it.
+        with service.store.db() as db:
+            command=service.payment_authority.line_command_text(line_id,db)
+        if command:result={**result,'owner_command':command,'text':result['text']+'\nOwner command: '+command}
         # #1831: the line's ledger, as the destination reported it to Still's own reads.
         ledger=self.ledger_service.read_part(line_id)
         if ledger:result={**result,'ledger_text':ledger['ledger_text'],'text':result['text']+'\n'+ledger['ledger_text']}
@@ -3469,6 +3473,27 @@ class PreparationsService:
     def told(next_step, untold):
         """The worker's next step, with the notice to say in the reply when Still could not send it."""
         return next_step if not untold else msg('lines.say_in_reply',text=untold)
+
+    def told_command(self, job, result):
+        """#2084: ``result``, telling the AI when this Work's own typed words now entrust the line (``entrust_line_root``).
+
+        The command is the owner root the line's work acts under until its end (C17, #1703), so the AI acts under it
+        and says what is in force, instead of drafting an extension of an older standing delegation or asking the owner
+        to renew what the owner just gave.  Facts only: nothing is granted here.
+        """
+        line_id=result.get('line_id') if isinstance(result,dict) else None
+        if not isinstance(line_id,str) or not line_id or not self.service.owner_typed_work(job):
+            return result
+        from . import owner_roots
+        service=self.service
+        with service.store.db() as db:
+            root=owner_roots.standing_line_root(db,service.preparations.clock(),line_id)
+            if not root or root['source_work']!=job['id']:return result
+            command=service.payment_authority.line_command_text(line_id,db)
+        if not command:return result
+        told=msg('lines.owner_command_next',command=command)
+        return {**result,'owner_command':command,
+                'next_step':f"{result['next_step']}\n{told}" if result.get('next_step') else told}
 
     def entrust_line_root(self, job, line_id):
         """#1896: the owner's own words entrusted this line's work: record that once, as the line's root.
@@ -4199,7 +4224,7 @@ class PreparationsService:
                     return self.continue_past_cap(job,args.get('line'))
                 # #1838: terms are drafted by the owner's AI or the line's own run, confirmed only by the owner.
                 if action in ('draft_terms','confirm_terms','continue_terms'):
-                    return self.terms_service.handle(job,action,args)
+                    return self.told_command(job,self.terms_service.handle(job,action,args))
                 from .protective_orders import ACTIONS as protective_actions
                 if action in protective_actions:
                     return self.protective_orders.handle(job, action, args)
@@ -4209,7 +4234,7 @@ class PreparationsService:
                     if action in ('open','restart','revise'):
                         # #1896: when the owner's own words entrust the line, its work gets one root here.
                         self.entrust_line_root(job,result.get('line_id') or args.get('line'))
-                    return result
+                    return self.told_command(job,result)
                 # #968: a scheduled run writes only its own line: as the owner's steer asks, or its open matters.
                 authority=self.own_line_authority(job,action,args.get('line'))
                 if authority is None:raise refused('unattended_run')
