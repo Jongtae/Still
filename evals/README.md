@@ -844,10 +844,11 @@ PYTHONPATH=src:evals python -m agentos_eval.application <candidate.json> <compar
 | `not_observed`, `uncertain_attribution` | no such Work; or a mixed, unknown or too small outcome |
 
 The running code digest covers modules and web files only. Prompts, bundled skills and skill pins are therefore read from the installed files, which must be older than the process start, and a Work counts only for the process that was checked.
+A removed text is shown by the lines around it, never by its absence. Planner and judgment prompts are not in the instructions a Work records, so a change to them needs an event of that step.
 
 `record_application` stores the labels in the intake record, so a later session can tell a change that was never installed, one no Work used and one that did not help apart.
 
-**What this does not stop.** A session can write a false receipt or a false `occasion`, `failed` or `other_cause`; those are the reader's judgment. `once` protects sessions that use it on one machine. An action that dies while its request is still on the way can be repeated by the next session, unless the target refuses a second one, as GitHub does for a second open pull request of a branch. A whole-code change without a compared text has no candidate form here.
+**What this does not stop.** A session can write a false receipt or a false `occasion`, `failed` or `other_cause`; those are the reader's judgment. The evidence class of a text comparison is the caller's statement; only a paired record carries its own. `once` protects sessions that use it on one machine. An action that dies while its request is still on the way can be repeated by the next session, unless the target refuses a second one, as GitHub does for a second open pull request of a branch. A whole-code change without a compared text has no candidate form here.
 
 ## Task coverage map
 

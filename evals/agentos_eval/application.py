@@ -11,10 +11,11 @@ Interface (used by #2092 and #2094)::
     found = evaluate(candidate, result, ...)               # stage, evidence and one next action; writes nothing
     text = markdown(found)                                 # aggregates only, for the issue or pull request
     record_application(decision, found, implementation=…)  # intake.record_outcome, once per state
+    earlier = earlier_application(finding, digest)         # what those records already established, for evaluate()
 
     pull = read_pull(branch)                               # GitHub's own answer, never stored
     receipt = read_installation(checkout, candidate, build=…, evidence_class=…)
-    use = work_use(store, work_id, candidate)              # one Work, read-only; keep the result local
+    use = work_use(store, work_id, candidate, source=…)    # one Work, read-only; keep the result local
     once(name, observe=…, act=…)                           # an effect that a resumed session does not repeat
     plan = rollback(candidate, commit, source=…)             # a checked plan; executes nothing
 
@@ -32,7 +33,8 @@ A candidate::
 
 ``text`` is empty when the change removes the lines or the file; a removal takes the same checks as an addition.
 ``use`` names what in a Work's own record shows the change: the skill's exact digest at ``skill_load``, the revised text
-in the instructions that were sent, the digest of the offered tool, or a tool event of the changed code path. Except for
+in the instructions that were sent, the digest of the offered tool, or a tool event of the changed code path. Planner and
+judgment prompts are not part of the instructions a Work records, so those need the event of their step. Except for
 a skill, the Work must also have run in a process whose installation was verified. Running on the revision alone is not
 use.
 
@@ -75,8 +77,13 @@ AUTHORITIES = {
     'install': "the owner's own permission for this step",
     'observe': 'the owner, as allowed use of the running product',
 }
+OUTCOMES = ('observed_improvement', 'observed_recurrence', 'not_observed', 'uncertain_attribution')
+#: The one check the repository requires for a merge (docs/goal-execution-contract.en.md, *No redundant gate work*).
+REQUIRED_CHECK = 'validate'
 #: Lines on each side that place a revised block; the block alone could stand elsewhere in the file.
 CONTEXT = 3
+_PAIRED_CLASSES = {'fixture': 'mock/fixture', 'actual-cli-synthetic': 'sandbox world',
+                   'owner-live': 'local operating observation'}
 _USES = {'skill': set(), 'instructions': set(), 'tool': {'tool', 'digest'}, 'event': {'tool'}}
 _CANDIDATE = {'id', 'path', 'lines', 'base_text', 'text', 'label', 'evidence_class', 'ref', 'use', 'minimum', 'escalated',
               'depends_on'}
@@ -153,6 +160,7 @@ def check_candidate(candidate):
     _need(use['kind'] != 'tool' or re.fullmatch(r'[0-9a-f]{16}', use['digest']), 'A tool digest is 16 hex digits')
     _need((use['kind'] == 'skill') <= (_skill_folder(path) is not None and candidate['text'] != ''),
           'Only text a skill still holds can be shown by its load')
+    _need(use['kind'] != 'instructions' or candidate['text'] or lines, 'A removed file is not shown by instructions')
     _need(type(candidate['minimum']) is int and candidate['minimum'] >= 2, 'One Work never shows an improvement')
     _need(candidate['escalated'] in (True, False, None), 'escalated is true, false or None')
     _need(all(intake._keys(item, ('path', 'symbol'), ('path',)) and intake._plain(item['path'])
@@ -232,6 +240,10 @@ def _experiment(candidate, result, repo):
         if _state(before, candidate, before or '') != 'base' or \
                 _state(_content(repo, head, candidate['path']), candidate, before or '') != 'candidate':
             reasons.append('the comparison ran on other texts than this candidate')
+        elif others := _besides(repo, source, head, candidate, before or '', 'src', 'skills'):
+            reasons.append(f'the comparison also changed {len(others)} other product files')
+        if candidate['evidence_class'] != _PAIRED_CLASSES[record['evidence_class']]:
+            reasons.append(f'the record holds {record["evidence_class"]} evidence, not {candidate["evidence_class"]}')
     else:
         final_step = schema == revise_loop.FINAL_SCHEMA
         compared = result['comparison'] if final_step else record
@@ -284,6 +296,19 @@ def _dependencies(candidate, repo, source, commit):
     return changed
 
 
+def _besides(repo, before, after, candidate, source, *folders):
+    """Files that differ between two commits by more than the candidate's own change."""
+    path = candidate['path']
+    names = _git(repo, 'diff', '--name-only', '-z', before, after, '--', *folders).stdout.decode().split('\0')
+    others = [name for name in names if name and name != path]
+    if candidate['lines'] and path in names:
+        left, right = _frame(candidate, source)
+        old, new = (f'\0{_content(repo, at, path) or ""}\0' for at in (before, after))
+        if old.replace(left + candidate['base_text'] + right, left + candidate['text'] + right) != new:
+            others.append(path)
+    return others
+
+
 # -- installation ---------------------------------------------------------------------
 
 def _loose_files(path):
@@ -314,23 +339,29 @@ def read_installation(checkout, candidate, *, build, evidence_class, previous_re
             'previous_revision': previous_revision}
 
 
-def _pinned(repo, commit, candidate, source):
-    """``(state, skill digest)`` of the reference skill the pins at ``commit`` name."""
+def _pin(repo, commit, folder):
+    """``(row, pinned commit)`` of a reference skill at ``commit``; the commit is None when it cannot be checked."""
     from personal_agent.skills import GITHUB_TREE
-    folder = _skill_folder(candidate['path'])
     for row in json.loads(_content(repo, commit, PINS_FILE) or '[]'):
         match = GITHUB_TREE.match(row['address'])
         if match and match.group(4) == folder:
             try:
                 pin = resolve(repo, match.group(3))
             except ValueError:
-                return 'other', None
-            digest = _skill_digest(repo, pin, folder)
-            if digest is None or digest != row.get('digest'):
-                return 'other', None
-            return _state(_content(repo, pin, candidate['path']), candidate, source), digest
-    # A removed skill leaves no pin; a whole-file removal is the only change that means this.
-    return ('candidate' if candidate['text'] == '' and candidate['lines'] is None else 'other'), None
+                return row, None
+            return row, pin if row.get('digest') and _skill_digest(repo, pin, folder) == row['digest'] else None
+    return None, None
+
+
+def _pinned(repo, commit, candidate, source):
+    """``(state, skill digest)`` of the reference skill the pins at ``commit`` name."""
+    row, pin = _pin(repo, commit, _skill_folder(candidate['path']))
+    if row is None:
+        # A removed skill leaves no pin; a whole-file removal is the only change that means this.
+        return ('candidate' if candidate['text'] == '' and candidate['lines'] is None else 'other'), None
+    if pin is None:
+        return 'other', None
+    return _state(_content(repo, pin, candidate['path']), candidate, source), row['digest']
 
 
 def _held(repo, commit, candidate, source):
@@ -369,14 +400,23 @@ def _installation(repo, receipt, candidate, source):
 
 # -- use and observation --------------------------------------------------------------
 
-def _shows(instructions, candidate):
-    """Whether sent instructions hold the revised text and not only the one it replaced."""
-    text, base = candidate['text'].strip(), candidate['base_text'].strip()
-    return text in instructions and (base in text or base not in instructions)
+def _shows(instructions, candidate, source):
+    """Whether sent instructions hold the revised text where it belongs.
+
+    A shortened or removed text could be missing for many reasons, so it is only shown by the lines around it: a Work
+    that was never given this file shows nothing.
+    """
+    text = candidate['text']
+    if candidate['lines'] and text.strip() in candidate['base_text']:
+        left, right = (part.strip('\0') for part in _frame(candidate, source))
+        text = left + text + right
+    return bool(text.strip()) and text.strip() in instructions
 
 
-def work_use(store, work_id, candidate):
+def work_use(store, work_id, candidate, *, source, repo=REPO):
     """What one Work's own record shows about the change. One read-only look at the store, by Work id.
+
+    ``source`` is the tested commit (``found['experiment']['source']``).
 
     The result holds digests and a yes or no, no text. ``work`` only tells two Works apart; keep it local.
     """
@@ -386,8 +426,8 @@ def work_use(store, work_id, candidate):
     with closing(connect(store_path(store))) as db:
         row = db.execute('SELECT record FROM turn_provenance WHERE job_id=?', (work_id,)).fetchone()
         name = {'skill': 'skill_load', 'event': use.get('tool')}.get(use['kind'])
-        events = [detail for (detail,) in db.execute(
-            "SELECT detail FROM tool_events WHERE job_id=? AND tool=? AND status='succeeded'", (work_id, name))] if name else []
+        events = [tuple(event) for event in db.execute(
+            "SELECT detail,created FROM tool_events WHERE job_id=? AND tool=? AND status='succeeded'", (work_id, name))] if name else []
     try:
         record = json.loads(row[0]) if row else {}
     except ValueError:
@@ -399,11 +439,13 @@ def work_use(store, work_id, candidate):
     sent = [item for item in record.get('attempt_inputs') or [] if isinstance(item, dict) and item.get('input') == 'sent']
     if use['kind'] == 'skill':
         from personal_agent.line_pace import evidence
-        loads = map(evidence, events)
+        loads = [evidence(detail) for detail, _ in events]
         found['skills'] = sorted({item['digest'] for item in loads
                                   if isinstance(item.get('digest'), str) and item.get('part') != 'header'})
     elif use['kind'] == 'event':
-        found['shown'] = bool(events)
+        # A Work that a restart interrupted keeps the events of the old process; the build is the last one's.
+        found['shown'] = type(found['started_at']) in (int, float) and any(
+            created >= found['started_at'] for _, created in events)
     elif use['kind'] == 'tool':
         # What the CLI was served, or the exact list of a direct call. The host's own listing for a CLI is not that.
         offered = [item.get('offered' if item.get('route') == 'direct-api' else 'served') or {} for item in sent]
@@ -411,7 +453,8 @@ def work_use(store, work_id, candidate):
                              for tools in offered for tool in tools.get('tools') or [])
     else:
         text = record.get('instructions')
-        found['shown'] = (isinstance(text, str) and _shows(text, candidate)
+        found['shown'] = (isinstance(text, str) and _shows(
+            text, candidate, _content(repo, resolve(repo, source), candidate['path']) or '')
                           and any(item.get('instructions_digest') == short_digest(text) for item in sent))
     return found
 
@@ -470,22 +513,24 @@ def _mixed(candidate, repo, source, installs, stale, reviewed):
     if stale:
         return 'the conditions differ from the experiment: ' + '; '.join(stale)
     previous = next((item['receipt'].get('previous_revision') for item in installs), None)
+    unknown = 'what else was installed with it is not known'
+    if not installs or not previous:
+        return unknown
     try:
         before, after = resolve(repo, previous), installs[-1]['commit']
-    except (ValueError, IndexError):
-        return 'what else was installed with it is not known'
-    changed = _git(repo, 'diff', '--name-only', '-z', before, after, '--', 'src').stdout.decode().split('\0')
-    path = candidate['path']
-    others = [name for name in changed if name and name not in (path, PINS_FILE)]
-    folder = _skill_folder(path) if path.startswith('skills/') else None
+    except ValueError:
+        return unknown
+    if _held(repo, before, candidate, source)[0] != 'base':
+        return unknown + ': the revision before it did not hold the base text'
+    others = [name for name in _besides(repo, before, after, candidate, source, 'src') if name != PINS_FILE]
+    folder = _skill_folder(candidate['path']) if candidate['path'].startswith('skills/') else None
     pins = [{row['address'].rpartition('/tree/')[2].partition('/')[2]: row.get('digest')
              for row in json.loads(_content(repo, at, PINS_FILE) or '[]')} for at in (before, after)]
     others += [name for name in pins[0].keys() | pins[1].keys() if name != folder and pins[0].get(name) != pins[1].get(name)]
-    if candidate['lines'] and not folder:
-        left, right = _frame(candidate, source)
-        old, new = (f'\0{_content(repo, at, path) or ""}\0' for at in (before, after))
-        if old.replace(left + candidate['base_text'] + right, left + candidate['text'] + right) != new:
-            others.append(path)
+    if folder:
+        (_, old), (row, new) = _pin(repo, before, folder), _pin(repo, after, folder)
+        if row is not None:
+            others += _besides(repo, old, new, candidate, source, folder)
     if others and not intake._text(reviewed):
         return f'{len(others)} other changed files or skills were installed with it and nobody ruled them out'
     return None
@@ -504,8 +549,12 @@ def _next(candidate, labels, reasons, stale, pull_state, pull, pin_pending, obse
         return {'action': None, 'status': 'stopped', 'authority': None, 'held_by': None, 'missing': None, 'giver': None,
                 'resume': why}
 
-    if observation and observation['stop']:
-        return step('roll_back', 'implement', 'stop further promotion, record the outcome, then use rollback()')
+    if 'observed_recurrence' in labels or observation and observation['stop']:
+        if 'merged' in labels:
+            return step('roll_back', 'implement', 'stop further promotion, record the outcome, then use rollback()')
+        if 'installed' in labels:
+            return step('install', 'install', 'the integration branch no longer holds it: install that revision')
+        return stop('it is rolled back: record the outcome')
     if observation and observation['label'] == 'observed_improvement':
         return stop('nothing to apply: record the outcome')
     if reasons or stale and 'installed' not in labels:
@@ -534,8 +583,33 @@ def _next(candidate, labels, reasons, stale, pull_state, pull, pin_pending, obse
     return step('open_pull_request', 'implement', 'look for an existing pull request, then open one with this evidence')
 
 
+def _carried(labels, earlier):
+    """The labels with what an earlier look at the same applied change already showed."""
+    if not {'merged', 'installed'} & set(labels):
+        return labels
+    kept, outcome = (earlier or {}).get('labels', []), set(OUTCOMES) & set(labels)
+    if 'observed_recurrence' in kept:
+        outcome = {'observed_recurrence'}
+    elif outcome <= {'not_observed'}:
+        outcome = set(OUTCOMES) & set(kept) or outcome
+    use = {'used'} & {*kept, *labels}
+    return [name for name in intake.APPLICATION if name in {*set(labels) - set(OUTCOMES), *use, *outcome}]
+
+
+def earlier_application(finding, candidate_digest, *, store=None):
+    """What intake records already say about this change since the last experiment: ``{'merged', 'labels'}``."""
+    merged, labels = False, []
+    for entry in intake.candidate_history(finding, store=store):
+        if entry['disposition'] == 'experiment':
+            merged, labels = False, []
+        elif (entry.get('application') or {}).get('candidate') == candidate_digest:
+            merged = merged or 'merged' in entry['application']['labels']
+            labels = entry['application']['labels']
+    return {'merged': merged, 'labels': labels}
+
+
 def evaluate(candidate, result, *, repo=REPO, revision='origin/main', pull=None, installations=(), works=(),
-             current=None, others_reviewed=None, authority=None):
+             current=None, others_reviewed=None, authority=None, earlier=None):
     """What the evidence shows for this candidate now. Reads Git; writes nothing and starts nothing else.
 
     ``revision`` is the fetched integration branch. ``pull`` is ``read_pull``'s answer. ``installations`` are
@@ -543,7 +617,8 @@ def evaluate(candidate, result, *, repo=REPO, revision='origin/main', pull=None,
     ``{'use': work_use(...), 'occasion', 'failed', 'guard_failed', 'other_cause'}``, each true, false or None for not
     known, one per Work family. ``current`` holds versions known now, by the name the comparison recorded them under
     (its pins, and ``worker``, ``model``, ``effort``). ``others_reviewed`` says why the other files installed with the
-    change cannot explain the outcome. ``authority`` maps a name in ``AUTHORITIES`` to where it was given.
+    change cannot explain the outcome. ``earlier`` is ``earlier_application``'s answer: a Work's record is not kept for
+    ever, so what an earlier look established stays. ``authority`` maps a name in ``AUTHORITIES`` to where it was given.
     """
     check_candidate(candidate)
     authority = authority or {}
@@ -567,6 +642,8 @@ def evaluate(candidate, result, *, repo=REPO, revision='origin/main', pull=None,
     if source:
         if state == 'base' and (pull or {}).get('state') == 'merged':
             stale.append('the pull request merged but the fetched branch does not hold the candidate: fetch it, or it was reverted')
+        if not merged and (earlier or {}).get('merged'):
+            stale.append('it was applied before and has left the integration branch')
         if state == 'other':
             stale.append('the text on the integration branch is no longer the tested base or the candidate')
         at = checked[-1]['commit'] if installed else main
@@ -601,6 +678,7 @@ def evaluate(candidate, result, *, repo=REPO, revision='origin/main', pull=None,
         ('experiment_accepted', accepted), ('integration_pending', accepted and not stale and not merged),
         ('merged', merged), ('installed', installed), ('used', observation and observation['counts']['used'] > 0),
         (observation['label'] if observation else None, observation)) if holds]
+    labels = _carried(labels, earlier)
     why = {'merged': f'the integration branch holds the {state or "unknown"} text',
            'installed': checked[-1]['why'] if checked else 'no installation receipt',
            'observation': observation['why'] if observation else 'nothing is installed or looked at'}
@@ -645,19 +723,18 @@ def record_application(decision, found, *, implementation=None, recheck=None, st
     A resumed session that finds the same state recorded gets that file back and writes nothing.
     """
     _need(found.get('schema') == SCHEMA, 'Expected an application-evidence/1')
-    finding, labels, latest = decision['finding'], found['labels'], intake.lookup(decision['finding'], store=store)
-    accepted = 'experiment_accepted' in labels
-    adopted = bool(latest) and latest['disposition'] in ('adopted', 'retire')
-    before = (latest or {}).get('application')
+    finding, latest = decision['finding'], intake.lookup(decision['finding'], store=store)
+    earlier = earlier_application(finding, found['candidate_digest'], store=store)
+    labels = _carried(found['labels'], earlier)
     if 'merged' in labels:
         disposition = 'retire' if finding['kind'] == 'workaround' else 'adopted'
-    elif adopted and before and before['candidate'] == found['candidate_digest']:
+    elif earlier['merged']:
         disposition = 'rejected'    # it was on the integration branch and is not any more
-    elif accepted:
+    elif 'integration_pending' in labels:
         disposition = 'keep'        # wanted, not on the integration branch: nothing to research again
     else:
         disposition = 'rejected' if found['experiment']['verdict'] == 'rejected' else 'defer'
-    application = {'candidate': found['candidate_digest'], 'labels': labels}
+    application = {'candidate': found['candidate_digest'], 'path': found['path'], 'labels': labels}
     note = (f'{", ".join(labels) or "nothing established"}; next: {found["next"]["action"] or "none"} '
             f'({found["next"]["resume"]})')
     evidence = [{'ref': found['ref'], 'class': found['evidence_class']['experiment']}]
@@ -665,20 +742,15 @@ def record_application(decision, found, *, implementation=None, recheck=None, st
         evidence.append({'ref': f'{found["path"]} at {found["revision"]}', 'class': 'local deterministic'})
     if found['evidence_class']['installed'] and 'installed' in labels:
         evidence.append({'ref': f'installed revision {found["installed_revision"]}', 'class': found['evidence_class']['installed']})
-    if latest and (latest['disposition'], before, latest['note']) == (disposition, application, note):
+    if latest and (latest['disposition'], latest.get('application'), latest['note']) == (disposition, application, note):
         return intake._store(store) / latest['record']
-    parts = decision['parts']
+    parts, kept = intake.outcome_parts(decision, disposition, application, latest, repo=repo)
     if recheck is None:
-        own = f'file:{found["path"]}'
         names = [name for name, value in parts.items() if value != intake.ABSENT]
-        if disposition == 'keep':       # its own merge will change this file
-            names = [name for name in names if name.partition('::')[0] != own]
-        elif disposition in ('adopted', 'retire'):
+        if disposition in ('adopted', 'retire'):
             names = [name for name in names if not name.startswith('file:')]
         recheck = {'on': names or list(parts), 'note': 'The failure in a Work that used the change, or a named version.'}
-    if disposition in ('adopted', 'retire') and not (
-            latest and latest['disposition'] == disposition
-            and (before is None or before['candidate'] == application['candidate'])):
+    if disposition in ('adopted', 'retire') and not kept:
         here = Path(repo, found['path'])
         there = _content(repo, found['revision'], found['path'])
         _need((here.read_bytes().decode('utf-8') if here.is_file() else None) == there,
@@ -701,13 +773,11 @@ def read_pull(branch, *, run=subprocess.run):
     if not rows:
         return None
     row = min(rows, key=lambda item: (['OPEN', 'MERGED', 'CLOSED'].index(item['state']), -item['number']))
-    latest = {}
-    for check in sorted(row.get('statusCheckRollup') or [], key=lambda item: item.get('startedAt') or ''):
-        latest[check.get('name') or check.get('context')] = (check.get('conclusion') or check.get('state') or 'PENDING').upper()
-    good = {'SUCCESS', 'NEUTRAL', 'SKIPPED'}
-    running = {'PENDING', 'EXPECTED', 'QUEUED', 'IN_PROGRESS', 'WAITING'}
-    checks = ('unknown' if not latest else 'passed' if set(latest.values()) <= good
-              else 'pending' if set(latest.values()) <= good | running else 'failed')
+    # The required check starts only after the suites, so the others passing says nothing about it.
+    runs = sorted((check for check in row.get('statusCheckRollup') or [] if check.get('name') == REQUIRED_CHECK),
+                  key=lambda check: check.get('startedAt') or '')
+    ended = (runs[-1].get('conclusion') or '').upper() if runs else ''
+    checks = 'passed' if ended == 'SUCCESS' else 'failed' if ended else 'pending'
     return {'number': row['number'], 'state': row['state'].lower(), 'head': row['headRefOid'], 'checks': checks}
 
 

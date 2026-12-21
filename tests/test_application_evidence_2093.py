@@ -219,9 +219,41 @@ def test_a_paired_promotion_record_stays_valid_and_is_read(bench, paired_inputs)
     result = app.load_result(bench.tmp / 'promotion.json')
     assert bench.evaluate(candidate, result)['labels'] == ['experiment_accepted', 'integration_pending']
     assert bench.evaluate({**candidate, 'text': 'Another.\n'}, result)['labels'] == []
+    assert bench.evaluate({**candidate, 'evidence_class': 'live external observation'}, result)['labels'] == []
     record['decision'] = 'roll-back'
     with pytest.raises(ValueError, match='contradicts'):
         bench.evaluate(candidate, {**result, 'record': record})
+
+
+def test_a_paired_record_of_a_wider_change_is_not_this_candidates(bench, paired_inputs):
+    candidate = bench.candidate()
+    git(bench.repo, 'checkout', '-q', '-b', 'wide')
+    bench.write(CODE, 'LIMIT = 9\n')
+    head = bench.apply(candidate)
+    selection, paired, _, _ = paired_inputs
+    paired['revisions'] = {'baseline': bench.base, 'candidate': head}
+    target = bench.repo / 'evals/schemas'
+    target.mkdir(parents=True)
+    (target / 'promotion-record-v1.json').write_text((ROOT / 'evals/schemas/promotion-record-v1.json').read_text())
+    result = {'schema': promotion.VERSION, 'record': promotion.build_record(selection, paired, root=bench.repo)}
+    found = bench.evaluate(candidate, result)
+    assert found['labels'] == [] and '1 other product files' in found['next']['resume']
+
+
+@pytest.mark.parametrize('edit', ['verdict', 'comparability', 'final_claim', 'registration_blocked'])
+def test_each_condition_is_read_by_itself(bench, edit):
+    candidate = bench.candidate()
+    result = bench.result(candidate)
+    row = result['record']['candidates']['new']
+    if edit == 'verdict':
+        row['verdict'] = 'insufficient_evidence'
+    elif edit == 'comparability':
+        result['record']['comparability'] = {'status': 'unknown'}
+    elif edit == 'final_claim':
+        row['final_claim'] = False
+    else:
+        result['record']['registration_blocked'] = ['left out']
+    assert bench.evaluate(candidate, result)['labels'] == []
 
 
 # --- stale evidence --------------------------------------------------------------------------------------
@@ -407,21 +439,50 @@ def test_another_edit_in_the_same_file_is_another_cause(bench):
     assert found['labels'][-1] == 'uncertain_attribution' and '1 other' in found['why']['observation']
 
 
+def test_a_restart_or_an_unknown_revision_before_it_does_not_hide_the_other_changes(bench):
+    candidate = bench.candidate()
+    result = bench.result(candidate)
+    bench.write(CODE, (bench.repo / CODE).read_text() + '\n\nOTHER = 1\n')
+    merge = bench.apply(candidate)
+    receipt = bench.install(candidate, merge, started=6000.0, previous=merge)
+    found = bench.evaluate(candidate, result, installations=[receipt], works=[used(bench, 'a'), used(bench, 'b')])
+    assert found['labels'][-1] == 'uncertain_attribution' and 'did not hold the base' in found['why']['observation']
+
+
+def test_another_file_of_the_same_skill_is_another_cause(bench):
+    candidate = bench.candidate(SKILL)
+    result = bench.result(candidate)
+    bench.write('skills/method/extra.md', 'Rewritten.\n')
+    merge = bench.apply(candidate)
+    bench.pin()
+    pinned = bench.commit('pin')
+    receipt = bench.install(candidate, pinned)
+    digest = app._skill_digest(bench.repo, merge, 'skills/method')
+    works = [work('a', skills=[digest]), work('b', skills=[digest])]
+    found = bench.evaluate(candidate, result, installations=[receipt], works=works)
+    assert found['labels'][-1] == 'uncertain_attribution' and '1 other' in found['why']['observation']
+    # A pin whose digest is not its content is not trusted.
+    rows = json.loads((bench.repo / app.PINS_FILE).read_text())
+    bench.write(app.PINS_FILE, json.dumps([{**rows[0], 'digest': '0' * 64}]) + '\n')
+    receipt = bench.install(candidate, bench.commit('bad pin'))
+    assert 'installed' not in bench.evaluate(candidate, result, installations=[receipt])['labels']
+
+
 def test_a_work_shows_use_only_from_its_own_record(bench, tmp_path):
     store = QuickStore(tmp_path / 'data')
     build = {'package_digest': 'a' * 64, 'identity_taken_at': 2000.0}
 
-    def put(name, instructions, *, state='sent', events=(), tools=None):
+    def put(name, instructions, *, state='sent', events=(), tools=None, at=2500.0):
         store.put_turn_provenance(name, {'build': build, 'instructions': instructions, 'prompt_envelope': 'PRIVATE words',
             'attempt_inputs': [{'input': state, 'route': 'subscription', 'instructions_digest': short_digest(instructions),
                                 'offered': {'tools': [{'name': 'look', 'digest': '1' * 16}]}, 'served': tools}]})
         with store.db() as db:
             for tool, status, detail in events:
-                db.execute('INSERT INTO tool_events(job_id,tool,status,detail,created) VALUES (?,?,?,?,1)',
-                           (name, tool, status, json.dumps(detail)))
+                db.execute('INSERT INTO tool_events(job_id,tool,status,detail,created) VALUES (?,?,?,?,?)',
+                           (name, tool, status, json.dumps(detail), at))
 
     def shown(name, candidate):
-        found = app.work_use(tmp_path / 'data', name, candidate)
+        found = app.work_use(tmp_path / 'data', name, candidate, source=bench.base, repo=bench.repo)
         assert 'PRIVATE' not in json.dumps(found) and name not in json.dumps(found)
         return found
 
@@ -431,11 +492,14 @@ def test_a_work_shows_use_only_from_its_own_record(bench, tmp_path):
     put('unsent', 'Rules.\n' + BETTER + 'End.', state='not-sent')
     assert [shown(name, prompt)['shown'] for name in ('new-text', 'old-text', 'unsent', 'missing')] == [True, False, False, False]
     assert shown('new-text', prompt)['started_at'] == 2000.0
-    # A shortened text is also part of the old one; only the new one lacks the rest.
-    shorter = {**prompt, 'base_text': 'Keep.\nDrop.\n', 'text': 'Keep.\n'}
-    put('long', 'Keep.\nDrop.\n')
-    put('short', 'Keep.\n')
-    assert (shown('long', shorter)['shown'], shown('short', shorter)['shown']) == (False, True)
+    # A removed or shortened text is shown by the lines around it, never by its absence.
+    gone = bench.candidate(text='')
+    put('without', 'Rules.\n' + HEAD + TAIL + 'End.')
+    put('with', 'Rules.\n' + HEAD + BASE + TAIL + 'End.')
+    assert [shown(name, gone)['shown'] for name in ('without', 'with', 'loaded-elsewhere', 'new-text')] == [
+        True, False, False, False]
+    shorter = bench.candidate(lines=[5, 6], base_text='five\n' + BASE, text='five\n')
+    assert [shown(name, shorter)['shown'] for name in ('without', 'with', 'new-text')] == [True, False, False]
 
     skill = bench.candidate(SKILL)
     put('loaded', 'x', events=[('skill_load', 'succeeded', {'evidence': {'skill': 'method/method', 'digest': 'd1'}})])
@@ -446,7 +510,8 @@ def test_a_work_shows_use_only_from_its_own_record(bench, tmp_path):
     code = bench.candidate(CODE)
     put('ran', 'x', events=[('goal_check', 'succeeded', {})])
     put('failed', 'x', events=[('goal_check', 'failed', {}), ('other', 'succeeded', {})])
-    assert (shown('ran', code)['shown'], shown('failed', code)['shown']) == (True, False)
+    put('before', 'x', events=[('goal_check', 'succeeded', {})], at=1500.0)     # by the process before the restart
+    assert [shown(name, code)['shown'] for name in ('ran', 'failed', 'before')] == [True, False, False]
 
     tool = bench.candidate(CODE, use={'kind': 'tool', 'tool': 'look', 'digest': '1' * 16})
     put('listed', 'x')      # the host's listing says nothing about what the CLI was served
@@ -541,9 +606,10 @@ def test_a_pull_request_is_read_from_github_and_silence_is_not_absence():
     def answer(rows, code=0):
         return lambda args, **kwargs: SimpleNamespace(returncode=code, stdout=json.dumps(rows))
 
-    def row(number, state, *checks, fork=False):
-        return {'number': number, 'state': state, 'headRefOid': 'h', 'isCrossRepository': fork,
-                'statusCheckRollup': [{'name': 'validate', 'startedAt': str(n), 'conclusion': c} for n, c in enumerate(checks)]}
+    def row(number, state, *checks, fork=False, others=()):
+        return {'number': number, 'state': state, 'headRefOid': 'h', 'isCrossRepository': fork, 'statusCheckRollup': [
+            *({'name': 'validate', 'startedAt': str(n), 'conclusion': c} for n, c in enumerate(checks)),
+            *({'name': name, 'startedAt': '9', 'conclusion': c} for name, c in others)]}
 
     with pytest.raises(ValueError, match='unknown'):
         app.read_pull('b', run=answer([], code=1))
@@ -551,9 +617,12 @@ def test_a_pull_request_is_read_from_github_and_silence_is_not_absence():
     assert app.read_pull('b', run=answer([row(1, 'OPEN', fork=True)])) is None
     found = app.read_pull('b', run=answer([row(3, 'CLOSED'), row(2, 'MERGED', 'CANCELLED', 'SUCCESS'), row(1, 'CLOSED')]))
     assert found == {'number': 2, 'state': 'merged', 'head': 'h', 'checks': 'passed'}
-    states = {(): 'unknown', ('SUCCESS', ''): 'pending', ('FAILURE',): 'failed', ('SUCCESS', 'CANCELLED'): 'failed'}
+    states = {(): 'pending', ('SUCCESS', ''): 'pending', ('FAILURE',): 'failed', ('SUCCESS', 'CANCELLED'): 'failed',
+              ('SKIPPED',): 'failed', ('SUCCESS',): 'passed'}
     for checks, expected in states.items():
         assert app.read_pull('b', run=answer([row(1, 'OPEN', *checks)]))['checks'] == expected
+    early = row(1, 'OPEN', others=[('auto-merge', 'SKIPPED'), ('suite (1)', 'SUCCESS')])
+    assert app.read_pull('b', run=answer([early]))['checks'] == 'pending'   # the required check has not started
 
 
 # --- rollback --------------------------------------------------------------------------------------------
@@ -588,6 +657,30 @@ def test_a_change_to_stored_state_or_configuration_is_not_rolled_back(bench, pat
     bench.write(path, text)
     plan = app.rollback(candidate, bench.apply(candidate), source=bench.base, repo=bench.repo, revision='main', authority=ALL)
     assert plan['status'] == 'not_compatible' and plan['steps'] == [] and 'forward' in plan['resume']
+
+
+def test_a_revert_that_conflicts_in_another_file_is_refused(bench):
+    candidate = bench.candidate()
+    bench.write('docs/note.md', 'one\n')
+    merge = bench.apply(candidate)
+    bench.write('docs/note.md', 'two\n')
+    bench.commit()
+    plan = app.rollback(candidate, merge, source=bench.base, repo=bench.repo, revision='main', authority=ALL)
+    assert plan['problems'] == ['the revert does not apply cleanly']
+
+
+def test_a_finished_rollback_is_not_asked_for_again(bench):
+    candidate = bench.candidate()
+    result = bench.result(candidate)
+    merge = bench.apply(candidate)
+    receipt = bench.install(candidate, merge)
+    works = [used(bench, 'a', failed=True)]
+    assert bench.evaluate(candidate, result, installations=[receipt], works=works)['next']['action'] == 'roll_back'
+    git(bench.repo, 'revert', '--no-edit', merge)
+    assert bench.evaluate(candidate, result, installations=[receipt], works=works)['next']['action'] == 'install'
+    later = bench.install(candidate, git(bench.repo, 'rev-parse', 'main').strip(), started=5000.0)
+    step = bench.evaluate(candidate, result, installations=[receipt, later], works=works)['next']
+    assert (step['action'], step['status']) == (None, 'stopped') and 'rolled back' in step['resume']
 
 
 def test_a_revert_that_conflicts_or_names_another_commit_is_refused(bench):
@@ -637,6 +730,11 @@ def test_a_later_session_tells_not_applied_not_used_and_ineffective_apart(bench,
     note(installations=[receipt], works=[used(bench, occasion=False)])
     assert look()['action'] == 'no_op' and look('recurred')['action'] == 'reopen'
     note(installations=[receipt], works=[used(bench, failed=True)])
+    # The Work's record is gone later; what it showed stays.
+    note(installations=[receipt])
+    assert {'used', 'observed_recurrence'} <= set(look()['prior']['application']['labels'])
+    known = app.earlier_application(finding(), text_digest(candidate['text']), store=store)
+    assert bench.evaluate(candidate, result, installations=[receipt], earlier=known)['next']['action'] == 'roll_back'
     decision = look()
     assert decision['action'] == 'reopen' and decision['changed'][0]['to'] == 'observed_recurrence'
     # The next experiment closes it again.
@@ -644,7 +742,38 @@ def test_a_later_session_tells_not_applied_not_used_and_ineffective_apart(bench,
                'evidence': [{'ref': 'r', 'class': 'design'}], 'recheck': {'on': ['failure', 'version:worker'], 'note': 'n'}}
     intake.record_outcome(decision, outcome, store=store, repo=bench.repo)
     intake.record_outcome(look(), {**outcome, 'disposition': 'rejected', 'reason': 'evaluated'}, store=store, repo=bench.repo)
-    assert look()['action'] == 'no_op'
+    assert look()['action'] == look('recurred')['action'] == 'no_op'
+
+
+def test_a_change_beside_a_waiting_candidate_reopens_it(bench, tmp_path):
+    store, candidate = tmp_path / 'intake', bench.candidate()
+    result = bench.result(candidate)
+
+    def look():
+        return intake.evaluate(finding(), store=store, repo=bench.repo, experience=tmp_path / 'e')
+
+    def note():
+        return app.record_application(look(), bench.evaluate(candidate, result), implementation='Adapt', store=store,
+                                      repo=bench.repo)
+
+    note()
+    bench.write(PROMPT, HEAD + 'Rewritten by someone.\n' + TAIL)
+    bench.commit()
+    assert look()['action'] == 'no_op' and look()['unobserved'] == [f'file:{PROMPT}']
+    path = note()
+    assert json.loads(path.read_text())['disposition'] == 'defer' and look()['action'] == 'reopen'
+
+
+def test_a_recorded_adoption_survives_a_finding_with_more_parts(bench, tmp_path):
+    store, candidate = tmp_path / 'intake', bench.candidate()
+    result = bench.result(candidate)
+    receipt = bench.install(candidate, bench.apply(candidate))
+    for item, options in ((finding(), {}), (finding(versions={'worker': 'model-a/cli-1.0', 'evaluator': 'rubric-3'}),
+                                            {'installations': [receipt]})):
+        decision = intake.evaluate(item, store=store, repo=bench.repo, experience=tmp_path / 'e')
+        app.record_application(decision, bench.evaluate(candidate, result, **options), implementation='Adapt', store=store,
+                               repo=bench.repo)
+    assert len(intake.read_records(store)) == 2
 
 
 def test_a_reverted_or_refused_candidate_is_not_recorded_as_adopted(bench, tmp_path):
@@ -658,14 +787,21 @@ def test_a_reverted_or_refused_candidate_is_not_recorded_as_adopted(bench, tmp_p
                                                  repo=bench.repo).read_text())['disposition']
 
     merge = bench.apply(candidate)
+    receipt = bench.install(candidate, merge)
     merged = bench.evaluate(candidate, result)
     git(bench.repo, 'checkout', '-q', bench.base)
     with pytest.raises(ValueError, match='checkout of the merged revision'):
         note(merged)
     git(bench.repo, 'checkout', '-q', 'main')
     assert note(merged) == 'adopted'
+    note(bench.evaluate(candidate, result, installations=[receipt], works=[used(bench)]))
     git(bench.repo, 'revert', '--no-edit', merge)
     assert note(bench.evaluate(candidate, result)) == 'rejected'
+    assert note(bench.evaluate(candidate, result, authority={})) == 'rejected'      # and it stays that way
+    known = app.earlier_application(finding(), text_digest(candidate['text']), store=store)
+    assert bench.evaluate(candidate, result, earlier=known)['next']['status'] == 'stopped'
+    again = intake.evaluate(finding('recurred'), store=store, repo=bench.repo, experience=tmp_path / 'e')
+    assert again['action'] == 'no_op' and again['unobserved'] == ['failure']        # it is no longer in use
     stale = bench.result({**candidate, 'text': 'Other.\n'}, gain=0.0, run='x')
     assert note(bench.evaluate({**candidate, 'text': 'Other.\n'}, stale)) == 'rejected'
 
@@ -680,19 +816,23 @@ def test_a_removal_is_retired_and_its_recurrence_reopens(bench, tmp_path):
     def look():
         return intake.evaluate(item, store=store, repo=bench.repo, experience=tmp_path / 'e')
 
+    del item['versions']        # the edited file is all it depends on
+    app.record_application(look(), bench.evaluate(candidate, result), store=store, repo=bench.repo)
     receipt = bench.install(candidate, bench.apply(candidate))
     decision = look()
+    assert decision['action'] == 'no_op'
     for failed, action in ((False, 'no_op'), (True, 'reopen')):
         found = bench.evaluate(candidate, result, installations=[receipt], works=[used(bench, failed=failed)])
         path = app.record_application(look(), found, implementation='N/A', store=store, repo=bench.repo)
         assert json.loads(path.read_text())['disposition'] == 'retire' and look()['action'] == action
-    assert decision['latest'] is None
 
 
-@pytest.mark.parametrize('value', [{'candidate': 'sha256:' + '0' * 64, 'labels': ['done']}, {'labels': []}, 'merged',
-                                   {'candidate': 'latest', 'labels': ['merged']},
-                                   {'candidate': 'sha256:' + '0' * 64, 'labels': ['merged', 'merged']}])
-def test_an_unknown_application_label_is_refused(value):
+@pytest.mark.parametrize('value', [
+    {}, 'merged', {'labels': ['done']}, {'candidate': 'latest'}, {'labels': ['merged', 'merged']}, {'path': '/tmp/x'}])
+def test_an_application_has_exactly_the_documented_form(value):
+    good = {'candidate': 'sha256:' + '0' * 64, 'path': PROMPT, 'labels': ['merged']}
+    intake._check_application(good)
+    value = {**good, **value} if value and value != 'merged' else value
     with pytest.raises(ValueError, match='application'):
         intake._check_application(value)
 

@@ -34,16 +34,17 @@ lists the known ones). The parts that can change are ``failure`` (its state), ``
 ``source`` (its revision), ``version:<name>`` and ``file:<path>[::<symbol>]``. No part is the repository revision, so
 an unrelated commit changes nothing; name a ``symbol`` to depend on one definition of a large module. Not knowing a
 part, or not reproducing a failure, is never a change. ``recurred`` means the failure was seen again while the
-adopted change was in use; before any adoption it reads as ``failing``. When the adoption's ``application`` does not
-show a Work that used the change, ``recurred`` is listed in ``unobserved`` and changes nothing: establish the use first
+adopted change was in use; before any adoption it reads as ``failing``. When no adopted change that is still
+applied shows a Work that used it, ``recurred`` is listed in ``unobserved`` and changes nothing: establish the use first
 (``application.evaluate``, #2093). An ``application`` that holds ``observed_recurrence`` reopens the finding by itself.
+While an accepted change waits for its merge, a change of its own file is ``unobserved`` too: evaluate it again.
 
 An outcome::
 
     {"disposition": <DISPOSITIONS>, "reason": <REASONS>, "implementation": <IMPLEMENTATIONS> or None,
      "note": "why", "evidence": [{"ref": "...", "class": <EVIDENCE_CLASSES>}],
      "recheck": {"on": [<part names>], "note": "what change would matter"},
-     "application": {"candidate": "sha256:...", "labels": [<APPLICATION>]}}      # optional; written by application.py
+     "application": {"candidate": "sha256:...", "path": "...", "labels": [<APPLICATION>]}}   # optional, by application.py
 
 ``disposition`` is what happens to the research candidate; ``implementation`` is the C15 decision. Neither implies
 the other. ``application`` says how far an accepted change got, so a later session can tell a change that was never
@@ -336,6 +337,27 @@ def lookup(finding, *, store=None):
     return next((entry for entry in latest_records(store) if _key(entry['finding']) == _key(finding)), None)
 
 
+def candidate_history(finding, *, store=None):
+    """Every record for the same cause and source, oldest first."""
+    check_finding(finding)
+    return [entry for entry in read_records(store) if _key(entry['finding']) == _key(finding)]
+
+
+def _in_use(entries):
+    """Whether an adopted change that is still applied may have been in use: None when nothing is adopted."""
+    applied = {}
+    for entry in entries:
+        application = entry.get('application')
+        if application:
+            applied.pop(None, None)     # the same adoption, now with how far it got
+            applied[application['candidate']] = entry
+        elif entry['disposition'] in ('adopted', 'retire'):
+            applied[None] = entry
+    adopted = [entry for entry in applied.values() if entry['disposition'] in ('adopted', 'retire')]
+    return any('used' in entry['application']['labels'] if entry.get('application') else True
+               for entry in adopted) if adopted else None
+
+
 def _summary(entry):
     return {**{key: entry[key] for key in ('record', 'recorded_at', 'disposition', 'reason', 'implementation', 'note',
                                            'evidence', 'recheck')}, 'application': entry.get('application')}
@@ -371,23 +393,24 @@ def evaluate(finding, *, store=None, repo=REPO, experience=None):
     if latest:
         finding = _carry(finding, latest['finding'])
     parts = snapshot(finding, repo=repo)
-    if parts.get('failure') == 'recurred' and not any(
-            entry['disposition'] in ('adopted', 'retire') for entry in history):
-        parts['failure'] = 'failing'
     changed, unobserved, action = [], [], 'consider'
-    labels = ((latest or {}).get('application') or {}).get('labels')
-    if labels is not None and latest['disposition'] in ('adopted', 'retire'):
-        if 'observed_recurrence' in labels:
-            if parts.get('failure') != 'not_reproduced':
-                changed.append({'part': 'application', 'from': latest['disposition'], 'to': 'observed_recurrence'})
-        elif 'used' not in labels and parts.get('failure') == 'recurred':
-            parts['failure'] = 'failing'        # no Work is known to have used the change, so it cannot have failed
+    application = (latest or {}).get('application') or {}
+    if parts.get('failure') == 'recurred' and not _in_use(history):
+        parts['failure'] = 'failing'        # no change is known to have been in use, so none can have failed
+        if any(entry['disposition'] in ('adopted', 'retire') for entry in history):
             unobserved.append('failure')
+    if (latest and latest['disposition'] in ('adopted', 'retire') and parts.get('failure') != 'not_reproduced'
+            and 'observed_recurrence' in application.get('labels', ())):
+        changed.append({'part': 'application', 'from': latest['disposition'], 'to': 'observed_recurrence'})
+        if 'failure' in parts:
+            parts['failure'] = 'recurred'       # whichever word was used, so the next decision covers both
     if latest:
         for name in latest['recheck']['on']:
             differs = _differs(name, latest['parts'], parts)
+            if differs and latest['disposition'] == 'keep' and name.split('::')[0] == f"file:{application.get('path')}":
+                differs = None      # probably its own merge; ``application.evaluate`` tells
             if differs is None:
-                unobserved.append(name)
+                unobserved += [name] * (name not in unobserved)
             elif differs:
                 changed.append({'part': name, 'from': latest['parts'][name], 'to': parts[name]})
         action = 'reopen' if changed else 'resume' if latest['disposition'] == 'experiment' else 'no_op'
@@ -416,10 +439,11 @@ def evaluate(finding, *, store=None, repo=REPO, experience=None):
 
 
 def _check_application(value):
-    _need(value is None or _keys(value, ('candidate', 'labels'), ('candidate', 'labels'))
+    _need(value is None or _keys(value, ('candidate', 'path', 'labels'), ('candidate', 'path', 'labels'))
+          and _text(value['path']) and _plain(value['path'])
           and isinstance(value['candidate'], str) and re.fullmatch(r'sha256:[0-9a-f]{64}', value['candidate'])
           and isinstance(value['labels'], list) and len(set(value['labels'])) == len(value['labels'])
-          and set(value['labels']) <= set(APPLICATION), 'application needs the candidate digest and known labels')
+          and set(value['labels']) <= set(APPLICATION), 'application needs the candidate digest, its path and known labels')
 
 
 def _check_outcome(outcome, parts):
@@ -443,6 +467,24 @@ def _check_outcome(outcome, parts):
           'recheck names a file or symbol that does not exist')
 
 
+def outcome_parts(decision, disposition, application, latest, *, repo=REPO):
+    """``(parts, kept)``: the parts an outcome is stored with, and whether they are an earlier adoption's."""
+    adoption, before = disposition in ('adopted', 'retire'), (latest or {}).get('application')
+    same = latest and application and (before is None or before['candidate'] == application['candidate'])
+    if adoption and same and disposition == latest['disposition']:
+        # News about how far the same change got; what it was adopted against stays, so no later edit is absorbed.
+        return latest['parts'], True
+    if adoption:
+        parts = snapshot(decision['finding'], repo=repo)
+        if 'failure' in parts:
+            parts['failure'] = 'failing'        # what was adopted against; the next recurrence is news again
+        return parts, False
+    if latest and latest['disposition'] == 'experiment' and disposition != 'experiment' or (
+            disposition == 'defer' and same and before):    # what made the evidence stale is news to the next look
+        return latest['parts'], False
+    return decision['parts'], False
+
+
 def record_outcome(decision, outcome, *, store=None, repo=REPO, now=None):
     """Append one disposition for an evaluated finding and return the file.
 
@@ -458,19 +500,7 @@ def record_outcome(decision, outcome, *, store=None, repo=REPO, now=None):
     latest = lookup(finding, store=store)
     _need((latest['record'] if latest else None) == decision['latest'],
           'Another record was added since this decision: evaluate again')
-    parts = decision['parts']
-    application, earlier = outcome.get('application'), (latest or {}).get('application')
-    if (latest and application and outcome['disposition'] == latest['disposition']
-            and outcome['disposition'] in ('adopted', 'retire')
-            and (earlier is None or earlier['candidate'] == application['candidate'])):
-        # News about how far the same change got; what it was adopted against stays, so no later edit is absorbed.
-        parts = latest['parts']
-    elif outcome['disposition'] in ('adopted', 'retire'):
-        parts = snapshot(finding, repo=repo)
-        if 'failure' in parts:
-            parts['failure'] = 'failing'        # what was adopted against; the next recurrence is news again
-    elif latest and latest['disposition'] == 'experiment' and outcome['disposition'] != 'experiment':
-        parts = latest['parts']
+    parts, _ = outcome_parts(decision, outcome['disposition'], outcome.get('application'), latest, repo=repo)
     _check_outcome(outcome, parts)
     moment = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
     sequence = latest['sequence'] + 1 if latest else 1
