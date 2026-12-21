@@ -44,8 +44,9 @@ An outcome::
 
 ``disposition`` is what happens to the research candidate; ``implementation`` is the C15 decision. Neither implies
 the other. Evaluate from a checkout without the candidate's edits. An experiment's outcome is stored with the parts
-it was selected with, so its own edits are not a changed condition. After a merge record ``adopted`` or ``retire``
-from a checkout that holds the change: its files are read again.
+it was selected with, so its own edits are not a changed condition. When it is to run under changed ones, record
+``experiment`` again before running: only the caller knows which conditions a run had. After a merge
+record ``adopted`` or ``retire`` from a checkout that holds the change: its files are read again.
 
 Records live under ``$AGENTOS_EVAL_HOME/intake/``, outside the repository. Text experiments stay in ``revise``'s
 experience records; ``decision['experiments']`` shows those run on exactly this text.
@@ -292,7 +293,10 @@ def _store(store):
 
 
 def read_records(store=None):
-    """Every record, oldest first for each candidate. A damaged one raises: skipping it could retry something already rejected."""
+    """Every record, oldest first for each candidate. A damaged one raises.
+
+    Skipping it could retry something already rejected.
+    """
     records = []
     for path in _store(store).glob('*.json'):
         try:
@@ -371,7 +375,8 @@ def evaluate(finding, *, store=None, repo=REPO, experience=None):
             # Going back to conditions that were already turned down is not new evidence.
             same = [entry for entry in history if entry['disposition'] in ('keep', 'defer', 'rejected')
                     and all(entry['parts'].get(row['part']) == row['to'] for row in changed)
-                    and not any(_differs(name, entry['parts'], parts) for name in entry['recheck']['on'])]
+                    and not any(_differs(name, entry['parts'], parts)
+                                for name in {*entry['recheck']['on'], *latest['recheck']['on']})]
             if same:
                 prior, changed, action = same[-1], [], 'no_op'
         if action == 'resume':
@@ -435,9 +440,9 @@ def record_outcome(decision, outcome, *, store=None, repo=REPO, now=None):
     _check_outcome(outcome, parts)
     moment = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
     sequence = latest['sequence'] + 1 if latest else 1
-    entry = dict(outcome, schema=RECORD, sequence=sequence, recorded_at=moment.isoformat(), finding=finding, parts=parts,
-                 fingerprint=fingerprint(finding, parts), route=decision['route'], changed=decision['changed'],
-                 prior=decision['latest'])
+    entry = dict(outcome, schema=RECORD, sequence=sequence, recorded_at=moment.isoformat(), finding=finding,
+                 parts=parts, fingerprint=fingerprint(finding, parts), route=decision['route'],
+                 changed=decision['changed'], prior=decision['latest'])
     folder = _store(store)
     folder.mkdir(parents=True, exist_ok=True, mode=0o700)
     path = folder / _name(finding, sequence)

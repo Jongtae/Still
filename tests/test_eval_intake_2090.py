@@ -179,6 +179,27 @@ def test_an_experiments_own_edit_does_not_reopen_its_rejection(bench):
     assert bench.evaluate(finding())['action'] == 'no_op'
 
 
+def test_an_outcome_belongs_to_the_conditions_the_experiment_was_selected_with(bench):
+    def worker(name):
+        return finding(versions={'worker': name, 'evaluator': 'rubric-3'})
+    bench.record(bench.evaluate(worker('a')), 'experiment')
+    # The worker changed after the run: the result is about the old one.
+    stored = json.loads(bench.record(bench.evaluate(worker('b'))).read_text(encoding='utf-8'))
+    assert stored['parts']['version:worker'] == 'a'
+    # Selected again for the new one, the result is about the new one.
+    bench.record(bench.evaluate(worker('b')), 'experiment')
+    bench.record(bench.evaluate(worker('b')))
+    assert bench.evaluate(worker('b'))['action'] == 'no_op'
+
+
+def test_an_untested_combination_is_not_closed_by_an_older_rejection(bench):
+    bench.record(bench.evaluate(finding()))
+    bench.write('src/pkg/turn.py', DATA['files']['src/pkg/turn.py'].replace('done', 'changed'))
+    newer = finding(versions={'worker': 'model-b/cli-1.0', 'evaluator': 'rubric-3'})
+    bench.record(bench.evaluate(newer), on=['version:worker', FINISH])
+    assert bench.evaluate(finding())['action'] == 'reopen'
+
+
 def test_knowing_less_is_not_a_change_and_learning_the_cause_is(bench):
     bench.record(bench.evaluate(finding()), on=['failure', 'boundary'])
     for item in (failing('failing', text='failed'), failing('not_reproduced'), failing('recurred')):

@@ -30,7 +30,7 @@ Check the boundaries in order and mark each `ok`, `failed` or `unknown`: the eva
 
 - `no_op`: stop. Open no issue and run nothing. This is a good result.
 - `resume`: an experiment was already selected; continue it from its record.
-- `consider`, `reopen`: take the named path, once, at its smallest size. `reopen` says which condition changed. Read `related` and `experiments` first.
+- `consider`, `reopen`: take the named path, once, at its smallest size. `reopen` says which condition changed. Read `related` and `experiments` first. Record `experiment` before running, and again if a condition changed since: an outcome is stored under the conditions the experiment was selected with.
 
 Among several candidates take the one with the most expected benefit to the owner, or the most useful information, inside the budget. Counting news items, code or passing tests is not a reason. Removing an obsolete workaround is as good as adding something: compare the default behavior with and without it.
 
