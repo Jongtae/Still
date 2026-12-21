@@ -6,6 +6,7 @@
     python3 -m scripts.dev.research_tick pause --by owner|session --note <why>
     python3 -m scripts.dev.research_tick resume --by owner|session [--changed <what changed>] [<experiment>]
     python3 -m scripts.dev.research_tick close <experiment> --note <why>
+    python3 -m scripts.dev.research_tick settle <experiment> --worker-runs <n> --note <how it is known>
     python3 -m scripts.dev.research_tick adopted <experiment> --merge <sha> [--retire]
 
 Whether a step may run is ``research_delegation.check_step`` on the reviewed plan, asked before an experiment is
@@ -22,10 +23,13 @@ An experiment is one JSON file (``check_spec``; ``tests/test_research_tick_2092.
 
 - text (``agentos_eval revise``): ``arm`` steps with ``role`` current, candidate (``candidate``: its text file) and
   equal_retries, each with ``sweep_args`` and optional ``lines``; then one ``compare``.
-- code: ``tests`` steps with ``commit`` ("base" or a full sha), ``tests``, ``expect`` "pass" or "fail" and optionally
-  ``tests_from``, the commit whose test files are used.
-- twin: ``twin`` steps with ``commit``, ``data``, ``live``, ``seed``, ``day``, ``window`` and ``expect`` "passed" or
-  "failed", the ``live_twin accept`` verdict.
+- code: ``tests`` steps with ``commit`` ("base" or a full sha), ``tests``, ``expect`` "pass" or "fail" and, when the
+  candidate changes a test file, ``tests_from``, the commit whose test files both sides use.
+- twin: ``twin`` steps with ``commit``, ``data``, ``live`` (absolute paths), ``seed``, ``day``, ``window`` and
+  ``expect`` "passed" or "failed", the ``live_twin accept`` verdict.
+
+Code and twin steps come in pairs: the same check on the base and on the candidate, where the candidate must pass and
+the base must fail at least once. A base that passes too is a guard, and enough for the removal of a workaround.
 
 The base is the reviewed commit the tick ran from when it selected the experiment; every runner works in a fresh
 clone of an exact commit. State is one JSON checkpoint per experiment under ``$AGENTOS_EVAL_HOME/research-ticks/``.
@@ -66,6 +70,11 @@ KINDS = {'arm': ({'role', 'sweep_args'}, {'candidate', 'lines'}), 'compare': (se
          'tests': ({'commit', 'tests', 'expect'}, {'tests_from'}),
          'twin': ({'commit', 'data', 'live', 'seed', 'day', 'window', 'expect'}, set())}
 SPENDS = ('arm', 'twin')
+WINDOW = ('data', 'live', 'seed', 'day', 'window')
+#: What the interpreter of each runner must be able to import; no one environment here has all of it.
+MODULES = {'arm': 'inspect_ai', 'tests': 'pytest', 'twin': 'time_machine'}
+#: How long a step may queue for the machine-wide lock. Nothing has started then, so nothing is charged.
+QUEUE_SECONDS = 1800
 #: Which runners answer which intake route. A route missing here has none: observe, evaluator_change.
 ROUTES = {'revise': {'arm', 'compare'}, 'worktree_tests': {'tests', 'twin'}, 'integration_spike': {'tests', 'twin'},
           'removal_comparison': set(KINDS), 'live_twin': {'tests', 'twin'}}
@@ -101,6 +110,7 @@ class Setup:
     main: Callable        # () -> (text of delivery-plan.yaml, commit), both as reviewed on main now
     now: Callable         # () -> aware datetime
     meter: Callable       # () -> {'read_at': datetime, 'windows': [{'minutes', 'used_percent', 'resets_at'}]} or None
+    python: Callable      # (kind of step) -> interpreter that can run it, or None
     machine_lock: tuple = ()      # command prefix that queues for the machine-wide lock
     recheck_seconds: float = RECHECK_SECONDS
 
@@ -143,8 +153,10 @@ def _check_arm(step, registration):
     ids, epochs = arm_run._check_plan(registration, step['sweep_args'], step['role'], registration['target_path'])
     _need(needs['worker_runs'] >= len(ids) * epochs, f'Step {step["id"]} runs {len(ids) * epochs} worker runs')
     calls = options.get('--max-judge-calls', '')
-    _need(judge == 'none' or calls.isdecimal() and int(calls) <= needs['model_calls'],
-          'A judged arm caps --max-judge-calls within its model_calls')
+    _need(judge == 'none' or calls.isdecimal(), 'A judged arm caps --max-judge-calls')
+    # Still's own Judgment AI is qualified and used in every sandbox, and no record counts those calls.
+    _need(needs['model_calls'] > (0 if judge == 'none' else int(calls)),
+          'model_calls leaves no room for the Judgment AI of the sandboxes beside --max-judge-calls')
 
 
 def _check_commits(step):
@@ -161,8 +173,36 @@ def _check_commits(step):
         _need(step['expect'] in ('passed', 'failed'), 'expect is passed or failed')
         _need(all(isinstance(step[key], str) and step[key] and not step[key].startswith('-')
                   for key in ('data', 'live', 'seed', 'day', 'window')), 'A twin step names its inputs as text')
-        _need(not Path(step['live']).expanduser().resolve().is_relative_to(LIVE_DATA.resolve()),
-              'A replay reads a capture, never the live store')
+        _need(all(Path(step[key]).expanduser().is_absolute() for key in ('data', 'live')), 'data and live are absolute paths')
+        _need(not _is_live(step['live']) and not _is_live(step['data']), 'A replay reads a capture, never the live store')
+
+
+def _is_live(value, live=None):
+    """Whether a path is in the live store under any spelling: macOS ignores case, and a link has another name."""
+    live, path = Path(live or LIVE_DATA).resolve(), Path(value).expanduser().resolve()
+    same = any(str(item).casefold() == str(live).casefold() or item.exists() and live.exists() and item.samefile(live)
+               for item in (path, *path.parents))
+    store = live / 'private/quickstart.db'
+    return same or path.exists() and store.exists() and path.samefile(store)
+
+
+def _check_pairs(spec):
+    """Each check runs the same way on the base and on the candidate, so passing says something about the change."""
+    pairs, good = {}, {'tests': 'pass', 'twin': 'passed'}
+    for step in spec['steps']:
+        what = [step['kind'], *(step.get(key) for key in (('tests', 'tests_from') if step['kind'] == 'tests' else WINDOW))]
+        side = 'base' if step['commit'] == 'base' else 'candidate'
+        pair = pairs.setdefault(json.dumps(what), {})
+        _need(side not in pair, 'Two steps run the same check on the same commit')
+        pair[side] = step['expect'] == good[step['kind']]
+        if step['kind'] == 'tests':
+            _need('tests_from' in step or not {item.partition('::')[0] for item in step['tests']} & set(spec['paths']),
+                  'A candidate that changes a test file names tests_from, so both sides run the same test')
+    _need(all(pair.keys() == {'base', 'candidate'} for pair in pairs.values()),
+          'Every check runs on the base and on the candidate')
+    _need(all(pair['candidate'] for pair in pairs.values()), 'The candidate is expected to pass')
+    _need(spec['finding']['kind'] == 'workaround' or not all(pair['base'] for pair in pairs.values()),
+          'At least one check fails on the base, or nothing shows an improvement')
 
 
 def _sources(steps):
@@ -222,6 +262,7 @@ def check_spec(spec):
         commits = {step['commit'] for step in steps}
         _need('base' in commits and len(commits) == 2, 'Run the base and exactly one candidate commit')
         _need({step.get('tests_from', 'base') for step in steps} <= commits, 'tests_from is the base or the candidate')
+        _check_pairs(spec)
     _need(_sources(steps) <= set(spec['data_sources']),
           'data_sources leaves out what the steps read: ' + ', '.join(sorted(_sources(steps) - set(spec['data_sources']))))
     return registration
@@ -427,7 +468,24 @@ def _artifact(state, step, number):
     return _folder(state['id']) / f'attempt-{number}.{"xml" if step["kind"] == "tests" else "json"}'
 
 
-def _command(state, step, artifact):
+def _interpreter(kind):
+    """The first of this Python and the evaluation venv (``scripts/dev/eval_env.sh``) that has the runner's module."""
+    module = MODULES.get(kind, 'json')
+    for python in (sys.executable, str(eval_home() / 'venv/bin/python')):
+        if Path(python).exists() and subprocess.run([python, '-c', f'import {module}'], capture_output=True,
+                                                    timeout=120).returncode == 0:
+            return python
+    return None
+
+
+def _python(setup, step):
+    python = setup.python(step['kind'])
+    if not python:
+        raise Refused(f'no_python_with_{MODULES[step["kind"]]}')
+    return python
+
+
+def _command(state, step, artifact, python):
     """The runner's own command line."""
     files = _folder(state['id']) / 'files'
     if step['kind'] == 'arm':
@@ -435,19 +493,19 @@ def _command(state, step, artifact):
                   ['--current', '--target', state['spec']['paths'][0],
                    *(['--lines', step['lines']] if step.get('lines') else []),
                    *(['--equal-retries'] if step['role'] == 'equal_retries' else [])])
-        return [sys.executable, '-m', 'agentos_eval', 'revise', 'arm', *chosen, '--out', str(artifact), '--registration',
+        return [python, '-m', 'agentos_eval', 'revise', 'arm', *chosen, '--out', str(artifact), '--registration',
                 str(files / 'registration.json'), '--', *step['sweep_args'], '--no-local']
     if step['kind'] == 'compare':
         done = {attempt['step']: attempt['artifact'] for attempt in state['attempts'] if attempt['state'] == 'done'}
         by_role = {role: [arm['id'] for arm in state['spec']['steps'] if arm.get('role') == role]
                    for role in ('current', 'candidate', 'equal_retries')}
-        return [sys.executable, '-m', 'agentos_eval', 'revise', 'compare', '--baseline', done.get(by_role['current'][0], '<arm>'),
+        return [python, '-m', 'agentos_eval', 'revise', 'compare', '--baseline', done.get(by_role['current'][0], '<arm>'),
                 *(word for ident in by_role['candidate'] for word in ('--candidate', f'{ident}={done.get(ident, "<arm>")}')),
                 '--equal-retries', done.get(by_role['equal_retries'][0], '<arm>'),
                 '--registration', str(files / 'registration.json'), '--out', str(artifact)]
     if step['kind'] == 'tests':
-        return [sys.executable, '-m', 'pytest', '-q', '-p', 'no:cacheprovider', f'--junitxml={artifact}', *step['tests']]
-    return [sys.executable, '-m', 'evals.live_twin', '--data', step['data'], 'replay', step['live'], step['seed'],
+        return [python, '-m', 'pytest', '-q', '-p', 'no:cacheprovider', f'--junitxml={artifact}', *step['tests']]
+    return [python, '-m', 'evals.live_twin', '--data', step['data'], 'replay', step['live'], step['seed'],
             step['day'], str(artifact), '--window', step['window']]
 
 
@@ -467,7 +525,7 @@ def _arm_evidence(setup, state, step, artifact):
         wrong.append('run ledger')
     cost = arm.get('cost') or {}
     return {'wrong': wrong, 'verdict': None, 'met': True, 'pins': {'text': arm.get('text_digest'), 'run_id': arm.get('run_id')},
-            'observed': {'worker_runs': cost.get('worker_runs'), 'model_calls': cost.get('judge_calls'),
+            'observed': {'worker_runs': cost.get('worker_runs'),
                          'api_usd': cost.get('judge_usd', 0) + cost.get('worker_api_usd', 0)}}
 
 
@@ -507,7 +565,10 @@ def _twin_jobs(folder):
     from evals.live_twin.score import read_log
     if not folder.exists():
         return 0        # the replay makes this folder before it starts any AI
-    begin = next((row.get('start') for row in read_log(folder, 'timeline.jsonl', []) if row['kind'] == 'window'), None)
+    rows = read_log(folder, 'timeline.jsonl', [])
+    if not {'judgment_ready', 'started'} & {row['kind'] for row in rows}:
+        return 0        # Still was not started on the window yet
+    begin = next((row.get('start') for row in rows if row['kind'] == 'window'), None)
     try:
         with closing(readonly(folder / 'twin.db')) as db:
             return db.execute('SELECT count(*) FROM jobs WHERE created>=?', (begin,)).fetchone()[0]
@@ -526,11 +587,10 @@ def _twin_evidence(setup, state, step, artifact):
         wrong.append('expectation')
     if _git(setup.repo, 'rev-parse', 'HEAD:evals') != _git(setup.repo, 'rev-parse', f'{state["base"]}:evals'):
         wrong.append('evaluator')
-    window = ('data', 'live', 'seed', 'day', 'window')
     steps = {item['id']: item for item in state['spec']['steps']}
     for earlier in state['attempts']:
         if earlier['kind'] == 'twin' and earlier['state'] == 'done':
-            same = all(steps[earlier['step']][key] == step[key] for key in window)
+            same = all(steps[earlier['step']][key] == step[key] for key in WINDOW)
             if any(earlier['evidence']['pins'][key] != result['pins'][key]
                    for key in ('simulator', *(('inputs',) if same else ()))):
                 wrong.append('other simulator or inputs than ' + earlier['step'])
@@ -555,6 +615,12 @@ def _collect(setup, state, attempt, *, ended, minutes=None):
     """Settle an attempt from what its runner recorded. ``ended`` is why it stopped; an exit code proves nothing."""
     step = next(item for item in state['spec']['steps'] if item['id'] == attempt['step'])
     artifact, log = Path(attempt['artifact']), _folder(state['id']) / f'attempt-{attempt["number"]}.log'
+    if not _marker(state, attempt).exists() and ended != 'exit':
+        # The command itself never began: it was still queueing for the machine, or was stopped before that.
+        attempt.update(state='stopped', reason='not_started' if ended in ('crash', 'time_limit') else ended, unobserved=[],
+                       used=dict.fromkeys(KEYS, 0), ended_at=setup.now().isoformat())
+        _save(state)
+        return
     evidence, found = None, artifact.exists()
     if found:
         try:
@@ -583,6 +649,10 @@ def _collect(setup, state, attempt, *, ended, minutes=None):
         attempt.update(state='failed', reason=ended if ended == 'time_limit' else why)
         state.update(state='blocked', reason=f'{step["id"]}: {attempt["reason"]}')
     _save(state)
+
+
+def _marker(state, attempt):
+    return _folder(state['id']) / f'attempt-{attempt["number"]}.started'
 
 
 def _digest(path):
@@ -615,7 +685,7 @@ def _attempt(setup, state, step, lock):
     clone = folder / 'checkout'
     commit = _clone(setup, step, state['base'], clone)
     artifact.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-    command = _command(state, step, artifact)
+    command = _command(state, step, artifact, _python(setup, step))
     scope = Scope(setup)        # as it is on main now, not when this tick began
     with experiment._locked(_home()):
         if _paused():
@@ -631,16 +701,20 @@ def _attempt(setup, state, step, lock):
         _save(state)
     left = delegation._moment(scope.record['expires_at']) - setup.now()
     seconds = min(step['needs']['wall_clock_minutes'] * 60, max(0.0, left.total_seconds()))
-    begun, ended = time.monotonic(), None
-    checked = begun
+    marker, begun, ended = _marker(state, attempt), None, None
+    checked = time.monotonic()
+    here = [sys.executable, str(Path(__file__).with_name('bounded_run.py'))]
+    inner = [*here, '--started', str(marker), str(seconds), '--', *command]
+    longest = min(seconds + QUEUE_SECONDS, max(0.0, left.total_seconds()))
     with (folder / f'attempt-{number}.log').open('w') as log:
         child = subprocess.Popen(
-            [sys.executable, str(Path(__file__).with_name('bounded_run.py')), str(seconds), '--', *setup.machine_lock, *command],
+            [*here, str(longest), '--', *setup.machine_lock, *inner],
             cwd=clone, env=_environment(clone), stdin=subprocess.PIPE, stdout=log, stderr=subprocess.STDOUT,
             pass_fds=(lock,), start_new_session=True)
         try:
             while child.poll() is None and ended is None:
                 time.sleep(0.2)
+                begun = begun or (time.monotonic() if marker.exists() else None)
                 if _paused():
                     ended = 'paused'
                 elif time.monotonic() - checked >= setup.recheck_seconds:
@@ -649,9 +723,11 @@ def _attempt(setup, state, step, lock):
         finally:
             child.stdin.close()     # the supervisor stops the runner when this closes
             child.wait()
-    minutes = math.ceil((time.monotonic() - begun) / 0.6) / 100
+    minutes = math.ceil((time.monotonic() - begun) / 0.6) / 100 if begun else None
     if ended is None:
         ended = {124: 'time_limit', 125: 'crash'}.get(child.returncode, 'exit')
+    if marker.exists():
+        scope.checkout()        # edited meanwhile: the next clean tick reads the result
     _collect(setup, state, attempt, ended=ended, minutes=minutes)
     return attempt
 
@@ -754,17 +830,24 @@ def _select(setup, scope, spec, pins, files, ident):
     return state
 
 
-def _still_valid(setup, state):
-    """The conditions it was selected under still hold, or the experiment ends as stale."""
-    decision = intake.evaluate(state['spec']['finding'], repo=setup.repo)
-    if decision['latest'] != state['record']:
-        why = 'another record was added for this candidate'
+def _stale(setup, state):
+    """End the experiment when the conditions it was selected under no longer hold; ``None`` while they do."""
+    decision, latest = intake.evaluate(state['spec']['finding'], repo=setup.repo), intake.lookup(state['spec']['finding'])
+    if _ours(latest, state['id']) and latest['disposition'] != 'experiment':
+        # A tick filed this and died before its checkpoint. Its verdict is worked out again; `close` had none.
+        state['record'] = latest['record']
+        if _next(state) is None:
+            return None
+        end, why = 'closed', 'closed: ' + latest['note']
+    elif decision['latest'] != state['record']:
+        end, why = 'stale', 'another record was added for this candidate'
     elif decision['changed']:
-        why = 'changed since it was selected: ' + ', '.join(row['part'] for row in decision['changed'])
+        end, why = 'stale', 'changed since it was selected: ' + ', '.join(row['part'] for row in decision['changed'])
     else:
-        return
-    state.update(state='stale', reason=why)
+        return None
+    state.update(state=end, reason=why)
     _save(state)
+    return {'did': 'ended', 'reasons': [f'{end}: {why}'], 'notice': f'{state["id"]} ended: {why}'}
 
 
 def _next(state):
@@ -821,19 +904,20 @@ def _take(setup, scope, state, lock):
     """One step of an existing experiment."""
     for attempt in state['attempts']:
         if attempt['state'] == 'running':       # its lock is free, so its runner is gone; read what it left
+            scope.checkout()                    # an edited scorer must not read it
             _collect(setup, state, attempt, ended='crash')
-            if attempt['state'] == 'done':
+            if attempt['state'] == 'done' or state['state'] == 'blocked':
                 return _after(setup, state, attempt, 'recovered')
-    if state['state'] == 'open':
-        _still_valid(setup, state)
     if state['state'] != 'open':
         raise Refused(f'{state["state"]}: {state["reason"] or "waits for its next authority"}')
     step = _next(state)
+    scope.checkout()                            # an edit in this checkout is not a changed condition
     if step is None:
-        return _decide(setup, state)
+        return _stale(setup, state) or _decide(setup, state)
     if refused := scope.refusals(_request(state['spec'], step), usage(scope.program)):
         raise Refused(*refused)
-    scope.checkout()
+    if ended := _stale(setup, state):
+        return ended
     if step['kind'] in SPENDS:
         _capacity(setup)
     return _after(setup, state, _run(setup, state, step, lock), 'ran')
@@ -874,6 +958,8 @@ def tick(setup, path=None):
             _consider(setup, spec)
             if spec['steps'][0]['kind'] in SPENDS:
                 _capacity(setup)
+            for step in spec['steps']:
+                _python(setup, step)
             with _owned(spec['finding']) as lock:
                 state, ident = _find(spec, pins)
                 state = state or _select(setup, scope, spec, pins, files, ident)
@@ -920,7 +1006,8 @@ def plan(setup, path=None):
     if state['state'] == 'new':
         ask(_consider, setup, spec)
     if step:
-        found.update(needs=step['needs'], command=_command(state, step, _artifact(state, step, len(state['attempts']) + 1)))
+        found.update(needs=step['needs'], command=_command(state, step, _artifact(state, step, len(state['attempts']) + 1),
+                                                           ask(_python, setup, step) or 'python3'))
         if scope:
             reasons += scope.refusals(_request(spec, step), usage(scope.program))
             ask(scope.checkout)
@@ -998,10 +1085,28 @@ def close(setup, ident, note):
         for attempt in state['attempts']:
             if attempt['state'] == 'running':
                 _collect(setup, state, attempt, ended='crash')
-        state['record'] = _file(state, _outcome(state, 'defer', 'no_new_evidence', note, 'design'), repo=setup.repo)
+        try:
+            state['record'] = _file(state, _outcome(state, 'defer', 'no_new_evidence', note, 'design'), repo=setup.repo)
+        except Refused:
+            note += ' (a later record of this candidate stands)'
         state.update(state='closed', reason='closed: ' + note)
         _save(state)
     return {'did': 'closed', 'experiment': ident}
+
+
+def settle(setup, ident, worker_runs, note):
+    """State the worker runs of a replay that cannot be read back; never less than what was reserved for it."""
+    _need(note.strip(), 'Say how the number is known in --note')
+    with _owned(_checkpoint(ident)['spec']['finding']):
+        state, settled = _checkpoint(ident), 0
+        for attempt in state['attempts']:
+            if attempt['used'] and attempt['used']['worker_runs'] is None:
+                _need(worker_runs >= attempt['reserved']['worker_runs'], 'An unseen number is not less than its reservation')
+                attempt['used']['worker_runs'], attempt['stated'] = worker_runs, note
+                settled += 1
+        _need(settled, f'{ident} has no unknown worker runs')
+        _save(state)
+    return {'did': 'settled', 'experiment': ident}
 
 
 def adopted(setup, ident, merge, *, retire=False):
@@ -1034,12 +1139,15 @@ def _holds(repo, state, merge):
     paths, commits = state['spec']['paths'], {step.get('commit', 'base') for step in state['spec']['steps']} - {'base'}
     if commits:
         return not _git(repo, 'diff', '--name-only', commits.pop(), merge, '--', *paths)
-    merged = subprocess.run(['git', '-C', str(repo), 'show', f'{merge}:{paths[0]}'], capture_output=True, check=True).stdout
+    def held(commit):
+        return subprocess.run(['git', '-C', str(repo), 'show', f'{commit}:{paths[0]}'], capture_output=True, check=True).stdout
     compared = next(attempt for attempt in state['attempts'] if attempt['kind'] == 'compare' and attempt['state'] == 'done')
     for label, verdict in compared['evidence']['pins']['candidates'].items():
-        text = (_folder(state['id']) / 'files' / f'{label}.txt').read_bytes()
-        whole = revise._read_json(_folder(state['id']) / 'files' / f'{label}.json').get('lines') is None
-        if verdict == 'preferred' and (merged == text if whole else text in merged):
+        whole = (_folder(state['id']) / 'files' / f'{label}.txt').read_bytes()
+        if lines := revise._read_json(_folder(state['id']) / 'files' / f'{label}.json').get('lines'):
+            rows = held(state['base']).splitlines(keepends=True)
+            whole = b''.join(rows[:lines[0] - 1]) + whole + b''.join(rows[lines[1]:])
+        if verdict == 'preferred' and held(merge) == whole:
             return True
     return False
 
@@ -1076,7 +1184,7 @@ def _codex_meter():
 def real_setup():
     lock = MACHINE / 'testlock.py'
     return Setup(repo=ROOT, in_force=delegation.IN_FORCE, main=_reviewed_main, now=lambda: datetime.now(timezone.utc),
-                 meter=_codex_meter, machine_lock=(sys.executable, str(lock), '--') if lock.is_file() else ())
+                 meter=_codex_meter, python=_interpreter, machine_lock=(sys.executable, str(lock), '--') if lock.is_file() else ())
 
 
 def main(argv=None):
@@ -1094,13 +1202,17 @@ def main(argv=None):
     closing = actions.add_parser('close')
     closing.add_argument('ident')
     closing.add_argument('--note', required=True)
+    settling = actions.add_parser('settle')
+    settling.add_argument('ident')
+    settling.add_argument('--worker-runs', type=int, required=True)
+    settling.add_argument('--note', required=True)
     merged = actions.add_parser('adopted')
     merged.add_argument('ident')
     merged.add_argument('--merge', required=True)
     merged.add_argument('--retire', action='store_true')
     args = vars(parser.parse_args(argv))
     action = {'status': status, 'plan': plan, 'run': tick, 'pause': pause, 'resume': resume, 'close': close,
-              'adopted': adopted}[args.pop('action')]
+              'settle': settle, 'adopted': adopted}[args.pop('action')]
     try:
         result = action(real_setup(), **args)
     except Refused as exc:
