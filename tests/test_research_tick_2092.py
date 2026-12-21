@@ -1016,6 +1016,26 @@ for line in sys.stdin:
 """
 
 
+def capacity(meter):
+    try:
+        rt._capacity(rt.Setup(repo=ROOT, in_force=delegation.IN_FORCE, main=None, now=lambda: datetime.now(timezone.utc),
+                              meter=meter, python=None))
+    except rt.Refused as exc:
+        return exc.reasons
+    return []
+
+
+@pytest.mark.parametrize('minutes, reasons', [(0, []), (-6, ['capacity_unknown']), (1, ['capacity_unknown'])])
+def test_a_reading_is_as_old_as_its_own_end_and_never_from_the_future(tmp_path, monkeypatch, minutes, reasons):
+    monkeypatch.setenv('AGENTOS_EVAL_HOME', str(tmp_path))
+
+    def meter():
+        time.sleep(0.05)
+        return {'read_at': datetime.now(timezone.utc) + timedelta(minutes=minutes),
+                'windows': [{'minutes': 10080, 'used_percent': 1, 'resets_at': None}]}
+    assert capacity(meter) == reasons
+
+
 @pytest.mark.parametrize('answer, reasons', [
     # One weekly window, as on this machine, and two windows, as on other plans.
     ({'primary': (10080, 40)}, []), ({'primary': (10080, 85)}, ['live_reserve_10080_minutes']),
@@ -1046,16 +1066,20 @@ def test_the_account_is_asked_for_its_use_now(tmp_path, monkeypatch, answer, rea
     server = tmp_path / 'server.py'
     server.write_text(APP_SERVER % reply)
     begun = time.monotonic()
-    meter = rt._codex_meter((sys.executable, str(server)), seconds=2)
+    # Through the callback, as a tick asks: the reading ends after the check has begun.
+    assert capacity(lambda: rt._codex_meter((sys.executable, str(server)), seconds=2)) == reasons
     assert time.monotonic() - begun < 15        # also when the process that holds the pipe is a child of the command
-    found = []
-    try:
-        rt._capacity(rt.Setup(repo=ROOT, in_force=delegation.IN_FORCE, main=None, now=lambda: datetime.now(timezone.utc),
-                              meter=lambda: meter, python=None))
-    except rt.Refused as exc:
-        found = exc.reasons
-    assert found == reasons
     assert rt._codex_meter((str(tmp_path / 'missing'),)) is None
+
+
+def test_a_limit_the_provider_names_keeps_its_reset(tmp_path, monkeypatch):
+    monkeypatch.setenv('AGENTOS_EVAL_HOME', str(tmp_path))
+    at, server = int(time.time()) + 9000, tmp_path / 'server.py'
+    limits = {'primary': {'usedPercent': 99, 'windowDurationMins': 10080, 'resetsAt': at}, 'rateLimitReachedType': 'x'}
+    server.write_text(APP_SERVER % f"print(json.dumps({{'id': 2, 'result': {{'rateLimits': {limits!r}}}}}), flush=True)")
+    rt._record_limit(rt.Setup(repo=ROOT, in_force=delegation.IN_FORCE, main=None, now=lambda: datetime.now(timezone.utc),
+                              meter=lambda: rt._codex_meter((sys.executable, str(server))), python=None), 'one')
+    assert datetime.fromisoformat(json.loads((rt._home() / 'limit.json').read_text())['resets_at']).timestamp() == at
 
 
 def test_an_unchanged_failure_is_not_retried(bench):

@@ -361,7 +361,7 @@ def _capacity(setup):
             raise Refused('subscription_limit_reset_unknown')
         if now < datetime.fromisoformat(limit['resets_at']):
             raise Refused('subscription_limit_until ' + limit['resets_at'])
-    meter = setup.meter()
+    meter, now = setup.meter(), setup.now()     # in this order: a reading takes time and is stamped when it ends
     if not meter or not meter['windows'] or not timedelta(0) <= now - meter['read_at'] <= METER_MAX_AGE:
         raise Refused('capacity_unknown')
     for window in meter['windows']:
@@ -1258,10 +1258,14 @@ def _codex_meter(command=('codex', 'app-server'), seconds=30):
         windows = [limits[key] for key in ('primary', 'secondary') if limits.get(key)]
         if any(type(window['usedPercent']) not in (int, float) for window in windows):
             return None
-        return {'read_at': datetime.now(timezone.utc), 'windows': [
+        now = datetime.now(timezone.utc)
+
+        def reset(window):
+            at = datetime.fromtimestamp(window['resetsAt'], timezone.utc) if window.get('resetsAt') else None
+            return None if held and at and at <= now else at     # a limit that still holds has not reset
+        return {'read_at': now, 'windows': [
             {'minutes': window.get('windowDurationMins'), 'used_percent': 100 if held else window['usedPercent'],
-             'resets_at': datetime.fromtimestamp(window['resetsAt'], timezone.utc) if window.get('resetsAt') and not held else None}
-            for window in windows]}
+             'resets_at': reset(window)} for window in windows]}
     except (ArithmeticError, OSError, ValueError, KeyError, TypeError, AttributeError):
         return None
     finally:
