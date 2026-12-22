@@ -241,18 +241,17 @@ class LineLedger:
 
     # -- the read MANDATE (#1832) uses -----------------------------------------------------------------------
 
-    def losses(self, line_id, cut, *, since=None, share_since=None, now=None, db=None, day_opening=None):
+    def losses(self, line_id, cut, *, since=None, now=None, db=None, day_opening=None):
         """Each source's settlement-day and cumulative loss, adjusted for external flows when possible.
 
-        An explicit ``share_since`` supplies the cumulative share's start when no running terms set it.
-        The amount cap keeps its original window. A window with one complete observation starts at zero loss.
+        The cumulative amount and share are both measured from ``since``.
+        A window with one complete observation starts at zero loss.
         A supplied day opening is an account value for this settlement window. It has no source counters.
         """
         if db is None:
             with self.store.db() as db:
                 db.execute('BEGIN')
-                return self.losses(line_id, cut, since=since, share_since=share_since, now=now, db=db,
-                                   day_opening=day_opening)
+                return self.losses(line_id, cut, since=since, now=now, db=db, day_opening=day_opening)
         now = self.clock() if now is None else now
         window = cut_at_or_before(now, cut)
         # ``db`` may be the dispatch's own transaction so a cap is measured where the order is reserved.
@@ -278,8 +277,6 @@ class LineLedger:
                 return self._measure(selected, day=day, start=start)
 
             out[source] = {'day': measure(window, day=True), 'cumulative': measure(since)}
-            if share_since is not None and share_since != since:
-                out[source]['cumulative_pct'] = measure(share_since)
         return out
 
     @staticmethod

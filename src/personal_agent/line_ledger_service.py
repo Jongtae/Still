@@ -80,11 +80,15 @@ class LedgerService:
             return 'mapped'
         return 'value_missing' if share else 'loss_fields_missing'
 
-    def since(self, line_id):
-        """Where cumulative progress starts: when the running terms were confirmed, else the first read."""
-        status = self.ps.terms_service.status(line_id)
-        running = status and status.get('running')
-        return (running or {}).get('confirmed_at'), running
+    def since(self, line_id, db=None):
+        """``(start, running terms)``: cumulative progress starts when the line was entrusted (#2138).
+
+        Owner decision 2026-12-22: confirming or changing the terms, or entrusting the same line again, does not move
+        it; a new line starts its own.  The start is the line's first brief version, which is never pruned; None for
+        a forgotten or unreadable line, which leaves every cumulative cap unmeasured (fail closed).
+        """
+        status = self.ps.terms_service.status(line_id, db)
+        return self.service.lines.first_saved(line_id, db), (status and status.get('running'))
 
     def settle(self, line_id):
         ledger = self.ledger
@@ -347,7 +351,7 @@ class LedgerService:
                        (root['id'], window, job['id'], str(value)))
         return msg('owner_roots.baseline_saved', value=ll.amount(value))
 
-    def losses_in(self, line_id, db, *, delegation_start=None, root_id=None):
+    def losses_in(self, line_id, db, *, root_id=None):
         """#1832: ``(losses, day_window)`` measured on ``db`` (a dispatch's transaction), without settling.
 
         Settling writes rows in a transaction of its own, so it is left to the next ledger read; the losses read
@@ -359,8 +363,9 @@ class LedgerService:
         window = ll.cut_at_or_before(now, cut)
         if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='line_ledger_reads'").fetchone() is None:
             return {}, window
-        status = self.ps.terms_service.status(line_id, db)
-        since = ((status and status.get('running')) or {}).get('confirmed_at')
+        since, _running = self.since(line_id, db)
+        if since is None:
+            return {}, window
         ledger = ll.LineLedger(self.service.store, clock, ensure=False)
         opening = None
         if root_id and db.execute(
@@ -372,8 +377,7 @@ class LedgerService:
                 "AND window_start=? ORDER BY rowid LIMIT 1", (*ids, window)).fetchone()
             if baseline:
                 opening = Decimal(baseline['value'])
-        losses = ledger.losses(line_id, cut, since=since, share_since=since if since is not None else delegation_start,
-                               now=now, db=db, day_opening=opening)
+        losses = ledger.losses(line_id, cut, since=since, now=now, db=db, day_opening=opening)
         return losses, window
 
     # -- what runs and reads are told ------------------------------------------------------------------------
