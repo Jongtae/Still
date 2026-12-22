@@ -1497,7 +1497,7 @@ def test_x9_recovery_commit_gap_still_delivers_one_interrupted_reply(case):
     assert len(sent) == 1
 
 
-@pytest.mark.parametrize('stop_at', ['fence', 'task-cards', 'sqlite'])
+@pytest.mark.parametrize('stop_at', ['fence', 'before_commit', 'sqlite'])
 def test_x9_recovery_stop_rolls_back_status_fence_and_pending_reply(case, stop_at):
     """6: stopping after the status UPDATE commits neither half of recovery."""
     c, work = _telegram(case, 'running', 'none')
@@ -1509,14 +1509,16 @@ def test_x9_recovery_stop_rolls_back_status_fence_and_pending_reply(case, stop_a
         assert db.execute('SELECT status FROM jobs WHERE id=?', (work,)).fetchone()[0] == 'interrupted'
         original(db, jobs)
         raise error('stop inside recovery')
-    def stop_in_cards(db):
+    def stop_before_commit(key, value, *, db=None):
+        assert key == 'last_recovery'
         assert db.execute('SELECT status FROM jobs WHERE id=?', (work,)).fetchone()[0] == 'interrupted'
         row = db.execute('SELECT value FROM config WHERE key=?', (budget.ledger.key,)).fetchone()[0]
         assert json.loads(row)['epoch'] == json.loads(before)['epoch'] + 1
+        assert db.execute('SELECT delivery FROM jobs WHERE id=?', (work,)).fetchone()[0] == 'pending'
         raise error('stop inside recovery')
     patch = (mock.patch.object(WorkLedger, 'fence_restart', side_effect=stop_in_fence)
              if stop_at in ('fence', 'sqlite') else
-             mock.patch.object(type(c.store.telegram), 'delete_interrupted_task_cards', side_effect=stop_in_cards))
+             mock.patch.object(c.store, 'put', side_effect=stop_before_commit))
     with patch, pytest.raises(error, match='stop inside recovery'):
         c.service.recover_interrupted_work()
     assert c.store.job(work)['status'] == 'running'

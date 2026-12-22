@@ -503,9 +503,6 @@ class DirectMessageSurface(ConversationSurface):
             self._shown_reactions = {}
         return self._shown_reactions
 
-    def show_draft(self, job, state, text):
-        return False   # no editable drafts on a direct-message surface
-
     # -- ingestion ----------------------------------------------------------------------
     def _ingest_owner_message(self, message_id, text, reply_to, owner, generation, spoke=None, turn_data=None, *, quoted=False):
         """One owner message as Work, at most once and only in the current pairing; the Work id or None.

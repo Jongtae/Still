@@ -13,13 +13,12 @@ import secrets
 import time
 
 from . import work_mode
-from . import work_status as ws
 from .conversation_handoff import TelegramChannel
 from .conversation_projection import terminal_text
 from .messages import msg
 from .providers import ProviderError
 from .quickstart_service import (BROWSER_APPROVAL_PROMPT, LOCATION_NOT_CONTINUED_TEXT,
-                                 LOG, SUPERSEDED_WORK_ERROR)
+                                 LOG)
 
 
 class TelegramDelivery:
@@ -134,25 +133,6 @@ class TelegramDelivery:
         return {'ok':True}
 
     @staticmethod
-    def task_card_text(message, state):
-        labels={state:msg('state.'+state) for state in ('queued','running','succeeded','failed','cancelled','interrupted','unknown')}
-        # A request can itself contain a secret or pasted document excerpt.
-        # Cards are status controls, never a copy of user-provided content.
-        if state=='queued':return msg('card.queued')
-        if state=='running':return msg('card.running')
-        # #581: no "처리가 끝났습니다 → 결과 상태 보기" framing; the answer
-        # itself is the next bubble and speaks for the turn.
-        if state=='succeeded':return msg('card.succeeded')
-        # The card sits directly above the terminal bubble.  A partial turn
-        # must not be announced here as a finished result the bubble then
-        # refuses to show.
-        if state=='partial':return msg('line.only_some_steps_were_completed_see')
-        if state=='interrupted':return msg('card.interrupted')
-        if state=='awaiting_connection':return msg('card.awaiting_connection')
-        if state=='superseded':return SUPERSEDED_WORK_ERROR
-        return msg('card.state',state=labels.get(state,state))
-
-    @staticmethod
     def notification_text(kind):
         return {'completed':msg('notice.completed'),
                 'failed':msg('notice.failed'),
@@ -198,17 +178,6 @@ class TelegramDelivery:
                                [value for prefix in prefixes for value in (len(prefix),prefix)]).rowcount
             notices=service.store.telegram.cancel_orphan_notifications(db,names)
         return bool(replies or notices)
-
-    @staticmethod
-    def task_card_markup(job_id, state):
-        # #581: a succeeded card has served its purpose and keeps no control;
-        # other terminal states keep one on-demand 상세 (technical detail).
-        if state=='succeeded':return {'inline_keyboard':[]}
-        progress_label=msg('button.progress') if ws.is_active(state) else msg('button.details')
-        buttons=[{'text':progress_label,'callback_data':f'p7v:{job_id}'}]
-        if state=='queued':
-            buttons.append({'text':msg('button.cancel_work'),'callback_data':f'p7c:{job_id}'})
-        return {'inline_keyboard':[buttons]}
 
     @staticmethod
     def _callback_authorized(cfg, generation, sender, chat):

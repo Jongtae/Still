@@ -40,15 +40,13 @@ TELEGRAM_MAX_DOWNLOAD_BYTES = 20 * 1024 * 1024
 TELEGRAM_DOWNLOAD_ATTEMPTS = 3
 TELEGRAM_DOWNLOAD_BACKOFF = (1, 2)
 TELEGRAM_FAILURE_TEXT = msg('conversation_handoff.telegram_request_failed')
-#: ``stopped_message_generation`` carries the owner's Stop on a draft (#581).
 # #626: edited_message carries live-location updates and owner text edits;
 # an edit is recorded as a source revision, never replayed as a request.
 #: #996: ``message_reaction`` - the owner's emoji on an assistant message.  Telegram documents
 #: delivery for chats where the bot is an administrator; the bot asks for it anyway and treats
 #: every reaction that does arrive as the owner's signal.
-TELEGRAM_POLL_UPDATE_KINDS = ('message', 'edited_message', 'callback_query', 'stopped_message_generation',
-                              'message_reaction')
-#: Presence calls (reaction, chat action, draft) are best-effort decoration
+TELEGRAM_POLL_UPDATE_KINDS = ('message', 'edited_message', 'callback_query', 'message_reaction')
+#: Presence calls (reaction, chat action) are best-effort decoration
 #: sent while terminal delivery may be waiting on the same lock, so they get a
 #: short budget instead of the full delivery timeout.
 TELEGRAM_PRESENCE_TIMEOUT = 4
@@ -348,31 +346,6 @@ class TelegramChannel:
         return self.call('sendChatAction', {'chat_id': chat_id, 'action': action},
                          timeout=TELEGRAM_PRESENCE_TIMEOUT)
 
-    def send_message_draft(self, chat_id, draft_id, text, can_stop=True):
-        """Show an ephemeral draft.
-
-        Callers never send empty text: Telegram's empty "Thinking…" placeholder
-        renders as a blank bubble on the owner's iOS client (#581, #835).
-        """
-        body = {'chat_id': chat_id, 'draft_id': draft_id, 'text': text}
-        if can_stop:
-            body['can_stop'] = True
-        return self.call('sendMessageDraft', body, timeout=TELEGRAM_PRESENCE_TIMEOUT)
-
-    def send_rich_message_draft(self, chat_id, draft_id, blocks, can_stop=True):
-        """Show an ephemeral rich draft: Telegram's animated thinking block (#858).
-
-        ``blocks`` is the ``InputRichMessage.blocks`` list
-        (``telegram_presence.rich_draft_blocks``): first an
-        ``InputRichBlockThinking`` (``<tg-thinking>``), which Bot API 10.3
-        allows only in ``sendRichMessageDraft``, then optionally one paragraph.
-        The same ``draft_id`` as the plain draft, so Stop maps back the same way.
-        """
-        body = {'chat_id': chat_id, 'draft_id': draft_id, 'rich_message': {'blocks': list(blocks)}}
-        if can_stop:
-            body['can_stop'] = True
-        return self.call('sendRichMessageDraft', body, timeout=TELEGRAM_PRESENCE_TIMEOUT)
-
     def get_updates(self, offset, timeout=5, allowed_updates=None, limit=20):
         """Long-poll only the update kinds this conversation actually handles."""
         kinds = TELEGRAM_POLL_UPDATE_KINDS if allowed_updates is None else allowed_updates
@@ -656,7 +629,6 @@ CAPABILITY_NEED_QUESTION = prompt('capability_need').format(
 # Judgment AI.  The candidates come from the caller (``telegram_presence``
 # keeps the curated, documented set); the questions here only frame the choice.
 TURN_REACTION_QUESTION = prompt('turn_reaction') + '\n\n' + prompt('voice')
-CLOSING_REACTION_QUESTION = prompt('closing_reaction') + '\n\n' + prompt('voice')
 #: #1901: the form rewrite of a worker's chat answer that measurably reads badly.
 REPLY_FORM_QUESTION = prompt('reply_form') + '\n\n' + prompt('voice')
 REPLY_FORM_SCHEMA = {'type': 'object', 'additionalProperties': False,
@@ -1079,24 +1051,6 @@ class ConversationJudgments:
             return None
         context = self._context('turn-reaction', {'owner_message': utterance}, uncut='owner_message')
         decision = self.engine.choose(context, candidates, TURN_REACTION_QUESTION)
-        return self.policy.selection(decision)
-
-    def closing_reaction(self, utterance, candidates, wrote=False):
-        """The reaction emoji that closes a succeeded, delivered answer (#858).
-
-        Asked only when ``outcome_reaction`` already allows a closing emoji;
-        the context contains the owner message and content-free delivery facts,
-        never the answer text, which may contain private source material.
-        ``wrote`` says the Work observably saved a note or Memory item.
-        """
-        candidates = tuple(candidates)
-        if not candidates:
-            return None
-        facts = {'owner_message': utterance,
-                 'answer_delivered': 'yes',
-                 'saved_a_note_or_memory': 'yes' if wrote else 'no'}
-        context = self._context('closing-reaction', facts, uncut='owner_message')
-        decision = self.engine.choose(context, candidates, CLOSING_REACTION_QUESTION)
         return self.policy.selection(decision)
 
     def reply_form(self, request, answer, surface, work_id=None):
@@ -2295,9 +2249,7 @@ class ConnectorHandoff:
             # Every exit from `awaiting_connection` is reached through this
             # index -- resume, supersession and denial all look the record up
             # -- so releasing the handle without also giving the Work a
-            # terminal state stranded it: the job reported "연결 대기" forever,
-            # the task card draws its cancel button for `queued` alone, and no
-            # owner action could clear it.
+            # terminal state stranded it: the job reported "연결 대기" forever.
             if exc.reason in RETRYABLE_RESUME_REASONS:
                 raise ConversationHandoffError(exc.reason) from None
             # Terminal: drop the dead handle, and give the Work a terminal

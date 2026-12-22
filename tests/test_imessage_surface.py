@@ -164,8 +164,8 @@ class Registration(IMessageCase):
 
     def test_no_capability_that_the_protocol_cannot_carry(self):
         caps = self.surface.capabilities
-        self.assertEqual((caps.typing, caps.live_drafts, caps.buttons, caps.native_stop, caps.action_approvals),
-                         (False, False, False, False, False))
+        self.assertEqual((caps.typing, caps.buttons, caps.action_approvals),
+                         (False, False, False))
 
     def test_an_unconfigured_service_has_no_transport_and_sends_nothing(self):
         service = AgentService(QuickStore(Path(self.store.root).parent / 'other'))

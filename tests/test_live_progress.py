@@ -1,4 +1,4 @@
-"""SEC-PROGRESS-01 / #718: observed steps stay available; Telegram shows only dots (#445).
+"""SEC-PROGRESS-01 / #718: observed steps stay available during Work.
 
 The model writes the wording (an optional ``status`` on every tool call); Still
 validates, bounds and redacts it, records it on the call's own ``running`` event
@@ -30,19 +30,14 @@ from personal_agent.subscription_engines import SubscriptionEngines
 from personal_agent.providers import ModelAdapter
 from personal_agent.quickstart_service import AgentService
 from personal_agent.quickstart_store import QuickStore
-from personal_agent.telegram_presence import (DEFAULT_STEP_TEXT, NO_STEP_LINE, RETRY_STEP_TEXT, PresenceTiming,
-                                              draft_body_text, draft_frame, draft_id_for, draft_step,
-                                              draft_step_details, step_line)
 
 CHAT = 4242
 GENERATION = 'g1'
 SECRET = 'zq9Wm4LtHv82PkXr'
-DRAFT_METHODS = ('sendMessageDraft', 'sendRichMessageDraft')
-from personal_agent.telegram_presence import DOTS_FRAMES
+from personal_agent.telegram_presence import (DEFAULT_STEP_TEXT, NO_STEP_LINE, RETRY_STEP_TEXT, WaitState,
+                                              draft_step, draft_step_details, step_line)
 from personal_agent.telegram_locale import ai_text
 
-#: The dots of the first three drafts, whatever the frame count (#921).
-DOTS = tuple(DOTS_FRAMES[index % len(DOTS_FRAMES)] for index in range(3))
 
 
 def running(tool, step, call_id=None, created=1.0):
@@ -124,10 +119,8 @@ class StatusArgumentTests(unittest.TestCase):
 
 
 class StepLineTests(unittest.TestCase):
-    def test_before_any_call_the_draft_has_no_step_line(self):
-        # #835: the draft then shows the dots alone.
+    def test_before_any_call_there_is_no_step_line(self):
         self.assertEqual(draft_step([]), (NO_STEP_LINE, False))
-        self.assertEqual(draft_frame(NO_STEP_LINE, 0), DOTS[0])
 
     def test_model_status_wins_and_generic_lines_are_keyed_on_kind_and_target(self):
         self.assertEqual(step_line({'action': 'web_search', 'status': '환율을 찾고 있어요', 'query': 'q'}), '환율을 찾고 있어요')
@@ -183,7 +176,7 @@ class StepLineTests(unittest.TestCase):
                   running('browser_click', {'action': 'browser_click'}, created=3.0)]
         self.assertEqual(draft_step(events), ('shop.example에서 고르고 있어요', False))
 
-    def test_payment_step_in_flight_hides_the_draft_line(self):
+    def test_payment_step_in_flight_hides_the_wait_status_line(self):
         events = [running('browser_click', {'action': 'browser_click', 'approval': True})]
         self.assertEqual(draft_step(events), (None, True))
 
@@ -375,13 +368,6 @@ class LingeringDescendantTests(unittest.TestCase):
 
 class _TelegramCase(unittest.TestCase):
     def setUp(self):
-        # #1593: these tests exercise the draft surface, which Telegram itself no longer declares.
-        from personal_agent.conversation_surface import SurfaceCapabilities
-        from personal_agent.telegram_surface import TelegramSurface
-        drafts = mock.patch.object(TelegramSurface, 'capabilities', SurfaceCapabilities(
-            reactions=True, typing=True, live_drafts=True, buttons=True, native_stop=True, action_approvals=True))
-        drafts.start()
-        self.addCleanup(drafts.stop)
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.store = QuickStore(Path(self.temp.name) / 'data')
@@ -408,26 +394,19 @@ class _TelegramCase(unittest.TestCase):
             'text': text}}, GENERATION)
         return self.store.jobs()[0]['id']
 
-    def drafts(self):
-        """Each draft edit as the text it shows (#858: the thinking block's text)."""
-        return [draft_body_text(body) for method, body in self.calls if method in DRAFT_METHODS]
-
-
-class ScriptedLoopDraftTests(_TelegramCase):
-    """The direct-API loop: observed steps never enter the dots draft (#445)."""
+class ScriptedStepTests(_TelegramCase):
+    """Observed steps and approval waits in the direct-API loop."""
 
     def setUp(self):
         super().setUp()
         self.script = []           # model turns: list of tool-call batches, then text
-        self.ticks = {}            # hook name -> offsets (seconds after the request) to tick at
-        self.job = None
+        self.before_tool = None
 
         def model(url, body, headers=None, timeout=60):
             tools = [t.get('function', {}).get('name') or t.get('name') for t in body.get('tools', [])]
             if 'agentos_connection_probe' in tools:
                 return {'message': {'content': '', 'tool_calls': [
                     {'id': 'probe', 'function': {'name': 'agentos_connection_probe', 'arguments': {}}}]}}
-            self.tick('model')
             turn = self.script.pop(0) if self.script else '확인했습니다.'
             if isinstance(turn, str):
                 return {'message': {'content': turn}}
@@ -441,18 +420,12 @@ class ScriptedLoopDraftTests(_TelegramCase):
         test = self
 
         def execute(caps, name, args):
-            test.tick(name)
+            if test.before_tool is not None:
+                test.before_tool(name)
             return original(caps, name, args)
         patcher = mock.patch.object(Capabilities, 'execute', execute)
         patcher.start()
         self.addCleanup(patcher.stop)
-
-    def tick(self, hook):
-        running = [job for job in self.store.jobs() if job['status'] == 'running']
-        offsets = self.ticks.get(hook)
-        if running and offsets:
-            for offset in offsets.pop(0) if isinstance(offsets[0], tuple) else (offsets.pop(0),):
-                self.service.acknowledge_long_work(now=running[0]['created'] + offset)
 
     def run_turn(self, text):
         job_id = self.receive(text)
@@ -460,81 +433,37 @@ class ScriptedLoopDraftTests(_TelegramCase):
         self.service.deliver_one()
         return self.store.job(job_id)
 
-    def test_the_draft_omits_each_step_with_model_status_or_generic_fallback(self):
-        self.script = [[('list_notes', {'status': '저장한 메모를 훑어보고 있어요'})],
-                       [('list_memory', {})],
-                       '정리했습니다.']
-        # Model turn 1 at +6 s, the note read at +8 s, model turn 2 at +9 s and
-        # the memory read at +9.2 s (both rate-limited), the memory read again
-        # at +10 s, model turn 3 at +13 s.
-        self.ticks = {'model': [6, 9, 13], 'list_notes': [8], 'list_memory': [(9.2, 10)]}
+    def test_model_status_is_recorded_on_the_observed_call(self):
+        self.script = [[('list_notes', {'status': '저장한 메모를 훑어보고 있어요'})], '정리했습니다.']
         job = self.run_turn('메모랑 기억 좀 정리해줘')
-        # #445/#978: step changes leave the dots unchanged, so no re-send is due.
-        self.assertEqual(self.drafts(), [DOTS[0]])
-        draft_ids = {body['draft_id'] for method, body in self.calls if method in DRAFT_METHODS}
-        self.assertEqual(draft_ids, {draft_id_for(job['id'])}, 'one draft, edited in place (Stop maps back)')
-        for method, body in self.calls:
-            if method in DRAFT_METHODS:
-                self.assertTrue(body['can_stop'])
-        # #858: the animated thinking block, never the plain draft while the rich one is accepted.
-        self.assertNotIn('sendMessageDraft', [method for method, _body in self.calls])
         # The status is recorded on the call's own running event, never passed to the tool.
         steps = [event['trace'].get('step') for event in self.store.task_events(job['id']) if event['status'] == 'running']
         self.assertIn({'action': 'list_notes', 'status': '저장한 메모를 훑어보고 있어요'}, steps)
 
-    def test_rate_limit_and_dedupe_omit_even_the_latest_step(self):
-        self.script = [[('list_notes', {'status': '첫 단계'})], [('list_memory', {'status': '둘째 단계'})], '끝']
-        # Draft at +6; +6.5 is rate-limited; +7.6 keeps the same dots (#445/#978).
-        self.ticks = {'model': [6], 'list_notes': [6.5], 'list_memory': [7.6]}
-        self.run_turn('두 단계 해줘')
-        self.assertEqual(self.drafts(), [DOTS[0]])
-        self.assertEqual(PresenceTiming().dots_refresh, 1.5)
-
-    def test_stop_ends_step_drafts(self):
-        self.script = [[('list_notes', {'status': '메모 보는 중'})], [('list_memory', {'status': '기억 보는 중'})], '끝']
-        outcomes = []
-        self.ticks = {'model': [6], 'list_notes': [8]}
-        original_tick = self.tick
-
-        def tick(hook):
-            original_tick(hook)
-            if hook == 'list_notes':
-                job = [j for j in self.store.jobs() if j['status'] == 'running'][0]
-                outcomes.append(self.service.ingest_stop({'chat': {'id': CHAT, 'type': 'private'},
-                                                          'draft_id': draft_id_for(job['id'])}, GENERATION))
-                for offset in (10, 30):
-                    self.service.acknowledge_long_work(now=job['created'] + offset)
-        self.tick = tick
-        self.run_turn('긴 조사 부탁해')
-        self.assertEqual(outcomes, ['running'])
-        self.assertEqual(self.drafts(), [DOTS[0]], 'no step line or draft after Stop (#445)')
-
-    def test_a_stored_secret_in_the_status_never_reaches_the_draft(self):
+    def test_a_stored_secret_in_the_status_never_reaches_evidence(self):
         self.store.secret('decision_model_key', SECRET)
         self.script = [[('list_notes', {'status': f'{SECRET} 메모 확인 중'})], '끝']
-        self.ticks = {'model': [6], 'list_notes': [8]}
         job = self.run_turn('메모 보여줘')
-        self.assertEqual(self.drafts(), [DOTS[0]])
-        for text in self.drafts():
-            self.assertNotIn(SECRET, text)
         for event in self.store.task_events(job['id']):
             self.assertNotIn(SECRET, json.dumps(event['trace'], ensure_ascii=False))
 
 
-
     def test_pending_approval_prompt_is_the_only_surface(self):
         self.script = [[('list_notes', {'status': '메모 보는 중'})], '끝']
-        self.ticks = {'model': [6], 'list_notes': [8]}
-        original_tick = self.tick
+        observed = []
 
         def tick(hook):
             if hook == 'list_notes':
-                job = [j for j in self.store.jobs() if j['status'] == 'running'][0]
+                job = next(job for job in self.store.jobs() if job['status'] == 'running')
+                self.service.live_acknowledgements[job['id']] = '메모를 확인하고 있어요.'
+                state = WaitState()
+                observed.append(self.service._draft_step_text(job, state))
                 self.service.queue_notification(job, 'browser_approval_needed', fingerprint='d1')
-            original_tick(hook)
-        self.tick = tick
+                observed.append(self.service._draft_step_text(job, state))
+
+        self.before_tool = tick
         self.run_turn('메모 보여줘')
-        self.assertEqual(self.drafts(), [DOTS[0]])
+        self.assertEqual(observed, ['메모를 확인하고 있어요.', None])
 
 
 CLI_WITH_SEARCH = '''#!{python}
@@ -552,10 +481,10 @@ emit({{"type": "item.completed", "item": {{"id": "m1", "type": "agent_message", 
 '''
 
 
-class CliRouteDraftTests(_TelegramCase):
-    """The CLI route: streamed search items leave the dots draft unchanged (#445)."""
+class CliRouteStepTests(_TelegramCase):
+    """The CLI route redacts a streamed search item while the Work runs."""
 
-    def test_streamed_native_search_keeps_a_dots_only_draft_while_the_cli_runs(self):
+    def test_streamed_search_is_redacted_and_ends_with_the_run(self):
         root = Path(self.temp.name)
         go = root / 'go'
         script = root / 'fake-codex'
@@ -577,21 +506,16 @@ class CliRouteDraftTests(_TelegramCase):
             deadline = time.time() + 20
             while time.time() < deadline and not self.service.live_steps.get(job_id):
                 time.sleep(0.05)
-            job = self.store.job(job_id)
-            if job:
-                self.service.acknowledge_long_work(now=job['created'] + 6)
-                during.append(list(self.drafts()))
+            step = self.service.live_steps.get(job_id)
+            if step:
+                during.append(step)
             go.write_text('go')
         watcher = threading.Thread(target=watch, daemon=True)
         watcher.start()
         self.assertTrue(self.service.run_one())
         watcher.join(5)
-        self.assertEqual(len(during), 1)
-        [line] = during[0]
-        # #445: neither the query nor the generic search line enters the draft.
-        self.assertEqual(line, DOTS[0])
-        self.assertNotIn(SECRET, line, 'the query is redacted like the recorded event')
-        self.assertNotIn('[redacted]', line)
+        [step] = during
+        self.assertNotIn(SECRET, repr(step))
         self.assertNotIn(job_id, self.service.live_steps, 'the live step ends with the run')
         self.assertEqual(self.store.job(job_id)['status'], 'succeeded')
 

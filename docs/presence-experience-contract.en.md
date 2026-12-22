@@ -67,15 +67,15 @@ A paired remote surface serves one owner identity in the owner's private convers
 
 Each Work has one terminal reply. Record send intent before sending. An uncertain send is not blindly replayed; a send known not to have reached the service follows the supported bounded retry/backoff path. Interim updates are not the terminal reply.
 
-Typing, drafts and reactions are best-effort presentation. A failure there must not fail, duplicate or change the Work. Serialize presence calls and final delivery so a stale typing/draft update cannot follow the answer. Pending approval is the active interaction; approval/payment waits suppress the transient draft and progress reaction.
+Typing, wait status and reactions are best-effort presentation. Serialize presence calls and final delivery so a stale indicator cannot follow the answer. Approval and payment waits suppress the one-line wait status.
 
-Optional behavior follows declared capabilities (`reactions`, `typing`, `live_drafts`, `buttons`, `native_stop`), not a core branch on a surface's name. Without reactions, show none; without drafts, use typing where available; without either, wait without fabricating another capability. Truthful final delivery remains required.
+Optional behavior follows declared surface capabilities. A surface can show reactions, typing, one-line wait status or buttons where supported. Truthful final delivery remains required.
 
 A typed reply or reaction concerning a pending owner item is interpreted in context through the existing owner-act judgment, settling at most the applicable item. A bound button is an exact action, not another model judgment. Unknown or unavailable interpretation does not approve anything.
 
 ### Telegram bindings and formatting
 
-Pairing uses the one-time start code and the private owner identity. Work, prompts and callbacks bind to the bot generation and chat; reconnecting does not authorize callbacks from an earlier generation. A native Stop is reconciled with the actual state: cancelling queued work is not proof that a running remote action was stopped.
+Pairing uses the one-time start code and the private owner identity. Work, prompts and callbacks bind to the bot generation and chat; reconnecting does not authorize callbacks from an earlier generation. Queued Work can still be cancelled in conversation.
 
 Replies use the supported Telegram HTML projection. Render Markdown tables as a header and one line per data row, preserving safe inline formatting and links; retain the model's original answer in the store. A single plain-text retry is allowed when the service explicitly refuses the formatting, not after an uncertain send. Slack uses its supported Markdown message/block path, with the same distinction between a formatting refusal and an uncertain delivery. Mattermost renders its supported Markdown. Media and input widgets are offered only where that adapter implements them.
 
@@ -87,27 +87,25 @@ A short ordinary request normally produces one useful answer. Internal Work and 
 
 ### Long work
 
-Send additional information only when it changes what the owner needs to know. The paired Telegram path has no routine acknowledgement card: queued work can use the received reaction, and running work uses native thinking/typing presence.
+Send additional information only when it changes what the owner needs to know. The paired Telegram path has no routine acknowledgement card: queued work can use the received reaction, and running work uses native typing presence.
 
 The first plan may provide a **plan preview** when the model judges the work needs more than a short reply. Show the understanding, any assumption, approach and two to five short steps once, before the worker starts. The preview is a durable message the owner can correct. Do not add worker/model/reason machinery to that message; the preview shown to the owner also reaches the worker brief and steer judgment. A failed preview send does not change the Work's authority or result.
 
-After a preview, `tell_owner` allows at most three brief, meaningful updates per Work. The worker chooses whether a finding deserves an interruption. Updates are transcript rows marked `delivery_projection='update'`, not the final answer or proof that the goal is complete. The transient draft remains ordinary waiting presence.
+After a preview, `tell_owner` allows at most three brief, meaningful updates per Work. The worker chooses whether a finding deserves an interruption. Updates are transcript rows marked `delivery_projection='update'`, not the final answer or proof that the goal is complete.
 
-### Telegram presence: reactions, thinking draft and typing (#581, #835, #858)
+### Telegram reactions and typing (#581, #835, #858)
 
 These rules describe the adapter at the review baseline, not a guarantee that every client accepts every optional method.
 
-**Reactions.** A natural-language turn receives the deterministic eyes fallback; exact commands do not. A qualified model choice from the curated supported emoji set may replace it using only the redacted owner message. Unavailable, unconfident or out-of-set choices keep the fallback. No per-tool reaction judgment runs. Closing reactions are allowed only for a succeeded, delivered, non-blocked answer with no owner item awaiting a decision. That judgment receives the owner message and content-free delivery/write facts, never the answer body or private source material. Otherwise remove the reaction without a positive replacement. A parked connection/context Work can keep its received reaction until it ends. Do not resend an unchanged reaction.
+**Reactions.** A natural-language turn receives the deterministic eyes fallback; exact commands do not. A qualified model choice from the curated supported emoji set may replace it using only the redacted owner message. Unavailable, unconfident or out-of-set choices keep the fallback. No per-tool reaction judgment runs. Closing reactions are allowed only for a succeeded, delivered, non-blocked answer with no owner item awaiting a decision. An observed note or Memory write uses ✍ and another success uses 👌. Other terminal replies clear the reaction. A parked connection/context Work can keep its received reaction until it ends. Do not resend an unchanged reaction.
 
-**Thinking draft.** At five seconds, the preferred rich draft can show the animated thinking block and Stop with the non-empty dots text. Check at the existing 1.5-second interval and resend only after a change or the 20-second keepalive. An explicit refusal disables that rich method for this Work; fall back to the plain draft, then typing only if that too is refused. Keep one draft identity for edits. An approval wait suppresses it. These fallbacks change presentation, never execution or result truth.
+**Removed draft and Stop.** #1593 disabled Telegram's live thinking draft and its native Stop because the draft kept the owner from sending messages. #2141 removed both paths.
 
-**Developer mode.** Default off. Exact `/dev on` and `/dev off` persist the preference; `/dev` or an unknown argument reports state/usage without a model call. When enabled, the draft can show the worker, model and effort actually passed to the current launch, or the explicit default-model label when none was passed. This is launch metadata, not a fabricated observed provider identity. With developer mode off, Telegram shows dots, the web step line is empty and Slack uses its native loading state. Approval/payment waits suppress either mode. It is also the `developer_mode enabled` setting (#705): the owner's AI reads it through `settings_read` and, on the owner's direct request, changes it through `settings_change` with the same setter as `/dev`.
+**Developer mode.** Default off. Exact `/dev on` and `/dev off` persist the preference; `/dev` or an unknown argument reports state/usage without a model call. Where a one-line wait status is supported, developer mode can show the launch worker, model and effort or the explicit default-model label. Telegram uses typing in either mode. It is also the `developer_mode enabled` setting (#705): the owner's AI reads it through `settings_read` and, on the owner's direct request, changes it through `settings_change` with the same setter as `/dev`.
 
 **Owner commands.** One list beside the exact-command parser (`OWNER_COMMANDS`, #705) feeds both the `/help` reply and a full `settings_read` (`owner_commands`), so the owner and the owner's AI see the same commands. `/start` stays the plain welcome.
 
-**Attention during waiting.** The existing draft may show one already prepared item: first an undelivered fresh prepared answer, then an accepted reminder due within twelve hours, then an eligible pending ask. A memory ask is eligible only within its first hour. Exclude the current Work's own run/proposals/asks, do not repeat an item within six hours, and keep at most one item on this Work's draft. This deterministic state projection makes no new model call and does not accept, deliver, dismiss or reschedule the item. Its durable message and buttons remain. Redact the wording and retain the presence event for the information-use audit. No such line appears during an approval/payment wait.
-
-**Typing and closure.** Refresh typing at least every four seconds while the Work runs, with or without a draft. Final delivery and presence share the lock; the optional closing judgment runs after releasing it so it cannot block polling or Stop. Nothing in these signals is a promised completion time or invented progress percentage.
+**Typing and closure.** Refresh typing every four seconds while the Work runs. Final delivery and presence share the lock.
 
 ### Failure and recovery
 

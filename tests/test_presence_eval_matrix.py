@@ -1,8 +1,7 @@
 """PRESENCE-EVAL-01 / #512: the Presence A-J acceptance matrix, end to end.
 
 Every scenario is driven through the shipped boundaries a paired owner
-actually uses - Telegram ingest (``ingest_update`` / ``ingest_callback`` /
-``ingest_stop``) -> the one conversation worker (``run_one``) -> durable
+actually uses - Telegram ingest (``ingest_update`` / ``ingest_callback``) -> the one conversation worker (``run_one``) -> durable
 delivery (``deliver_one``) - and, where the contract puts the authority step
 on the owner's Mac, through the real local HTTP handler (``make_handler``).
 
@@ -11,7 +10,7 @@ What is scripted, and only that:
 * the Telegram Bot API is a fake transport that records every outbound
   method and body in wire order (``self.wire``), so assertions are about the
   exact method sequence, durable bubble count, reactions, chat actions,
-  drafts, reply anchors and callback answers the owner's client receives;
+  reply anchors and callback answers the owner's client receives;
 * the model is a scripted ``ModelAdapter`` transport (tool calls, text or a
   provider error per call);
 * semantic judgments use ``FixtureDecisionEngine`` - the provider-neutral
@@ -43,12 +42,12 @@ from zoneinfo import ZoneInfo
 
 from cryptography.fernet import Fernet
 
-from personal_agent.agent_runtime import CORE_INSTRUCTIONS
+from personal_agent.agent_runtime import CORE_INSTRUCTIONS, WORK_STOP_KEEP, WORK_STOP_KEY
 from personal_agent.messages import msg
 from personal_agent.bounded_execution import ExecutionError, ExecutionResult
 from personal_agent.calendar import CALENDAR_SPEC, CALENDAR_WRITE_SPEC, CalendarConnector
 from personal_agent.connector_contract import ConnectorRegistry, ConnectorState
-from personal_agent.conversation_handoff import ConnectorHandoff, FOLLOWUP_RETRY, LOCAL_AUTHORITY_PREVIEWS, LOCAL_FOLDER_READ
+from personal_agent.conversation_handoff import ConnectorHandoff, FOLLOWUP_CANCEL, FOLLOWUP_RETRY, LOCAL_AUTHORITY_PREVIEWS, LOCAL_FOLDER_READ
 from personal_agent.conversation_projection import TERMINAL_FAILED_HEADER, TERMINAL_PARTIAL_HEADER
 from personal_agent.decision import (OUTCOME_DECIDED, BinaryDecision, FixtureDecisionEngine, SelectionDecision,
                                      UnavailableDecisionEngine, fixture_confidence)
@@ -60,11 +59,8 @@ from personal_agent.quickstart import make_handler
 from personal_agent.quickstart_service import AgentService
 from personal_agent.quickstart_store import QuickStore
 from personal_agent.subscription_engines import SubscriptionEngines
-from personal_agent.telegram_presence import (CLEAR_REACTION, DONE_REACTION, DOTS_FRAMES, RECEIVED_REACTION, WROTE_REACTION,
-                                              draft_id_for)
 
-#: The dots of the first four drafts, whatever the frame count (#921).
-DOTS = tuple(DOTS_FRAMES[index % len(DOTS_FRAMES)] for index in range(4))
+from personal_agent.telegram_presence import CLEAR_REACTION, DONE_REACTION, RECEIVED_REACTION, WROTE_REACTION
 
 CHAT = 5120
 GENERATION = 'eval-g1'
@@ -76,8 +72,7 @@ CAL_NOW = datetime(2026, 9, 22, 10, 0, tzinfo=ZoneInfo(ZONE)).timestamp()
 #: ``calendar-create`` (#672: no request word selects it).
 CALENDAR_REQUESTS = ('내일 오후 3시에 치과 일정 잡아줘', 'book a dentist appointment tomorrow at 3pm for 30 minutes',
                      '금요일 오전 9시 스탠드업 30분 일정 등록해줘', '다음 주 화요일 10시 반 병원 예약 일정 추가해줘')
-PRESENCE_METHODS = ('setMessageReaction', 'sendChatAction', 'sendMessageDraft', 'sendRichMessageDraft')
-DRAFT_METHODS = ('sendMessageDraft', 'sendRichMessageDraft')
+PRESENCE_METHODS = ('setMessageReaction', 'sendChatAction')
 #: Administrative lifecycle phrasing that must never be a routine bubble.
 LIFECYCLE_CHATTER = ('처리 중입니다', '처리가 끝났습니다', '요청을 받았습니다', '작업을 시작', '작업이 완료',
                      '결과 상태 보기', 'queued', 'running', 'completed')
@@ -268,10 +263,6 @@ class PresenceEval(unittest.TestCase):
                                       'message': {'message_id': message_id,
                                                   'chat': {'id': sender, 'type': 'private'}}}, GENERATION)
 
-    def stop(self, job_id):
-        return self.service.ingest_stop({'chat': {'id': CHAT, 'type': 'private'}, 'draft_id': draft_id_for(job_id)},
-                                        GENERATION)
-
     def methods(self, since=0):
         return [method for method, _ in self.wire[since:]]
 
@@ -334,7 +325,6 @@ class A_TrivialRequest(PresenceEval):
                 self.assert_no_lifecycle_chatter([reply['text']])
                 # Claim <-> Work: the answer is a succeeded Work, sent once, no card.
                 self.assertEqual((job['status'], job['delivery']), ('succeeded', 'sent'))
-                self.assertIsNone(self.store.task_card(job['id']))
                 self.assertEqual([row['content'] for row in self.assistant_rows(job['id'])], [self.text])
                 self.assertIsNone(self.task(job['id'])['qualifier'])
 
@@ -397,16 +387,6 @@ class B_FailedRuntime(PresenceEval):
         task = self.task(job['id'])
         self.assertEqual(task['qualifier']['outcome'], 'failed')
         self.assertEqual(task['route']['status'], 'failed')
-
-    def test_details_are_on_demand_and_do_not_add_a_bubble(self):
-        job, _ = self.fail_turn()
-        reply_id = self.service.telegram_turns.get(job['id'])['reply_message_id']
-        start = len(self.wire)
-        self.tap(f"p7d:{job['id']}", reply_id, callback_id='details')
-        self.assertEqual(self.bubbles(start), [])
-        [answer] = self.callback_answers(start)
-        self.assertTrue(answer['show_alert'])
-        self.assertTrue(answer['text'].startswith('작업 상태: 완료하지 못함'))
 
     def test_subscription_cli_failure_is_the_same_truthful_projection(self):
         engine = CliEngine()
@@ -560,17 +540,6 @@ class C_RetryContinuity(PresenceEval):
 # G. long research -> selective semantic progress, not scheduler narration
 # =============================================================================
 class G_LongResearch(PresenceEval):
-    def setUp(self):
-        # #1593: the draft surface, which Telegram itself no longer declares.
-        from personal_agent.conversation_surface import SurfaceCapabilities
-        from personal_agent.telegram_surface import TelegramSurface
-        from unittest import mock
-        drafts = mock.patch.object(TelegramSurface, 'capabilities', SurfaceCapabilities(
-            reactions=True, typing=True, live_drafts=True, buttons=True, native_stop=True, action_approvals=True))
-        drafts.start()
-        self.addCleanup(drafts.stop)
-        super().setUp()
-
     def research_turn(self, text, net, reply, think=None):
         self.connect_model()
         self.service.local_tools = net
@@ -580,58 +549,56 @@ class G_LongResearch(PresenceEval):
         self.during_model = think
         return self.turn(text)
 
-    def test_long_generation_is_one_stop_able_draft_then_one_durable_answer(self):
+    def test_long_generation_refreshes_typing_before_one_durable_answer(self):
         def think(job):
             for offset in (1.5, 6, 9, 14, 27):
                 self.service.acknowledge_long_work(now=job['created'] + offset)
-        job, message_id = self.research_turn('노이즈캔슬링 헤드폰 두 개 비교 조사해줘', EvalNet(),
+        job, _ = self.research_turn('노이즈캔슬링 헤드폰 두 개 비교 조사해줘', EvalNet(),
                                              '두 모델 모두 배송비는 3,000원입니다. (출처: example.com/a, /b)', think)
         self.assertEqual(job['status'], 'succeeded', job.get('error'))
         methods = self.methods()
         self.assertEqual(methods[0], 'setMessageReaction')
+        self.assertEqual(methods.count('sendChatAction'), 4)
         self.assertEqual(methods[-2:], ['sendMessage', 'setMessageReaction'])
         self.assertEqual(self.reactions(), [RECEIVED_REACTION, DONE_REACTION])
         self.assertEqual(len(self.bubbles()), 1, 'progress never becomes a durable bubble')
-        drafts = [body for method, body in self.wire if method == 'sendRichMessageDraft']
-        # #835: one draft edited in place from 6s; #978: the unchanged text is re-sent only at 27s,
-        # to outlive the draft preview.  #858: as Telegram's animated thinking block, no label.
-        self.assertEqual(drafts, [{'chat_id': CHAT, 'draft_id': draft_id_for(job['id']), 'can_stop': True,
-                                   'rich_message': {'blocks': [{'type': 'thinking', 'text': frame}]}}
-                                  for frame in DOTS[:2]])
-        self.assertNotIn('sendMessageDraft', methods)
-        self.assertEqual(self.bubbles()[0]['reply_parameters']['message_id'], message_id)
-        self.assertIsNone(self.store.task_card(job['id']))
         self.assert_no_lifecycle_chatter(self.texts())
         # Claim <-> Evidence: both pages were actually read.
         reads = [e for e in self.events(job['id']) if e['tool'] == 'public_page_read' and e['status'] != 'running']
         self.assertEqual([e['status'] for e in reads], ['succeeded', 'succeeded'])
 
-    def test_stop_during_running_research_is_reconciled_with_real_cancellation_state(self):
-        outcomes = []
-
+    def test_durable_stop_ends_running_research_and_delivers_one_result(self):
         def think(job):
-            self.service.acknowledge_long_work(now=job['created'] + 6)
-            outcomes.append(self.stop(job['id']))
-            outcomes.append(self.stop(job['id']))
-            self.service.acknowledge_long_work(now=job['created'] + 30)
-        job, message_id = self.research_turn('캠핑 의자 조사 좀 해줄래', EvalNet(), '의자 A가 가볍습니다.', think)
-        self.assertEqual(outcomes, ['running', 'duplicate'])
-        self.assertEqual(sum(self.methods().count(m) for m in DRAFT_METHODS), 1, 'no draft after Stop')
-        # #606 T1: Stop is checked before the next model turn or tool call.
-        self.assertEqual(job['status'], 'failed', 'Stop ended the Work before its next step')
-        notice, answer = self.bubbles()
-        self.assertEqual(notice['text'], AgentService.STOP_RUNNING_TEXT)
-        self.assertNotIn('취소했', notice['text'])
-        self.assertIn('멈춤을 요청해 다음 단계를 실행하지 않았어요', answer['text'], 'the real result is still delivered once')
+            self.store.append_config_list(WORK_STOP_KEY, job['id'], WORK_STOP_KEEP)
+
+        job, _ = self.research_turn('캠핑 의자 조사 좀 해줄래', EvalNet(), '의자 A가 가볍습니다.', think)
+        self.assertEqual(job['status'], 'failed')
+        [answer] = self.bubbles()
+        self.assertIn('멈춤을 요청해 다음 단계를 실행하지 않았어요', answer['text'])
         self.assertNotIn('의자 A가 가볍습니다.', answer['text'])
 
-    def test_stop_on_queued_work_cancels_it_through_the_state_machine(self):
+    def test_text_cancel_withdraws_queued_work_through_the_state_machine(self):
+        from personal_agent.work_execution import WorkRun
+
         self.connect_model()
         job_id, _ = self.receive('여행지 후보 조사해줘')
-        self.assertEqual(self.stop(job_id), 'cancelled')
+        cancel = '그 요청은 그만할게'
+        self.relations[cancel] = FOLLOWUP_CANCEL
+        cancel_id, _ = self.receive(cancel)
+        # Exercise text routing after admission while the target is still queued.
+        with self.store.db() as db:
+            db.execute("UPDATE jobs SET status='running' WHERE id=?", (cancel_id,))
+        run = WorkRun(self.store.job(cancel_id), self.store.job(cancel_id)['created'])
+        try:
+            with self.service.work_decision_scope(cancel_id, None):
+                self.service._route_work(run)
+        finally:
+            self.service._settle_work_judgments(run)
         self.assertEqual(self.store.job(job_id)['status'], 'cancelled')
+        self.assertEqual(self.store.job(cancel_id)['relation_kind'], FOLLOWUP_CANCEL)
         self.assertFalse(self.service.run_one(), 'cancelled Work never runs')
-        self.assertEqual(self.texts(), [AgentService.STOP_CANCELLED_TEXT])
+        self.service.deliver_one()
+        self.assertEqual(self.texts(), ['이전 요청을 취소했어요.'])
 
 
 # =============================================================================

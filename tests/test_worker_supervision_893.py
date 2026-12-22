@@ -210,8 +210,7 @@ def test_unexpected_post_claim_setup_failure_is_terminal(case, step):
     assert_settled(case, 'failed')
 
 
-@pytest.mark.parametrize('step', ['_presence_anchor', 'update_task_card'])
-def test_folded_steer_keeps_committed_success_after_presence_failure(service_case, step, caplog):
+def test_folded_steer_keeps_committed_success_after_presence_failure(service_case, caplog):
     case = service_case
     parent = case.store.enqueue('Original request', 'parent')
     assert case.service._claim_queued_work()['id'] == parent
@@ -222,7 +221,7 @@ def test_folded_steer_keeps_committed_success_after_presence_failure(service_cas
         case.store.answer_steers(parent, 0, db)
         db.execute("UPDATE jobs SET status='succeeded',response=? WHERE id=?", ('Answered both messages', parent))
     parent_before = case.store.job(parent)
-    with patch.object(case.service, step, side_effect=sqlite3.OperationalError('presence lookup locked')), \
+    with patch.object(case.service, '_presence_anchor', side_effect=sqlite3.OperationalError('presence lookup locked')), \
          patch.object(case.service, '_after_work', wraps=case.service._after_work) as tail:
         assert case.service.run_one()
     job = case.store.job(work)

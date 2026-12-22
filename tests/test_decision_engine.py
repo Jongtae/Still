@@ -149,16 +149,14 @@ class ModelEngineTests(unittest.TestCase):
         from personal_agent.prompt_files import prompt
         transport = ScriptedTransport(
             openai_tool_reply({'answer': False, 'gap': '미완료', 'note': '아직 끝내지 못했어요.', 'confidence': 0.93}),
-            openai_tool_reply({'choice': '🤗', 'confidence': 0.93}),
-            openai_tool_reply({'choice': '🎉', 'confidence': 0.93}))
+            openai_tool_reply({'choice': '🤗', 'confidence': 0.93}))
         engine, _audit = engine_for(transport)
         judgments = ConversationJudgments(engine)
         preference = '일할 땐 짧게, 힘든 얘기엔 다정하게 말해 줘'
         verdict = judgments.goal_reached('확인해 줘', 'none', answer='미완료', owner_context=preference)
         self.assertEqual(verdict.note, '아직 끝내지 못했어요.')
         self.assertEqual(judgments.turn_reaction('안녕', ('🤗',)), '🤗')
-        self.assertEqual(judgments.closing_reaction('안녕', ('🎉',)), '🎉')
-        self.assertEqual(len(transport.calls), 3)
+        self.assertEqual(len(transport.calls), 2)
         for index, call in enumerate(transport.calls):
             assembled = '\n'.join(input_text(message['content']) for message in call['body']['input'])
             with self.subTest(generator=index):

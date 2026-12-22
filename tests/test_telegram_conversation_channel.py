@@ -137,7 +137,7 @@ class TelegramChannelTests(unittest.TestCase):
     def test_reply_markup_key_is_absent_unless_supplied(self):
         log = []
         channel = TelegramChannel(lambda: recording_transport(log), lambda: 'BOT:TOKEN')
-        keyboard = {'inline_keyboard': [[{'text': '진행 보기', 'callback_data': 'p7v:job-1'}]]}
+        keyboard = {'inline_keyboard': [[{'text': '다시 시도', 'callback_data': 'p7r:job-1'}]]}
         channel.send_message(42, 'no keyboard')
         channel.send_message(42, 'with keyboard', keyboard)
         channel.edit_message_text(42, 5, 'no keyboard')
@@ -156,8 +156,7 @@ class TelegramChannelTests(unittest.TestCase):
         channel.get_updates(11)
         self.assertEqual(log[0]['url'], 'https://api.telegram.org/botBOT:TOKEN/getUpdates')
         self.assertEqual(log[0]['body'], {'offset': 11, 'timeout': 5,
-                                          'allowed_updates': ['message', 'edited_message', 'callback_query', 'stopped_message_generation',
-                                                              'message_reaction'],
+                                          'allowed_updates': ['message', 'edited_message', 'callback_query', 'message_reaction'],
                                           'limit': 20})
 
     def test_answer_callback_query_body_is_exact(self):
@@ -197,15 +196,6 @@ class TelegramPolicyRoutingTests(unittest.TestCase):
     def pair(self):
         self.store.secret('telegram_token', 'BOT:TOKEN')
         self.store.put('telegram', {'enabled': True, 'generation': 'g', 'user_id': 42, 'cursor': 11})
-
-    def test_an_old_task_card_is_deleted_through_the_named_channel_method(self):
-        # #958: nothing sends a card any more; one sent before that is still reconciled.
-        job_id=self.store.enqueue('자료를 요약해 줘','card-lifecycle')
-        self.store.save_task_card(job_id, 42, 7, 'queued')
-        self.service.update_task_card({'id': job_id, 'message': '자료를 요약해 줘'}, 'running')
-        self.assertEqual(self.channel.names, ['delete_message'])
-        self.assertEqual(self.channel.calls[0][1], {'chat_id': 42, 'message_id': 7})
-        self.assertIsNone(self.store.task_card(job_id))
 
     def test_polling_routes_through_get_updates_with_the_durable_cursor(self):
         self.pair()

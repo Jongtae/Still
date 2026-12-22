@@ -26,47 +26,24 @@ from pathlib import Path
 from personal_agent.conversation_handoff import (FOLLOWUP_CANCEL, FOLLOWUP_CORRECTION, FOLLOWUP_REFERENCE,
                                                  FOLLOWUP_RETRY, INTENT_AMBIGUOUS, INTENT_CALENDAR_CREATE,
                                                  INTENT_CONVERSATION, INTENT_NOTE_CREATE, INTENT_SETTINGS,
-                                                 INTENT_UNSUPPORTED, TELEGRAM_POLL_UPDATE_KINDS, ConversationJudgments,
+                                                 INTENT_UNSUPPORTED, ConversationJudgments,
                                                  TelegramChannel,
                                                  TelegramNotSent, TelegramRejected, telegram_request_file,
                                                  telegram_request_json)
 from personal_agent.conversation_projection import TERMINAL_FAILED_HEADER
 from personal_agent.decision import OUTCOME_DECIDED, FixtureDecisionEngine, SelectionDecision, fixture_confidence
-from personal_agent.agent_runtime import WORK_STOPPED
 from personal_agent.providers import ModelAdapter, ProviderError, request_json
 from personal_agent.quickstart_service import AgentService
 from personal_agent.quickstart_store import QuickStore
-from personal_agent.conversation_surface import SurfaceCapabilities
-from personal_agent.telegram_surface import TelegramSurface
-from personal_agent.telegram_presence import (CLEAR_REACTION, CLOSING_CANDIDATES, DONE_REACTION, DOTS_FRAMES,
-                                              PRESENCE_REACTIONS, RECEIVED_CANDIDATES, RECEIVED_REACTION,
-                                              TELEGRAM_REACTION_EMOJI, WROTE_REACTION, WAIT_CHAT_ACTION, WAIT_DRAFT,
-                                              WAIT_NONE, PresenceTiming, draft_body_text, draft_frame, draft_id_for,
-                                              outcome_reaction, render_telegram_html, rich_draft_blocks)
-
-#: The dots of the first three drafts, whatever the frame count (#921).
-DOTS = tuple(DOTS_FRAMES[index % len(DOTS_FRAMES)] for index in range(3))
+from personal_agent.agent_runtime import WORK_STOP_KEEP, WORK_STOP_KEY
+from personal_agent.telegram_presence import (CLEAR_REACTION, DONE_REACTION, DOTS_FRAMES, PRESENCE_REACTIONS,
+                                              RECEIVED_CANDIDATES, RECEIVED_REACTION, TELEGRAM_REACTION_EMOJI,
+                                              WROTE_REACTION, WAIT_CHAT_ACTION, WAIT_NONE, PresenceTiming,
+                                              WaitState, draft_frame, outcome_reaction, render_telegram_html)
 
 CHAT = 4242
 GENERATION = 'g1'
-PRESENCE_METHODS = ('setMessageReaction', 'sendChatAction', 'sendMessageDraft', 'sendRichMessageDraft')
-DRAFT_METHODS = ('sendMessageDraft', 'sendRichMessageDraft')
-
-
-
-#: #1593: Telegram itself waits with typing only now; this module still exercises the draft surface
-#: (kept for a surface that declares ``live_drafts``), so it declares it for Telegram.
-DRAFT_CAPABILITIES = SurfaceCapabilities(reactions=True, typing=True, live_drafts=True, buttons=True,
-                                       native_stop=True, action_approvals=True)
-_DRAFTS = mock.patch.object(TelegramSurface, 'capabilities', DRAFT_CAPABILITIES)
-
-
-def setUpModule():
-    _DRAFTS.start()
-
-
-def tearDownModule():
-    _DRAFTS.stop()
+PRESENCE_METHODS = ('setMessageReaction', 'sendChatAction')
 
 
 class NativePresenceTestCase(unittest.TestCase):
@@ -149,13 +126,6 @@ class NativePresenceTestCase(unittest.TestCase):
         """Each reaction call as its emoji, or '' for a removal (#835)."""
         return [(body['reaction'][0]['emoji'] if body['reaction'] else CLEAR_REACTION) for body in self.reactions()]
 
-    def drafts(self):
-        """Each draft edit as the text it shows: the rich thinking block (#858) or the plain fallback."""
-        return [draft_body_text(body) for method, body in self.calls if method in DRAFT_METHODS]
-
-    def draft_methods(self):
-        return [method for method, _body in self.calls if method in DRAFT_METHODS]
-
     def after_answer(self):
         """Methods called after the last durable reply."""
         methods = self.methods()
@@ -165,10 +135,6 @@ class NativePresenceTestCase(unittest.TestCase):
         self.service.ingest_callback({'id': callback_id, 'from': {'id': sender}, 'data': data,
                                       'message': {'message_id': message_id, 'chat': {'id': sender, 'type': 'private'}}},
                                      GENERATION)
-
-    def stop(self, job_id, chat=CHAT, chat_type='private'):
-        return self.service.ingest_stop({'chat': {'id': chat, 'type': chat_type}, 'draft_id': draft_id_for(job_id)},
-                                        GENERATION)
 
     def relation_engine(self, mapping):
         def choose(context, candidates, question):
@@ -202,12 +168,11 @@ class ImmediateTurnTests(NativePresenceTestCase):
             self.assertNotIn('처리 중입니다', body['text'])
 
 
-    def test_immediate_answer_gets_no_chat_action_or_draft(self):
+    def test_immediate_answer_gets_no_chat_action(self):
         self.connect_model()
         self.during_model = lambda job: self.service.acknowledge_long_work(now=job['created'] + 0.4)
         self.turn('짧은 질문')
         self.assertNotIn('sendChatAction', self.methods())
-        self.assertNotIn('sendMessageDraft', self.methods())
 
     def test_command_turns_get_no_reaction(self):
         self.connect_model()
@@ -244,34 +209,27 @@ class JudgmentReactionTests(NativePresenceTestCase):
         self.service.decision_judge = ConversationJudgments(FixtureDecisionEngine(choose=choose),
                                                             redactor=self.service.redact_judgment_text)
 
-    def test_judgment_ai_varies_start_and_success_reactions(self):
+    def test_receipt_judgment_redacts_and_is_attributed_to_the_work(self):
         self.connect_model()
         self.store.secret('decision_model_key', 'owner-private-sentinel')
         owner_message = '고마워, 이 계획은 owner-private-sentinel 괜찮을까?'
-        self.install_reaction_judgment({'turn-reaction': '🤗', 'closing-reaction': '🎉'})
+        self.install_reaction_judgment({'turn-reaction': '🤗'})
 
         job, message_id = self.turn(owner_message)
 
         self.assertEqual(job['status'], 'succeeded')
-        self.assertEqual(self.emojis(), [RECEIVED_REACTION, '🤗', '🎉'])
-        self.assertEqual([call[0].purpose for call in self.judgment_calls], ['turn-reaction', 'closing-reaction'])
+        self.assertEqual(self.emojis(), [RECEIVED_REACTION, '🤗', DONE_REACTION])
+        self.assertEqual([call[0].purpose for call in self.judgment_calls], ['turn-reaction'])
         self.assertEqual(self.judgment_calls[0][0].facts,
                          {'owner_message': '고마워, 이 계획은 [redacted] 괜찮을까?'})
-        self.assertEqual(self.judgment_calls[1][0].facts['owner_message'], '고마워, 이 계획은 [redacted] 괜찮을까?')
-        self.assertEqual(self.judgment_calls[1][0].facts,
-                         {'owner_message': '고마워, 이 계획은 [redacted] 괜찮을까?',
-                          'answer_delivered': 'yes', 'saved_a_note_or_memory': 'no'})
-        self.assertNotIn(job['response'], repr(self.judgment_calls[1][0].facts))
         self.assertEqual(self.judgment_calls[0][1], RECEIVED_CANDIDATES)
-        self.assertEqual(self.judgment_calls[1][1], CLOSING_CANDIDATES)
-        self.assertEqual([call[3] for call in self.judgment_calls], [job['id'], job['id']],
-                         'both Judgment AI calls are linked to this Work for the #826 information-use audit')
+        self.assertEqual(self.judgment_calls[0][3], job['id'])
         self.assertTrue(all(body['message_id'] == message_id for body in self.reactions()))
 
     def test_observed_progress_steps_ask_no_judgment_and_keep_the_reaction(self):
-        """#219/#445: running steps keep the dots draft and start reaction, with no emoji judgment."""
+        """#219/#445: running steps leave typing and the receipt reaction in place."""
         self.connect_model()
-        self.install_reaction_judgment({'turn-reaction': '🤗', 'closing-reaction': '🎉'})
+        self.install_reaction_judgment({'turn-reaction': '🤗'})
 
         def show_progress(job):
             for index in range(3):
@@ -282,14 +240,14 @@ class JudgmentReactionTests(NativePresenceTestCase):
                                                                                  'status': f'step {index}'}}),
                                 job['created'] + 5 + index))
                 self.service.acknowledge_long_work(now=job['created'] + 6 + index)
-            self.assertEqual(self.drafts(), [DOTS[0]], 'no observed step line in the draft (#445)')
+            self.assertEqual(self.methods().count('sendChatAction'), 1)
 
         self.during_model = show_progress
         job, message_id = self.turn('자료를 조사해줘')
 
         self.assertEqual(job['status'], 'succeeded')
-        self.assertEqual(self.emojis(), [RECEIVED_REACTION, '🤗', '🎉'])
-        self.assertEqual([call[0].purpose for call in self.judgment_calls], ['turn-reaction', 'closing-reaction'])
+        self.assertEqual(self.emojis(), [RECEIVED_REACTION, '🤗', DONE_REACTION])
+        self.assertEqual([call[0].purpose for call in self.judgment_calls], ['turn-reaction'])
         self.assertTrue(all(body['message_id'] == message_id for body in self.reactions()))
 
     def test_none_of_these_keeps_deterministic_reactions_without_repeating_them(self):
@@ -299,27 +257,19 @@ class JudgmentReactionTests(NativePresenceTestCase):
         self.turn('질문')
 
         self.assertEqual(self.emojis(), [RECEIVED_REACTION, DONE_REACTION])
-        self.assertEqual([call[0].purpose for call in self.judgment_calls], ['turn-reaction', 'closing-reaction'])
+        self.assertEqual([call[0].purpose for call in self.judgment_calls], ['turn-reaction'])
 
     def test_a_matching_turn_choice_is_not_sent_again(self):
         self.connect_model()
-        self.install_reaction_judgment({'turn-reaction': RECEIVED_REACTION, 'closing-reaction': '🎉'})
+        self.install_reaction_judgment({'turn-reaction': RECEIVED_REACTION})
 
         self.turn('질문')
 
-        self.assertEqual(self.emojis(), [RECEIVED_REACTION, '🎉'])
+        self.assertEqual(self.emojis(), [RECEIVED_REACTION, DONE_REACTION])
 
-    def test_a_matching_closing_choice_keeps_the_existing_reaction_without_a_call(self):
+    def test_failed_work_clears_reaction(self):
         self.connect_model()
-        self.install_reaction_judgment({'turn-reaction': '🤗', 'closing-reaction': '🤗'})
-
-        self.turn('질문')
-
-        self.assertEqual(self.emojis(), [RECEIVED_REACTION, '🤗'])
-
-    def test_failed_work_clears_reaction_without_a_closing_judgment(self):
-        self.connect_model()
-        self.install_reaction_judgment({'turn-reaction': '🤗', 'closing-reaction': '🎉'})
+        self.install_reaction_judgment({'turn-reaction': '🤗'})
         self.model_error = ProviderError('fixture failure')
 
         job, _ = self.turn('이 자료를 찾아줘')
@@ -327,51 +277,6 @@ class JudgmentReactionTests(NativePresenceTestCase):
         self.assertEqual(job['status'], 'failed')
         self.assertEqual(self.emojis(), [RECEIVED_REACTION, '🤗', CLEAR_REACTION])
         self.assertEqual([call[0].purpose for call in self.judgment_calls], ['turn-reaction'])
-
-    def test_closing_judgment_failure_keeps_deterministic_completion_reaction(self):
-        self.connect_model()
-        self.install_reaction_judgment({'turn-reaction': '🤗'})
-
-        def fail_closing(*args, **kwargs):
-            raise RuntimeError('fixture judgment failure')
-
-        self.service.decision_judge.closing_reaction = fail_closing
-        job, _ = self.turn('질문')
-
-        self.assertEqual(job['status'], 'succeeded')
-        self.assertEqual(self.emojis(), [RECEIVED_REACTION, '🤗', DONE_REACTION])
-
-    def test_closing_judgment_runs_without_the_service_lock(self):
-        self.connect_model()
-        lock_was_available = []
-        self.judgment_calls = []
-
-        def choose(context, candidates, question):
-            if context.purpose == 'closing-reaction':
-                acquired = threading.Event()
-
-                def acquire_service_lock():
-                    with self.service.lock:
-                        acquired.set()
-
-                thread = threading.Thread(target=acquire_service_lock)
-                thread.start()
-                thread.join(timeout=1)
-                lock_was_available.append(acquired.is_set())
-            return SelectionDecision(OUTCOME_DECIDED, 'none-of-these', tuple(candidates), fixture_confidence())
-
-        self.service.decision_judge = ConversationJudgments(FixtureDecisionEngine(choose=choose),
-                                                            redactor=self.service.redact_judgment_text)
-        self.turn('질문')
-
-        self.assertEqual(lock_was_available, [True])
-
-
-class DraftCompositionTests(unittest.TestCase):
-    """#858: the animated thinking block carries the wait, attention stays a paragraph."""
-
-    def test_rich_draft_is_the_thinking_block_alone(self):
-        self.assertEqual(rich_draft_blocks('· · ·'), [{'type': 'thinking', 'text': '· · ·'}])
 
 
 class WaitSurfaceTests(NativePresenceTestCase):
@@ -384,55 +289,6 @@ class WaitSurfaceTests(NativePresenceTestCase):
         self.assertEqual(len(self.sends()), 1)
         self.assertEqual(job['status'], 'succeeded')
 
-    def test_long_generation_uses_one_stop_able_dots_draft_then_one_durable_answer(self):
-        self.connect_model()
-
-        def think(job):
-            for offset in (6, 7, 12, 27):
-                self.service.acknowledge_long_work(now=job['created'] + offset)
-        self.during_model = think
-        job, message_id = self.turn('제주 여행 준비 자료 조사해줘')
-        drafts = [body for method, body in self.calls if method == 'sendRichMessageDraft']
-        # #835: a draft at 6s.  #978: the unchanged text is not re-sent at 12s, only at 27s to
-        # outlive the draft preview.  #858: each is Telegram's animated thinking block holding the
-        # dots and no "생각" label; the plain draft is only the fallback.
-        self.assertEqual(drafts, [{'chat_id': CHAT, 'draft_id': draft_id_for(job['id']), 'can_stop': True,
-                                   'rich_message': {'blocks': [{'type': 'thinking', 'text': frame}]}}
-                                  for frame in DOTS[:2]])
-        self.assertNotIn('sendMessageDraft', self.methods())
-        self.assertFalse(any('생각' in draft_body_text(body) for body in drafts))
-        # 7s: no draft edit due yet, so typing… (never sent before) is refreshed; 12s (#978: no
-        # draft re-send) refreshes it again.
-        self.assertEqual(self.methods().count('sendChatAction'), 2)
-        self.assertEqual(self.after_answer(), ['setMessageReaction'])
-        [reply] = self.sends()
-        self.assertEqual(reply['reply_parameters'], {'message_id': message_id, 'allow_sending_without_reply': True})
-        self.assertIsNone(self.store.task_card(job['id']), 'the draft replaces the old running-Work card')
-
-    def test_a_message_the_work_sends_moves_the_draft_below_it_at_once(self):
-        """#518: the dots stayed above an interim message; a new draft id after it comes back below it."""
-        from personal_agent.quickstart_store import UPDATE_PROJECTION
-        self.connect_model()
-        outcomes = []
-
-        def think(job):
-            self.service.acknowledge_long_work(now=job['created'] + 6)
-            self.service.acknowledge_long_work(now=job['created'] + 7.6)  # same dots, nothing new to show
-            with self.store.db() as db:  # what ``owner_updater`` records when the interim message is sent
-                db.execute('INSERT INTO messages(role,content,channel,created,job_id,delivery_projection) '
-                           'VALUES (?,?,?,?,?,?)', ('assistant', '확인해볼게요.', job['channel'], time.time(),
-                                                    job['id'], UPDATE_PROJECTION))
-            self.service.acknowledge_long_work(now=job['created'] + 9.2)
-            outcomes.append(self.service.ingest_stop({'chat': {'id': CHAT, 'type': 'private'},
-                                                      'draft_id': draft_id_for(job['id'], 1)}, GENERATION))
-        self.during_model = think
-        job, _ = self.turn('내 주식 잔고 확인해줘')
-        ids = [body['draft_id'] for method, body in self.calls if method in DRAFT_METHODS]
-        self.assertEqual(ids, [draft_id_for(job['id']), draft_id_for(job['id'], 1)],
-                         'resent at once after the message, under a new id; not again while nothing changed')
-        self.assertNotEqual(draft_id_for(job['id']), draft_id_for(job['id'], 1))
-        self.assertEqual(outcomes, ['running'], 'Stop on the new draft still reaches the Work')
-
     def test_nothing_is_presented_after_the_final_answer(self):
         self.connect_model()
         job, _ = self.turn('질문')
@@ -440,23 +296,21 @@ class WaitSurfaceTests(NativePresenceTestCase):
         self.service.acknowledge_long_work(now=job['created'] + 30)
         self.assertEqual(len(self.calls), before)
 
-    def test_queued_owner_work_shows_the_standard_waiting_draft_before_it_runs(self):
+    def test_queued_owner_work_shows_typing_before_it_runs(self):
         """#970 D6: queued owner Work shares native waiting presence, without a card."""
         self.connect_model()
         job_id, message_id = self.receive('줄 서 있는 요청')
         self.assertEqual(self.service.acknowledge_long_work(now=time.time() + 10), [job_id])
-        self.assertEqual(self.methods(), ['setMessageReaction', 'sendRichMessageDraft'])
+        self.assertEqual(self.methods(), ['setMessageReaction', 'sendChatAction'])
         self.assertEqual(self.reactions(), [{'chat_id': CHAT, 'message_id': message_id,
                                              'reaction': [{'type': 'emoji', 'emoji': RECEIVED_REACTION}]}])
         self.assertEqual(self.service.acknowledge_long_work(now=time.time() + 11), [], 'the 👀 is set once')
-        self.assertIsNone(self.store.task_card(job_id))
         self.assertNotIn('sendMessage', self.methods())
-        # It starts: its existing waiting draft and reaction are reused.
+        # It starts: the existing waiting presence continues.
         self.during_model = lambda job: [self.service.acknowledge_long_work(now=job['created'] + t) for t in (6, 8)]
         self.service.run_one()
         self.service.deliver_one()
         self.assertEqual(self.emojis(), [RECEIVED_REACTION, DONE_REACTION])
-        self.assertEqual(len(self.draft_methods()), 1, 'a queued then running Work gets its draft (#978: sent once)')
         self.assertEqual([body['text'] for body in self.sends()], [self.text])
         self.assertNotIn('deleteMessage', self.methods())
         self.assertNotIn('editMessageText', self.methods())
@@ -471,30 +325,11 @@ class WaitSurfaceTests(NativePresenceTestCase):
         self.assertEqual(self.store.job(job_id)['status'], 'cancelled')
         self.assertFalse(self.service.run_one(), 'cancelled Work never runs')
         # Review P2: the 👀 does not stay on a withdrawn request, and its presence state is dropped.
-        self.assertEqual(self.methods(), ['setMessageReaction', 'sendRichMessageDraft', 'setMessageReaction'],
+        self.assertEqual(self.methods(), ['setMessageReaction', 'sendChatAction', 'setMessageReaction'],
                          'only native waiting presence, then the reaction is cleared')
         self.assertEqual(self.emojis(), [RECEIVED_REACTION, CLEAR_REACTION])
         self.assertNotIn(job_id, self.service.presence)
         self.assertEqual(self.service.acknowledge_long_work(now=time.time() + 20), [], 'a cancelled Work is not reacted to again')
-
-    def test_stop_on_a_queued_work_that_has_its_reaction_clears_it(self):
-        self.connect_model()
-        job_id, _ = self.receive('아직 시작 전인 요청')
-        self.assertEqual(self.service.acknowledge_long_work(now=time.time() + 10), [job_id])
-        self.assertEqual(self.stop(job_id), 'cancelled')
-        self.assertEqual(self.emojis(), [RECEIVED_REACTION, CLEAR_REACTION])
-        self.assertNotIn(job_id, self.service.presence)
-        [notice] = self.sends()
-        self.assertEqual(notice['text'], AgentService.STOP_CANCELLED_TEXT)
-
-    def test_a_legacy_card_s_cancel_button_clears_the_queued_reaction(self):
-        job_id, message_id = self.receive('카드가 남아 있던 요청')
-        self.store.save_task_card(job_id, CHAT, 909, 'queued')
-        self.assertEqual(self.service.acknowledge_long_work(now=time.time() + 10), [job_id])
-        self.tap(f'p7c:{job_id}', 909)
-        self.assertEqual(self.store.job(job_id)['status'], 'cancelled')
-        self.assertEqual(self.reactions()[-1], {'chat_id': CHAT, 'message_id': message_id, 'reaction': []})
-        self.assertNotIn(job_id, self.service.presence)
 
 
 class PresentationFailureTests(NativePresenceTestCase):
@@ -526,51 +361,6 @@ class PresentationFailureTests(NativePresenceTestCase):
             self.assertIn('set_message_reaction failed: TelegramRejected status=400', line)
             for secret in ('REACTION_INVALID', 'owner-text', 'SECRET-TOKEN', '저녁'):
                 self.assertNotIn(secret, line)
-
-    def test_unsupported_draft_falls_back_to_typing(self):
-        self.connect_model()
-        self.failing = {'sendRichMessageDraft': TelegramRejected(400, 'Bad Request: method not found'),
-                        'sendMessageDraft': ProviderError('method not found')}
-        self.during_model = lambda job: [self.service.acknowledge_long_work(now=job['created'] + t) for t in (6, 7, 9)]
-        self.turn('긴 요청')
-        self.assertEqual(self.methods().count('sendRichMessageDraft'), 1, 'a refused rich draft is not retried')
-        self.assertEqual(self.methods().count('sendMessageDraft'), 1, 'a failed plain draft is not retried')
-        self.assertIn('sendChatAction', self.methods())
-        self.assertEqual(len(self.sends()), 1)
-
-    def test_a_refused_thinking_block_falls_back_to_the_plain_dots_draft(self):
-        # #858: a client/API without the rich draft still gets the dots, as text.
-        self.connect_model()
-        self.failing = {'sendRichMessageDraft': TelegramRejected(400, 'Bad Request: method not found')}
-        self.during_model = lambda job: [self.service.acknowledge_long_work(now=job['created'] + t) for t in (6, 8, 27)]
-        job, _ = self.turn('긴 요청')
-        # #978: the unchanged plain draft is re-sent only to outlive the preview (27s), not at 8s.
-        self.assertEqual(self.draft_methods(), ['sendRichMessageDraft', 'sendMessageDraft', 'sendMessageDraft'])
-        plain = [body for method, body in self.calls if method == 'sendMessageDraft']
-        self.assertEqual(plain, [{'chat_id': CHAT, 'draft_id': draft_id_for(job['id']), 'text': frame, 'can_stop': True}
-                                 for frame in DOTS[:2]])
-        self.assertEqual(len(self.sends()), 1)
-
-    def test_a_timed_out_thinking_block_is_tried_again_on_the_next_edit(self):
-        # #908 (live 2026-09-30 22:58): the first rich draft after a restart timed out and the
-        # whole Work showed the plain draft.  A timeout is not a refusal.
-        self.connect_model()
-        failures = {'count': 1}
-        original = self.service.telegram.send_rich_message_draft
-
-        def flaky(*args, **kwargs):
-            if failures['count']:
-                failures['count'] -= 1
-                self.calls.append(('sendRichMessageDraft', {'timed_out': True}))
-                raise ProviderError('Telegram request timed out', status='timeout')  # as telegram_request_json raises it
-            return original(*args, **kwargs)
-        self.service.telegram.send_rich_message_draft = flaky
-        self.during_model = lambda job: [self.service.acknowledge_long_work(now=job['created'] + t) for t in (6, 8, 10)]
-        self.turn('긴 요청')
-        methods = self.draft_methods()
-        self.assertEqual(methods[:2], ['sendRichMessageDraft', 'sendMessageDraft'], 'this edit falls back once')
-        # #978: the fallback text is unchanged, yet the next check retries the thinking block; then nothing repeats.
-        self.assertEqual(methods[2:], ['sendRichMessageDraft'], 'the next edit uses the thinking block again')
 
     def test_uncertain_final_send_is_not_resent(self):
         self.connect_model()
@@ -788,23 +578,12 @@ class FailedTurnTests(NativePresenceTestCase):
         self.tap(f'p7r:{job_id}', reply_id)
         self.assertEqual(len(self.store.jobs()), 1, 'a forged retry tap is refused by safe_retry')
 
-    def test_details_are_an_on_demand_alert_not_a_new_bubble(self):
-        job, _ = self.failed_turn()
-        reply_id = self.service.telegram_turns.get(job['id'])['reply_message_id']
-        before = len(self.sends())
-        self.tap(f"p7d:{job['id']}", reply_id)
-        self.assertEqual(len(self.sends()), before)
-        answer = [body for method, body in self.calls if method == 'answerCallbackQuery'][-1]
-        self.assertTrue(answer['show_alert'])
-        self.assertTrue(answer['text'].startswith('작업 상태: 완료하지 못함'))
-        self.assertNotIn('다시 해봐', answer['text'])
-
     def test_every_owner_tap_is_answered_even_when_stale_or_consumed(self):
         """No spinner is left behind: consumed approval / retry / detail taps are acknowledged."""
-        for index, data in enumerate(('p7a:gone:approve', 'v1c:gone:deny', 'p7r:gone', 'p7d:gone', 'p7v:gone')):
+        for index, data in enumerate(('p7a:gone:approve', 'v1c:gone:deny', 'p7r:gone')):
             self.tap(data, 1, callback_id=f'stale-{index}')
         answers = [body for method, body in self.calls if method == 'answerCallbackQuery']
-        self.assertEqual([a['callback_query_id'] for a in answers], [f'stale-{i}' for i in range(5)])
+        self.assertEqual([a['callback_query_id'] for a in answers], [f'stale-{i}' for i in range(3)])
         self.assertTrue(all(not a.get('text') for a in answers))
         self.assertEqual(self.sends(), [])
         self.assertEqual(self.store.jobs(), [])
@@ -816,118 +595,38 @@ class FailedTurnTests(NativePresenceTestCase):
         self.assertNotIn('reply_markup', reply)
 
 
-class StopTests(NativePresenceTestCase):
-    def test_stop_on_running_work_ends_drafts_and_never_claims_cancellation(self):
+class DurableStopTests(NativePresenceTestCase):
+    def test_durable_stop_keeps_an_observed_effect_and_delivers_the_result(self):
         self.connect_model()
-        outcomes = []
 
-        def think(job):
-            self.service.acknowledge_long_work(now=job['created'] + 6)
-            outcomes.append(self.stop(job['id']))
-            for offset in (7, 30):
-                self.service.acknowledge_long_work(now=job['created'] + offset)
-        self.during_model = think
-        job, message_id = self.turn('긴 조사 부탁해')
-        self.assertEqual(outcomes, ['running'])
-        self.assertEqual(len(self.draft_methods()), 1, 'no draft after Stop')
-        self.assertNotIn('sendChatAction', self.methods())
-        # #606 T1: Stop is checked before the next model turn or tool call, so
-        # the running Work ends there and its one real result says why.
-        self.assertEqual(job['status'], 'failed', 'Stop ended the Work before its next step')
-        notice, answer = self.sends()
-        self.assertEqual(notice['text'], AgentService.STOP_RUNNING_TEXT)
-        self.assertIn('다음 단계는 실행하지 않아요', notice['text'])
-        self.assertNotIn('취소했', notice['text'])
-        self.assertEqual(notice['reply_parameters']['message_id'], message_id)
-        self.assertIn(WORK_STOPPED, answer['text'], 'the real result is still delivered once')
-        self.assertNotIn(self.text, answer['text'])
-
-    def test_stop_after_an_effect_was_recorded_still_does_not_claim_cancellation(self):
-        self.connect_model()
-        outcomes = []
-
-        def think(job):
+        def stop_after_write(job):
             with self.store.db() as db:
                 db.execute("INSERT INTO tool_events(job_id,tool,status,detail,created) VALUES (?,?,?,?,?)",
                            (job['id'], 'save_note', 'succeeded', '{}', time.time()))
-            outcomes.append(self.stop(job['id']))
-        self.during_model = think
+            self.store.append_config_list(WORK_STOP_KEY, job['id'], WORK_STOP_KEEP)
+
+        self.during_model = stop_after_write
         job, _ = self.turn('메모 남기고 정리해줘')
-        self.assertEqual(outcomes, ['running'])
-        # #606 T1: the next step does not run; the recorded effect is not undone
-        # and nothing claims the request was never executed.
-        self.assertEqual(self.store.job(job['id'])['status'], 'failed')
-        self.assertFalse(any('멈췄어요. 이 요청은 실행하지' in body['text'] for body in self.sends()))
-
-    def test_a_repeated_stop_update_sends_one_notice(self):
-        self.connect_model()
-        outcomes = []
-
-        def think(job):
-            self.service.acknowledge_long_work(now=job['created'] + 6)
-            outcomes.extend([self.stop(job['id']), self.stop(job['id'])])
-        self.during_model = think
-        self.turn('긴 조사 부탁해')
-        self.assertEqual(outcomes, ['running', 'duplicate'])
-        self.assertEqual([body['text'] for body in self.sends()].count(AgentService.STOP_RUNNING_TEXT), 1)
-
-    def test_stop_on_queued_work_cancels_it_through_the_state_machine(self):
-        job_id, _ = self.receive('아직 시작 전인 요청')
-        self.assertEqual(self.stop(job_id), 'cancelled')
-        self.assertEqual(self.store.job(job_id)['status'], 'cancelled')
-        self.assertFalse(self.service.run_one(), 'cancelled Work never runs')
-        [notice] = self.sends()
-        self.assertEqual(notice['text'], AgentService.STOP_CANCELLED_TEXT)
-
-    def test_stop_for_finished_work_or_foreign_chat_changes_nothing(self):
-        self.connect_model()
-        job, _ = self.turn('질문')
-        before = len(self.calls)
-        self.assertEqual(self.stop(job['id']), 'finished')
-        queued, _ = self.receive('다른 요청')
-        self.assertIsNone(self.stop(queued, chat=999))
-        self.assertIsNone(self.stop(queued, chat_type='group'))
-        self.assertIsNone(self.service.ingest_stop({'chat': {'id': CHAT, 'type': 'private'}, 'draft_id': 'x'}, GENERATION))
-        self.assertIsNone(self.service.ingest_stop({'chat': {'id': CHAT, 'type': 'private'},
-                                                    'draft_id': draft_id_for(queued)}, 'old-generation'))
-        self.assertEqual(self.store.job(queued)['status'], 'queued')
-        self.assertEqual(len(self.calls), before)
-
-    def test_stop_update_arrives_through_the_poll_loop_and_advances_the_cursor(self):
-        self.store.secret('telegram_token', '123:TOKEN')
-        job_id, _ = self.receive('시작 전 요청')
-        cursor = self.store.config('telegram')['cursor']
-        original = self.service.telegram_transport
-
-        def updates(url, body=None, headers=None, timeout=60):
-            if url.endswith('/getUpdates'):
-                self.assertIn('stopped_message_generation', body['allowed_updates'])
-                return {'ok': True, 'result': [{'update_id': cursor, 'stopped_message_generation': {
-                    'chat': {'id': CHAT, 'type': 'private'}, 'draft_id': draft_id_for(job_id)}}]}
-            return original(url, body, headers, timeout)
-        self.service.telegram_transport = updates
-        self.service.poll_telegram()
-        self.assertEqual(self.store.job(job_id)['status'], 'cancelled')
-        self.assertEqual(self.store.config('telegram')['cursor'], cursor + 1)
+        self.assertEqual(job['status'], 'failed')
+        self.assertTrue(any(event['tool'] == 'save_note' and event['status'] == 'succeeded'
+                            for event in self.store.task_events(job['id'])))
+        [answer] = self.sends()
+        self.assertIn('멈춤을 요청해 다음 단계를 실행하지 않았어요', answer['text'])
 
 
 class RestartRecoveryTests(NativePresenceTestCase):
-    def test_running_work_without_a_card_gets_one_truthful_interrupted_reply_after_restart(self):
+    def test_running_work_gets_one_truthful_interrupted_reply_after_restart(self):
         running, source = self.receive('긴 요청')
-        deleting, deleting_source = self.receive('카드를 지우던 요청')
-        carded, _ = self.receive('카드가 있던 요청')
+        carded, carded_source = self.receive('카드가 있던 요청')
         web = self.store.enqueue('웹 요청', 'web-1', channel='web')
         with self.store.db() as db:
-            db.execute("UPDATE jobs SET status='running' WHERE id IN (?,?,?,?)", (running, deleting, carded, web))
-            db.execute('INSERT INTO telegram_task_cards VALUES (?,?,?,?,?)', (deleting, CHAT, 78, 'deleting', time.time()))
+            db.execute("UPDATE jobs SET status='running' WHERE id IN (?,?,?)", (running, carded, web))
             db.execute('INSERT INTO telegram_task_cards VALUES (?,?,?,?,?)', (carded, CHAT, 77, 'running', time.time()))
         restarted = AgentService(self.store, self.service.adapter, self.service.telegram_transport)
-        self.assertCountEqual(restarted.recover_interrupted_work(), [running, deleting])
+        self.assertCountEqual(restarted.recover_interrupted_work(), [running, carded])
         self.assertEqual(self.store.job(running)['status'], 'interrupted')
-        self.assertEqual(self.store.job(deleting)['status'], 'interrupted')
-        self.assertEqual(self.store.job(carded)['delivery'], 'none', 'the card remains its recovery surface')
+        self.assertEqual(self.store.job(carded)['status'], 'interrupted')
         self.assertEqual(self.store.job(web)['delivery'], 'none')
-        self.assertIsNone(self.store.task_card(deleting), 'restart settles the deletion marker')
         restarted.deliver_one()
         restarted.deliver_one()
         replies = self.sends()
@@ -935,7 +634,7 @@ class RestartRecoveryTests(NativePresenceTestCase):
         expected='이 요청은 중단되었어요. 자동으로 다시 실행하지 않았어요.\n\n'
         expected+='실행 중 재시작되었습니다. 자동으로 재호출하지 않습니다.\n\n'
         expected+='Still 웹에서 실행 기록과 다음 단계를 확인하세요.'
-        self.assertEqual({reply['reply_parameters']['message_id'] for reply in replies}, {source,deleting_source})
+        self.assertEqual({reply['reply_parameters']['message_id'] for reply in replies}, {source, carded_source})
         self.assertTrue(all(reply['text']==expected for reply in replies))
         for reply in replies:
             labels = [button['text'] for button in reply['reply_markup']['inline_keyboard'][0]]
@@ -976,10 +675,10 @@ class OutcomeReactionTests(unittest.TestCase):
         self.assertEqual(PRESENCE_REACTIONS, (RECEIVED_REACTION, DONE_REACTION, WROTE_REACTION))
         for emoji in PRESENCE_REACTIONS:
             self.assertIn(emoji, TELEGRAM_REACTION_EMOJI)
-        for emoji in (*RECEIVED_CANDIDATES, *CLOSING_CANDIDATES):
+        for emoji in RECEIVED_CANDIDATES:
             self.assertIn(emoji, TELEGRAM_REACTION_EMOJI)
         self.assertFalse({'👎', '🤬', '💩', '🤡', '🖕', '😈', '🤮'} &
-                         set(RECEIVED_CANDIDATES + CLOSING_CANDIDATES))
+                         set(RECEIVED_CANDIDATES))
         self.assertEqual((RECEIVED_REACTION, DONE_REACTION, WROTE_REACTION), ('👀', '👌', '✍'))
 
     def test_succeeded_is_done_and_an_observed_note_or_memory_write_is_writing(self):
@@ -1020,9 +719,6 @@ class OutcomeReactionTests(unittest.TestCase):
     def test_an_undecided_outcome_keeps_the_looking_reaction(self):
         for outcome in ('queued', 'running', 'awaiting_connection', 'awaiting_drive', 'awaiting_context', None, 'x'):
             self.assertIsNone(outcome_reaction(outcome), outcome)
-
-    def test_poll_includes_the_stop_update_kind(self):
-        self.assertIn('stopped_message_generation', TELEGRAM_POLL_UPDATE_KINDS)
 
 
 class OutcomeReactionServiceTests(NativePresenceTestCase):
@@ -1148,7 +844,7 @@ class StartLatencyTests(NativePresenceTestCase):
         self.connect_model()
         pending = []
         self.service.turn_reaction_spawn = pending.append
-        self.install_judgments({'turn-reaction': '🤗', 'closing-reaction': '🎉'})
+        self.install_judgments({'turn-reaction': '🤗'})
 
         def during(job):
             # The worker reached the model while the chosen emoji is still unjudged: 👀 only.
@@ -1161,7 +857,7 @@ class StartLatencyTests(NativePresenceTestCase):
         self.during_model = during
         job, message_id = self.turn('고마워, 이 계획 괜찮을까?')
         self.assertEqual(job['status'], 'succeeded')
-        self.assertEqual(self.emojis(), [RECEIVED_REACTION, '🤗', '🎉'])
+        self.assertEqual(self.emojis(), [RECEIVED_REACTION, '🤗', DONE_REACTION])
         self.assertTrue(all(body['message_id'] == message_id for body in self.reactions()))
         [turn] = [entry for entry in self.judgment_log if entry[0] == 'turn-reaction']
         self.assertEqual(turn[3], job['id'], 'the judgment stays linked to its Work (#826)')
@@ -1170,12 +866,12 @@ class StartLatencyTests(NativePresenceTestCase):
         self.connect_model()
         pending = []
         self.service.turn_reaction_spawn = pending.append
-        self.install_judgments({'turn-reaction': '🤗', 'closing-reaction': '🎉'})
+        self.install_judgments({'turn-reaction': '🤗'})
         self.turn('고마워')
-        self.assertEqual(self.emojis(), [RECEIVED_REACTION, '🎉'])
+        self.assertEqual(self.emojis(), [RECEIVED_REACTION, DONE_REACTION])
         self.assertEqual(len(pending), 1)
         pending.pop()()
-        self.assertEqual(self.emojis(), [RECEIVED_REACTION, '🎉'], 'a late start emoji never follows the outcome')
+        self.assertEqual(self.emojis(), [RECEIVED_REACTION, DONE_REACTION], 'a late start emoji never follows the outcome')
         self.assertIn('turn-reaction', self.purposes(), 'the judgment was made; only its late answer is dropped')
         self.assertEqual(self.methods(), ['setMessageReaction', 'sendMessage', 'setMessageReaction'])
 
@@ -1190,16 +886,16 @@ class StartLatencyTests(NativePresenceTestCase):
             thread.start()
 
         self.service.turn_reaction_spawn = spawn
-        self.install_judgments({'turn-reaction': '🤗', 'closing-reaction': '🎉'}, block=release)
+        self.install_judgments({'turn-reaction': '🤗'}, block=release)
         job, _ = self.turn('고마워')
         self.assertEqual(job['status'], 'succeeded')
-        self.assertEqual(self.emojis(), [RECEIVED_REACTION, '🎉'])
+        self.assertEqual(self.emojis(), [RECEIVED_REACTION, DONE_REACTION])
         self.assertEqual(len(threads), 1)
         release.set()
         for thread in threads:
             thread.join(5)
         self.assertFalse(any(thread.is_alive() for thread in threads))
-        self.assertEqual(self.emojis(), [RECEIVED_REACTION, '🎉'])
+        self.assertEqual(self.emojis(), [RECEIVED_REACTION, DONE_REACTION])
         [turn] = [entry for entry in self.judgment_log if entry[0] == 'turn-reaction']
         self.assertEqual(turn[3], job['id'], 'linked on its own thread, after the worker moved on')
 
@@ -1210,16 +906,16 @@ class StartLatencyTests(NativePresenceTestCase):
             raise RuntimeError("can't start new thread")
 
         self.service.turn_reaction_spawn = refuse
-        self.install_judgments({'turn-reaction': '🤗', 'closing-reaction': '🎉'})
+        self.install_judgments({'turn-reaction': '🤗'})
         job, _ = self.turn('고마워')
         self.assertEqual(job['status'], 'succeeded')
-        self.assertEqual(self.emojis(), [RECEIVED_REACTION, '🤗', '🎉'])
+        self.assertEqual(self.emojis(), [RECEIVED_REACTION, '🤗', DONE_REACTION])
 
     def test_a_work_records_observed_stage_timings_the_owner_steps_leave_out(self):
         # #1232: where the time went is recorded from clock readings; no model is asked and
         # the owner's step list does not show these rows.
         self.connect_model()
-        self.install_judgments({'turn-reaction': '🤗', 'closing-reaction': '🎉'})
+        self.install_judgments({'turn-reaction': '🤗'})
         job, _ = self.turn('고마워')
         with self.service.store.db() as db:
             rows = [json.loads(row['detail']) for row in db.execute(
@@ -1235,7 +931,7 @@ class StartLatencyTests(NativePresenceTestCase):
     def followup_turn(self, meet=None):
         """A focused Work, then a short follow-up: both message-only judgments are asked."""
         self.connect_model()
-        self.install_judgments({'conversation-followup': FOLLOWUP_REFERENCE, 'closing-reaction': '🎉'})
+        self.install_judgments({'conversation-followup': FOLLOWUP_REFERENCE})
         self.turn('오늘 저녁 메뉴 추천해줘')
         self.calls.clear()
         self.judgment_log.clear()
@@ -1274,7 +970,7 @@ class StartLatencyTests(NativePresenceTestCase):
         sequential = observe()
         self.assertEqual(overlapped, sequential)
         self.assertEqual(sorted(call[0] for call in overlapped[0]),
-                         ['capability-need', 'closing-reaction', 'conversation-followup', 'turn-reaction'])
+                         ['capability-need', 'conversation-followup', 'turn-reaction'])
 
     def test_a_judged_cancel_does_not_read_the_early_routing_judgment(self):
         from personal_agent.work_execution import WorkRun
@@ -1325,95 +1021,9 @@ class StartLatencyTests(NativePresenceTestCase):
         self.assertIn(f"work failed job={job['id']} kind=RuntimeError", '\n'.join(logs.output))
 
 
-class LiveWaitTests(NativePresenceTestCase):
-    """#835: typing… stays alive under the dots draft, and nothing follows the answer."""
 
-    def tick_every(self, job, start, end, step=0.25):
-        """Tick like the acknowledge thread; returns [(offset, methods sent in that tick)]."""
-        seen = []
-        for index in range(int(round((end - start) / step)) + 1):
-            offset = start + index * step
-            before = len(self.calls)
-            self.service.acknowledge_long_work(now=job['created'] + offset)
-            seen.append((offset, [method for method, _body in self.calls[before:]]))
-        return seen
-
-    def test_running_web_search_sends_a_dots_only_draft_body(self):
-        """#445/#477: default-off hides the worker and each observed search step."""
-        self.connect_model()
-
-        def during(job):
-            self.assertTrue(self.service.live_workers.get(job['id']), 'a worker is launched (#477)')
-            self.service._observe_cli_step(job['id'], {'state': 'running', 'id': 's1', 'query': '환율'})
-            self.service.acknowledge_long_work(now=job['created'] + 6)
-            self.assertEqual(self.drafts(), [DOTS[0]])
-            [body] = [body for method, body in self.calls if method == 'sendRichMessageDraft']
-            self.assertEqual(body['rich_message']['blocks'], [{'type': 'thinking', 'text': DOTS[0]}])
-
-        self.during_model = during
-        self.turn('자료를 조사해줘')
-
-    def test_typing_is_refreshed_while_the_dots_draft_is_shown(self):
-        self.connect_model()
-        ticks = []
-        self.during_model = lambda job: ticks.extend(self.tick_every(job, 0, 20))
-        job, _ = self.turn('긴 조사 부탁해')
-        typing = [offset for offset, methods in ticks if 'sendChatAction' in methods]
-        drafted = [offset for offset, methods in ticks if 'sendRichMessageDraft' in methods]
-        self.assertEqual(drafted[0], 5, drafted)
-        self.assertTrue([offset for offset in typing if offset > drafted[0]], 'typing continues under the draft')
-        # From the first typing… to the end, never a gap the 5 s typing lifetime could expire in.
-        gaps = [later - earlier for earlier, later in zip(typing, typing[1:])] + [20 - typing[-1]]
-        self.assertLessEqual(max(gaps), 4.25, typing)
-        # #978: the unchanged dots are sent once within the draft preview's lifetime, never empty.
-        self.assertEqual(drafted, [5], drafted)
-        self.assertEqual(self.drafts(), [DOTS[0]])
-        self.assertTrue(all(self.drafts()))
-        # At most one presence call per Work per tick.
-        self.assertTrue(all(len(methods) <= 1 for _offset, methods in ticks))
-        self.assertEqual(job['status'], 'succeeded')
-
-    def test_an_unchanged_draft_is_kept_alive_despite_step_changes(self):
-        """#978: a re-sent identical draft restarts the client's text reveal, so it is not re-sent
-        before ``draft_keepalive``; #445/#477: with /dev off, steps never change the dots."""
-        self.connect_model()
-        ticks = []
-
-        def during(job):
-            ticks.extend(self.tick_every(job, 0, 10))
-            self.service._observe_cli_step(job['id'], {'state': 'running', 'id': 's1', 'query': '환율'})
-            ticks.extend(self.tick_every(job, 10.25, 32))
-        self.during_model = during
-        self.turn('긴 조사 부탁해')
-        drafted = [offset for offset, methods in ticks if 'sendRichMessageDraft' in methods]
-        self.assertEqual(drafted, [5, 25], drafted)
-        self.assertEqual(self.drafts(), [DOTS[0], DOTS[0]], 'the keep-alive repeats only dots (#445)')
-
-    def test_developer_worker_line_dedupes_and_keeps_alive_then_hides_when_off(self):
-        """#477/#978: dedupe compares the same worker/dots text the draft sends."""
-        self.connect_model()
-        self.store.put('developer_mode', True)
-        ticks = []
-
-        def during(job):
-            line = self.service.live_workers[job['id']]
-            ticks.extend(self.tick_every(job, 0, 26))
-            self.assertEqual(self.drafts(), [draft_frame(line, 0)] * 2)
-            self.service.live_workers[job['id']] = 'Codex · gpt-6.1-sol · medium'
-            ticks.extend(self.tick_every(job, 26.25, 28))
-            self.assertEqual(self.drafts()[-1], draft_frame('Codex · gpt-6.1-sol · medium', 0))
-            self.store.put('developer_mode', False)
-            ticks.extend(self.tick_every(job, 28.25, 30))
-            self.assertEqual(self.drafts()[-1], DOTS[0])
-        self.during_model = during
-        job, _ = self.turn('긴 조사 부탁해')
-        self.assertEqual(job['status'], 'succeeded', job.get('error'))
-        drafted = [offset for offset, methods in ticks if 'sendRichMessageDraft' in methods]
-        self.assertEqual(drafted[:2], [5, 25])
-        self.assertEqual(len(drafted), 4, drafted)
-        self.assertTrue(all(len(methods) <= 1 for _offset, methods in ticks))
-
-    def test_approval_and_payment_suppress_drafts_in_both_developer_modes(self):
+class WaitStatusTests(NativePresenceTestCase):
+    def test_approval_and_payment_suppress_wait_status_in_both_developer_modes(self):
         """#477: the approval/payment gate precedes the presentation preference."""
         self.connect_model()
 
@@ -1422,36 +1032,17 @@ class LiveWaitTests(NativePresenceTestCase):
             self.service.queue_notification(job, 'browser_approval_needed', fingerprint='dev-approval')
             for enabled in (False, True):
                 self.store.put('developer_mode', enabled)
-                self.tick_every(job, 0, 8)
-                self.assertEqual(self.drafts(), [])
-                self.assertIsNone(self.service._draft_step_text(job, self.service.presence[job['id']]))
+                self.assertIsNone(self.service._draft_step_text(job, WaitState()))
             # Exercise payment separately from a pending notification.
             with mock.patch.object(self.store, 'task_notifications', return_value=[]):
                 self.service.live_steps[job['id']] = {'at': time.time(), 'running': True, 'id': 'pay',
                                                        'step': {'action': 'browser_click', 'approval': True}}
                 for enabled in (False, True):
                     self.store.put('developer_mode', enabled)
-                    self.assertIsNone(self.service._draft_step_text(job, self.service.presence[job['id']]))
-                    self.tick_every(job, 10, 18)
-                    self.assertEqual(self.drafts(), [])
+                    self.assertIsNone(self.service._draft_step_text(job, WaitState()))
         self.during_model = during
         job, _ = self.turn('긴 조사 부탁해')
         self.assertEqual(job['status'], 'succeeded', job.get('error'))
-
-    def test_nothing_is_sent_after_the_final_answer(self):
-        self.connect_model()
-        self.during_model = lambda job: self.tick_every(job, 0, 8)
-        job_id, _ = self.receive('긴 조사 부탁해')
-        self.service.run_one()
-        self.assertIn('sendRichMessageDraft', self.methods())
-        # Decided but not yet delivered: no more typing… or draft either.
-        before = len(self.calls)
-        self.tick_every(self.store.job(job_id), 8, 12)
-        self.assertEqual(len(self.calls), before)
-        self.service.deliver_one()
-        self.tick_every(self.store.job(job_id), 12, 40, step=1)
-        self.assertEqual(self.after_answer(), ['setMessageReaction'], 'only the outcome reaction, on the owner message')
-        self.assertEqual(self.emojis(), [RECEIVED_REACTION, DONE_REACTION])
 
 
 class DotsFrameTests(unittest.TestCase):
@@ -1469,13 +1060,7 @@ class TimingTests(unittest.TestCase):
         timing = PresenceTiming()
         self.assertEqual(timing.wait_surface(0.5), WAIT_NONE)
         self.assertEqual(timing.wait_surface(2), WAIT_CHAT_ACTION)
-        self.assertEqual(timing.wait_surface(6), WAIT_DRAFT)
-        self.assertEqual(timing.wait_surface(6, draft_available=False), WAIT_CHAT_ACTION)
-
-    def test_draft_ids_are_stable_and_non_zero(self):
-        self.assertEqual(draft_id_for('a'), draft_id_for('a'))
-        for value in ('a', 'b', '', 'x' * 100):
-            self.assertTrue(1 <= draft_id_for(value) < 2 ** 31)
+        self.assertEqual(timing.wait_surface(6), WAIT_CHAT_ACTION)
 
 
 class _TagChecker(html.parser.HTMLParser):
@@ -1881,7 +1466,6 @@ class ChannelWireTests(unittest.TestCase):
         channel = TelegramChannel(lambda: transport, lambda: 'BOT:TOKEN')
         channel.set_message_reaction(1, 2, '👀')
         channel.send_chat_action(1)
-        channel.send_message_draft(1, 77, '·')
         channel.set_message_reaction(1, 2, CLEAR_REACTION)
         channel.send_message(1, 'x', parse_mode='HTML', reply_to=5)
         channel.edit_message_reply_markup(1, 5, {'inline_keyboard': []})
@@ -1889,9 +1473,8 @@ class ChannelWireTests(unittest.TestCase):
         self.assertEqual(log[0], ('setMessageReaction', {'chat_id': 1, 'message_id': 2,
                                                          'reaction': [{'type': 'emoji', 'emoji': '👀'}]}, 4))
         self.assertEqual(log[1], ('sendChatAction', {'chat_id': 1, 'action': 'typing'}, 4))
-        self.assertEqual(log[2], ('sendMessageDraft', {'chat_id': 1, 'draft_id': 77, 'text': '·', 'can_stop': True}, 4))
         # Bot API: an empty reaction list removes the bot's reaction (#835).
-        self.assertEqual(log.pop(3), ('setMessageReaction', {'chat_id': 1, 'message_id': 2, 'reaction': []}, 4))
+        self.assertEqual(log[2], ('setMessageReaction', {'chat_id': 1, 'message_id': 2, 'reaction': []}, 4))
         self.assertEqual(log[3][1], {'chat_id': 1, 'text': 'x', 'parse_mode': 'HTML',
                                      'reply_parameters': {'message_id': 5, 'allow_sending_without_reply': True}})
         self.assertEqual(log[4][1], {'chat_id': 1, 'message_id': 5, 'reply_markup': {'inline_keyboard': []}})

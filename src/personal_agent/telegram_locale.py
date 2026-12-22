@@ -16,10 +16,8 @@ from functools import lru_cache
 
 LANGUAGES = ('en', 'ja', 'zh')
 #: Methods whose body text or buttons the owner reads.
-LOCALIZED_METHODS = frozenset({'sendMessage', 'editMessageText', 'editMessageReplyMarkup', 'answerCallbackQuery',
-                               'sendMessageDraft', 'sendRichMessageDraft'})
+LOCALIZED_METHODS = frozenset({'sendMessage', 'editMessageText', 'editMessageReplyMarkup', 'answerCallbackQuery'})
 _PLACEHOLDER = re.compile(r'\{([a-z_]+)\}')
-#: A presence draft ends with its dots frame (``telegram_presence.DOTS_FRAMES``).
 _TRAILER = re.compile(r'(\s*(?:·\s*){2,}·?\s*|…\s*)$')
 
 
@@ -211,9 +209,4 @@ def localize_body(method, body, lang):
                 for button in row if isinstance(row, list) else []:
                     if isinstance(button, dict) and isinstance(button.get('text'), str):
                         button['text'] = translate(button['text'], lang)
-    rich = out.get('rich_message')
-    if isinstance(rich, dict):
-        for block in rich.get('blocks') or []:
-            if isinstance(block, dict) and isinstance(block.get('text'), str):
-                block['text'] = translate(block['text'], lang)
     return out

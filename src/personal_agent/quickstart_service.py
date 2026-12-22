@@ -16,7 +16,6 @@ from pathlib import Path
 import time
 import uuid
 from contextlib import ExitStack, contextmanager, nullcontext
-from types import SimpleNamespace
 import hashlib
 from urllib.parse import urlsplit
 from .messages import LANGUAGES, msg
@@ -95,7 +94,7 @@ from .conversation_handoff import (LOCAL_AUTHORITY_KIND, LOCAL_AUTHORITY_LABELS,
 from . import local_folder_picker
 from . import owner_mcp
 from . import trust_record
-# PRESENCE-TG-01 / #581: native Telegram presence (reaction, typing, draft, anchor).
+# PRESENCE-TG-01 / #581: native Telegram presence (reaction, typing, anchor).
 from .conversation_surface import SURFACE_NAMES
 from .context_observations import ContextObservations, answerable_work, can_request_location, continuation_key, continuation_request
 from .current_context import CLOCK_KEYS, CurrentContext, KNOWN_SECRET_NAMES, redact_known_secrets, render as current_context_render
@@ -109,12 +108,9 @@ from . import remote_login
 from .browser_session import BrowserProfile, ascii_host, binding_digest, step_binding, keepalive_due_at, keepalive_interval, registrable_domain, page_reference, login_window_url
 from .browser_jar import unexpired
 from .cli_browser_relay import BrowserRelay
-from .telegram_presence import (CLEAR_REACTION, DONE_REACTION, CONTROL_DETAILS, CONTROL_RETRY, NO_STEP_LINE,
-                                CLOSING_CANDIDATES, DONE_REACTIONS, RECEIVED_CANDIDATES,
-                                RECEIVED_REACTION, WAIT_CHAT_ACTION, WAIT_DRAFT, WROTE_REACTION, PresenceTiming, TelegramTurnAddressing,
-                                WaitState, draft_frame, draft_id_for, draft_step, masked as masked_step, outcome_reaction,
-                                rich_draft_blocks,
-                                without_consumed)
+from .telegram_presence import (CLEAR_REACTION, DONE_REACTION, CONTROL_RETRY, NO_STEP_LINE, RECEIVED_CANDIDATES,
+                                RECEIVED_REACTION, WAIT_CHAT_ACTION, PresenceTiming, TelegramTurnAddressing,
+                                WaitState, draft_step, masked as masked_step, outcome_reaction)
 from .conversation_surface import PRESENCE_REACT, PRESENCE_TYPING
 LOCAL_RESUMED_KEY='local_authority_resumed_jobs'
 #: #820: retired.  Works parked here waited on the removed document-sharing consent;
@@ -239,9 +235,6 @@ TOOL_PROBE = {
 }
 
 
-TELEGRAM_CARD_GRACE_SECONDS = 3
-#: A Telegram request still queued/running after this long gets its one
-#: acknowledgement card; a shorter one answers in a single bubble (#510).
 TELEGRAM_PHOTO_ALBUM_SETTLE_SECONDS = 2
 TELEGRAM_WORK_PHOTO_LIMIT = 10
 TELEGRAM_WORK_PHOTO_BYTES_LIMIT = 20 * 1024 * 1024
@@ -3364,7 +3357,7 @@ class AgentService:
                                     for lang in ('en','ja','zh')}
             # #845/#477: the transient bubble shares the /dev worker gate.
             # Read model only, computed per poll; never stored.
-            if kind=='active':task['step_line']=self._draft_step_text(job,SimpleNamespace(scrubbed=None)) or ''
+            if kind=='active':task['step_line']=self._draft_step_text(job,None) or ''
             # #571: expose the class of the last failed CLI run (e.g. 'auth')
             # so the owner sees the right recovery, not raw CLI output.
             for event in reversed(events):
@@ -4410,14 +4403,9 @@ class AgentService:
                 db.execute("UPDATE jobs SET delivery='cancelled' WHERE id=? AND status='awaiting_connection' AND delivery='pending'",(work_id,))
                 if db.execute("UPDATE jobs SET status='cancelled',error=? WHERE id=? AND status='awaiting_connection'",(SUPERSEDED_WORK_ERROR,work_id)).rowcount==1:
                     cancelled.append(work_id)
-        # The owner was promised this request would run after the connection,
-        # so withdrawing that promise is said out loud (#473): the parked
-        # request's own card changes, and the paired chat gets one notice.
-        # Neither copies request content; both are best-effort and never
-        # change the durable state recorded above.
+        # Withdrawing the promise to run after connection gets one notice in the paired chat (#473).
         jobs=[job for job in (self.store.job(work_id) for work_id in cancelled) if job]
         for job in jobs:
-            self.update_task_card(job,'superseded')
             self._present_outcome(job,delivered=False,blocked=False)
         if jobs and notify:
             self._notify_owner(self.issuer_owner_id(jobs[0]),SUPERSEDED_WORK_ERROR)
@@ -4641,14 +4629,6 @@ class AgentService:
 
     def _observe_sub_agent(self, job_id, step):
         return self.work_presence._observe_sub_agent(job_id, step)
-
-    STOP_CANCELLED_TEXT=msg('service.stopped_this_request_didn_t_run')
-    # #606 T1: a running Work checks Stop before its next model turn or tool
-    # call; a step already under way finishes and is not undone.
-    STOP_RUNNING_TEXT=msg('service.got_your_stop_a_step_already')
-
-    def ingest_stop(self, stopped, generation):
-        return self.telegram_surface.ingest_stop(stopped, generation)
 
     def reply_anchor(self, job):
         return self.work_presence.reply_anchor(job)
@@ -6557,11 +6537,6 @@ class AgentService:
         return isinstance(text,str) and bool(text.strip()) and not text.lstrip().startswith('/')
 
     @staticmethod
-    def task_card_text(message, state):
-        from .telegram_delivery import TelegramDelivery
-        return TelegramDelivery.task_card_text(message, state)
-
-    @staticmethod
     def notification_text(kind):
         from .telegram_delivery import TelegramDelivery
         return TelegramDelivery.notification_text(kind)
@@ -6582,17 +6557,6 @@ class AgentService:
 
     def _cancel_orphan_deliveries(self):
         return self.telegram_delivery._cancel_orphan_deliveries()
-
-    @staticmethod
-    def task_card_markup(job_id, state):
-        from .telegram_delivery import TelegramDelivery
-        return TelegramDelivery.task_card_markup(job_id, state)
-
-    def task_progress_text(self, job_id):
-        return self.telegram_surface.task_progress_text(job_id)
-
-    def update_task_card(self, job, state):
-        return self.telegram_surface.update_task_card(job, state)
 
     @staticmethod
     def _callback_authorized(cfg, generation, sender, chat):
