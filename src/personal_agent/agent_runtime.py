@@ -70,7 +70,6 @@ from .lookup_privacy import (
     outbound_texts,
     outbound_view,
     OWNER_CONVERSATION,
-    owner_stated_profile,
     PRIVATE_PROVENANCE,
     PROFILE_PREFIX,
     rebuild_lookup_value,
@@ -79,14 +78,12 @@ from .lookup_privacy import (
     UNATTRIBUTED_PROVENANCE,
     UNRECORDED_PROVENANCE,
     value_digit_runs,
-    work_saved_values,
     work_source_records,
     work_sources,
     WORK_SOURCES_BACKFILL_KEY,
     WORK_SOURCES_BACKFILL_VERSION,
     WORK_SOURCES_KEY,
     WORK_SOURCES_LIMIT,
-    WRITTEN_SOURCE,
 )
 from .effect_ledger import (
     _call_target,
@@ -215,7 +212,6 @@ from .runtime_shared import (
     PAGE_STEP_ACTIONS,
     PREPARATION_ACTIONS,
     PREPARATION_PROPOSED,
-    PRIVATE_WRITE_ACTIONS,
     PRIVATE_WRITE_PROVENANCE,
     PUBLIC_TASK_ACTIONS,
     PUBLIC_TASK_UNRESOLVED,
@@ -1199,41 +1195,6 @@ def owner_covers(value,owner_words,whole=True):
  # whole value had to be the owner's. The ``whole=False`` callers ask whether
  # a request mentions a key or a superseded value at all.
  return not whole or _digit_order_ok(words,owner_words)
-
-def memory_write_refusal(store,job_id,approval,memory_key,content):
- """Why ``memory_key``/``content`` may not become canonical Memory for Work ``job_id``, or None.
-
- The value half of the #597 gate (see ``Capabilities.memory_write_refusal``);
- shared with the #805 owner-model upkeep so both writers apply one rule.
- """
- if not store.verify_memory_approval(approval,job_id):
-  return 'no-owner-memory-request'
- owner_words=memory_words((store.job(job_id) or {}).get('message'))
- if not owner_words:return 'no-owner-memory-request'
- if not owner_covers(content,owner_words):return 'value-not-in-owner-request'
- # Choosing an existing key is a destructive act even with an owner-stated
- # value, because it supersedes whatever that key already held.  Allow it
- # only when the owner's request names the key or the value being replaced.
- replaced=None;offset=0
- while replaced is None:
-  page=store.memories(MEMORY_OWNER,limit=101,offset=offset)
-  replaced=next((row for row in page if row['memory_key']==memory_key),None)
-  if len(page)<101:break
-  offset+=101
- name=memory_key_name(memory_key)
- if replaced and not ((name and owner_covers(name,owner_words,whole=False))
-                      or owner_covers(replaced['content'],owner_words,whole=False)):
-  return 'replaces-a-memory-the-request-did-not-name'
- return None
-
-#: #805 review: words that name a key's namespace or category, never the fact.
-#: "I prefer quiet cafes" must not name ``profile.preference.drink``.
-KEY_NAMESPACE_WORDS=('profile','identity','place','routine','schedule','preference','plan')
-
-def memory_key_name(memory_key):
- """The words of ``memory_key`` that name its fact: namespace and category words
- (and their inflections, by the same ``owner_said`` rule) removed (#805)."""
- return ' '.join(word for word in memory_words(memory_key) if not owner_said(word,KEY_NAMESPACE_WORDS))
 
 # --- Private provenance at the routing site (#449; required by #391) -------
 #
@@ -2966,7 +2927,7 @@ def owner_wait_steps(rows, tools=None):
  return waits
 
 class Capabilities:
- def __init__(self,store,adapter,config,key,job_id,record,readonly=False,network=None,document_access=True,packages=None,allowed_tools=None,document_context=False,memory_approval=None,inherited_provenance=(),calendar=None,calendar_owner=None,memory_request=None,current_packages=None,lookup_sources=None,delegated=False,inherited_audit_values=(),budget=None,browser=None,browser_approvals=None,browser_unavailable=None,judgments=None,secret_redactor=None,current_context=None,preparations=None,location_request=None,owner_update=None,settings=None,information_use=None,skills=None,drive=None,mail=None,connections=None,a2a=None,lines=None,line_note=None,plan_reading='',history_reader=None,check_state_update=None,earlier_read_rows=()):
+ def __init__(self,store,adapter,config,key,job_id,record,readonly=False,network=None,document_access=True,packages=None,allowed_tools=None,document_context=False,inherited_provenance=(),calendar=None,calendar_owner=None,current_packages=None,lookup_sources=None,delegated=False,budget=None,browser=None,browser_approvals=None,browser_unavailable=None,judgments=None,secret_redactor=None,current_context=None,preparations=None,location_request=None,owner_update=None,settings=None,information_use=None,skills=None,drive=None,mail=None,connections=None,a2a=None,lines=None,line_note=None,plan_reading='',history_reader=None,check_state_update=None,earlier_read_rows=()):
   # #798: the service's ``entrusted_line`` handler bound to this Work, or None (delegated
   # specialist, CLI bridge without the relay): then the tool is not offered.  ``line_note()``
   # is what a run of a line reads before its next step when the line's brief changed, or None.
@@ -2987,11 +2948,6 @@ class Capabilities:
   self.network=network or LocalTools()
   self.document_access=document_access
   self.document_context=document_context
-  self.memory_approval=memory_approval
-  # #597: a zero-argument resolver that asks, once and only when a write is
-  # proposed, whether the owner explicitly requested a memory in this Work;
-  # it returns the owner-request approval or None.
-  self.memory_request=memory_request
   self.calendar=calendar
   # #1172: a GoogleDriveReader bound to this Work's owner, or None when this
   # install offers no Drive connection (a read is then setup-required).
@@ -3016,15 +2972,10 @@ class Capabilities:
   # (`lookup_sources`), rechecking the Work binding on each call, or None.
   # When set, every public lookup is composed by Still (see `_public_task`).
   self.lookup_sources=lookup_sources
-  # Values this Work wrote to a private store in-process, and the private
-  # writes proposed alongside the current tool batch (`run_agent`): the
-  # outbound information-use audit input.
-  self.written_private=[];self.pending_writes=[];self.written_labels=set()
   # #182: the file-workspace reference files this Work's read_file read, as ``FileWorkspace.read``
   # identified them (reference, file identity, path, content version): a saved result's sources.
   self.workspace_reads={}
-  # A delegated specialist retains its parent's saved values for outbound auditing.
-  self.delegated=delegated;self.inherited_audit_values=list(inherited_audit_values or ())
+  self.delegated=delegated
   # #656: a zero-argument driver factory for the owner-logged-in browser
   # profile, or None: then the browser tools are not offered at all.  The
   # session itself is created on first use (`browser_session`) and closed by
@@ -3380,41 +3331,6 @@ class Capabilities:
  def close_browser(self):
   session,self._browser_session=self._browser_session,None
   if session is not None:session.close()
- def _work_audit_values(self):
-  """Saved and pending Work values for outbound audit input, never for redaction."""
-  values=[*self.written_private,*self.pending_writes,*self.inherited_audit_values]
-  try:values=[*work_saved_values(self.store,self.job_id),*values]
-  except Exception:pass
-  return values
- def held_values(self):
-  """``[(source, key, value)]`` the owner's values Still holds, for the outbound comparison (#167).
-
-  The owner's current Memory, whichever Work saved it (``memory``, by key),
-  then saved and pending Work values not already covered by current
-  Memory (candidates, notes and inherited values; ``work_write``).
-  Legacy helper; outbound recording no longer calls this (#820). Only the newest
-  HELD_MEMORY_MAX Memory rows are read; ``held_memory_cut`` says whether
-  older ones were left out (#245).
-  """
-  held=[];seen=set();self.held_memory_cut=False
-  if hasattr(self.store,'memories'):
-   offset=0
-   while offset<HELD_MEMORY_MAX:
-    try:rows=self.store.memories(MEMORY_OWNER,limit=100,offset=offset)
-    except Exception:break
-    for row in rows:
-     value=str(row.get('content') or '')
-     if value.strip() and value not in seen:
-      seen.add(value);held.append(('memory',str(row.get('memory_key') or '')[:80],value))
-    if len(rows)<100:break
-    offset+=100
-   else:
-    try:self.held_memory_cut=bool(self.store.memories(MEMORY_OWNER,limit=1,offset=HELD_MEMORY_MAX))
-    except Exception:pass
-  for value in self._work_audit_values():
-   if isinstance(value,str) and value.strip() and value not in seen:
-    seen.add(value);held.append((WRITTEN_SOURCE,'',value))
-  return held
  def judgment_text(self,text):
   """Apply stored-secret and credential-shape replacement to judgments and local records.
 
@@ -3707,11 +3623,7 @@ class Capabilities:
    # #182 review: a concurrent save of the same Work won the atomic insert; this content was not published.
    return {'saved':False,'already_saved':True,'id':saved['id'],'path':saved['path'],
            'message':msg('agent_runtime.result_already_saved', path=saved['path'])}
-  # #182 review: like save_note, the text this Work wrote to a private store stays in its private-write
-  # set, so a later outbound lookup or browser step carrying it is attributed (``held_values``).
-  # The title (and file name it became) were written too, and may be derived from a private reference.
-  self.written_private.extend(value for value in (content,title.strip(),saved.get('path')) if isinstance(value,str) and value)
-  self.written_labels.add('connected-document');self.private_provenance.add('connected-document')
+  self.private_provenance.add('connected-document')
   # ``cited``, not ``sources``: the loop lists a result's ``sources`` as looked-up sources of the answer.
   return {'saved':True,'id':saved['id'],'path':saved['path'],'title':title.strip(),
           'cited':[source['path'] for source in json.loads(saved['sources'])] if isinstance(saved.get('sources'),str) else []}
@@ -3737,33 +3649,6 @@ class Capabilities:
   manifest could claim (as ``execute`` checks tools and roles).
   """
   return bool(self.delegated) or BUILTIN_TOOLS.get(tool_id)!='save_memory'
- def memory_write_refusal(self,memory_key,content):
-  """Why this exact key and value may not become canonical Memory in this turn.
-
-  #918 slice (a): no longer on the owner-worker request path (``execute``
-  saves directly); kept as the documented coverage rule and for callers that
-  still consult it.
-
-  ``verify_memory_approval`` only proves the owner asked for *a* memory in
-  *this* Work.  It is minted from the owner's message (since #597 on a DecisionEngine judgment, not a regex),
-  so on its own it lets an approved turn write whatever key and value the
-  model chooses - the J6 defect #392 recorded on the live path and carried to
-  #393/#394.  This is the missing value half, and it is deliberately the same
-  binding the owner's own review path already uses rather than a second
-  scheme: the write still happens through ``issue_candidate_memory_approval``
-  /``accept_memory_candidate``, whose token names this owner, this Work, this
-  candidate, this key, this content digest and the state the key held when
-  the approval was issued.  Still may stand in for the owner in issuing it
-  only when the owner's authenticated request actually covers the value.
-
-  Returns ``None`` when the write is covered, otherwise a short reason.  A
-  reason never raises: an uncovered write falls back to the pending candidate
-  the owner can inspect and approve, so a refusal is visible, not silent.
-  """
-  if self.memory_approval is None and self.memory_request is not None:
-   resolve,self.memory_request=self.memory_request,None
-   self.memory_approval=resolve()
-  return memory_write_refusal(self.store,self.job_id,self.memory_approval,memory_key,content)
  def _shortcut_read(self,action,result,items_key):
   """Say what a fixed-shape read left out and where the rest is (#1325).
 
@@ -4446,7 +4331,7 @@ class Capabilities:
   if not content or len(content)>12000:raise not_run(ValueError(msg('agent_runtime.note_length')))
   # #605: a note is a private store; what this Work writes to it is never
   # a public lookup word, and the Work now holds private-store material.
-  self.written_private.append(content);self.written_labels.add('personal-space');self.private_provenance.add('personal-space')
+  self.private_provenance.add('personal-space')
   import hashlib
   note_id=hashlib.sha256((self.job_id+content).encode()).hexdigest()
   with self.store.db() as db:
@@ -4464,7 +4349,6 @@ class Capabilities:
    # #918 review P1: a stored secret or a credential-shaped value is refused before any write - Memory,
    # candidate or notice - and the refusal never echoes the value (the key is not returned either).
    return {'saved':False,'state':'refused','refused_because':SECRET_SHAPED_VALUE}
-  self.written_labels.add('owner-memory')
   sources=self.store.outside_content_sources(self.job_id)
   if self.third_party_memory_write(tool_id) or (sources and not owner_stated_fact(
       self.store,self.job_id,args['memory_key'],args['content'],self.judgments)[0]):
@@ -4503,10 +4387,6 @@ class Capabilities:
    saved=self.store.save_memory(args['memory_key'],args['content'],MEMORY_OWNER,work_id=self.job_id,
                                 corrected=args.get('correction') is True,**terms_values)
    result={**saved,'saved':True,'auto_saved':True,'correction':args.get('correction') is True}
-  # #605 N4: a written value is kept out of this Work's public lookups - except (#804) a
-  # ``profile.`` fact the owner's worker saved: the owner gave it to be used (their
-  # workplace, their home), so it may shape a lookup like the request itself.
-  if not owner_stated_profile(result.get('memory_key'),result):self.written_private.append(args['content'])
   self.evidence.append({'tool':name,'result':result}); return result
 
  def _run_forget_record(self,tool_id,name,args,action,settings_draft_only):
@@ -4514,7 +4394,6 @@ class Capabilities:
   from .owner_forget import ForgetError,OwnerForget
   forget=OwnerForget(self.store)
   action=args.get('action')
-  self.written_labels.add('owner-memory')
   try:
    if action=='list':
     rows=forget.undoable(MEMORY_OWNER)
@@ -4675,7 +4554,6 @@ class Capabilities:
                      current_packages=self.current_packages,
                      # #605: the specialist's lookups go through the same composition.
                      lookup_sources=self.lookup_sources,delegated=True,
-                     inherited_audit_values=self._work_audit_values(),
                      # #606 T1: the specialist spends this Work's budget.
                      budget=self.budget,
                      # #961 review P2: a skill the Work loaded and that was withdrawn stops the specialist's
@@ -5140,27 +5018,6 @@ def _fallback_text(name, result):
  if name=='list_agents':return msg('agent_runtime.agents_checked')
  if name=='delegate_agent' and isinstance(result,dict):return str(result.get('report') or msg('agent_runtime.agent_no_report'))
  return FALLBACK_UNDESCRIBED
-
-def _batch_private_writes(calls,tools):
- """The contents of private-store writes proposed in one tool-call batch."""
- values=[]
- for call in calls if isinstance(calls,list) else []:
-  try:
-   function=call.get('function',{});name=function.get('name')
-   if (tools.get(name) or {}).get('host_action') not in PRIVATE_WRITE_ACTIONS:continue
-   args=json.loads(function.get('arguments','{}'))
-   values.extend(str(value) for value in args.values() if isinstance(value,str))
-  except (AttributeError,TypeError,ValueError):continue
- return values
-
-def _batch_write_labels(calls,tools):
- """Store labels of the private-store writes proposed in one batch."""
- labels=set()
- for call in calls if isinstance(calls,list) else []:
-  try:action=(tools.get(call.get('function',{}).get('name')) or {}).get('host_action')
-  except (AttributeError,TypeError):continue
-  if action in PRIVATE_WRITE_PROVENANCE:labels.add(PRIVATE_WRITE_PROVENANCE[action])
- return labels
 
 def _error_observation(exc,validated,action=None):
  """The tool message a failed call returns to the model (#606 T2, #607 AX-06).
@@ -6098,10 +5955,6 @@ def run_agent(adapter,config,key,history,system,capabilities,record,scope='main'
   ids=[c.get('id') for c in calls if isinstance(c,dict)]
   if len(ids)!=len(calls) or any(not isinstance(i,str) or not i for i in ids) or len(set(ids))!=len(ids):raise ProviderError(msg('agent_runtime.tool_call_ids_invalid'))
   messages.append(message)
-  # #605: private-store writes proposed in this same batch are known before
-  # any call runs, so a lookup listed first cannot carry their values.
-  capabilities.pending_writes=_batch_private_writes(calls,capabilities.tools)
-  capabilities.written_labels.update(_batch_write_labels(calls,capabilities.tools))
   # #657: a typed failure in this batch earns one "try a different path" turn.
   path_failed=False
   # #16 slice 1: consecutive independent public reads of this turn run at the same time.

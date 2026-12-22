@@ -44,8 +44,8 @@ def view(store, job):
 @pytest.mark.parametrize('action', sorted(runtime.OUTBOUND_MATCH_ACTIONS))
 def test_recording_never_reads_or_compares_owner_values(action):
     caps = mock.Mock()
-    caps.held_values.side_effect = AssertionError('recording read Memory')
     caps.store.memories.side_effect = AssertionError('recording read Memory')
+    caps.store.comparison_work_writes.side_effect = AssertionError('recording read Work writes')
     caps._code_runner.sent = [(MEMBER, 'example.test')]
     args = {'query': MEMBER, 'url': 'https://example.test/?q=' + MEMBER, 'text': MEMBER, 'body': PHONE}
     with mock.patch.object(runtime, 'held_value_matches', side_effect=AssertionError('compared')), \
@@ -53,8 +53,8 @@ def test_recording_never_reads_or_compares_owner_values(action):
         receipt = runtime.outbound_evidence(caps, action, args, {})
         attempt = runtime.attempted_outbound(caps, action, args, RuntimeError('after dispatch'))
     assert receipt['outbound_comparison'] == attempt['outbound_comparison'] == 'deferred'
-    caps.held_values.assert_not_called()
     caps.store.memories.assert_not_called()
+    caps.store.comparison_work_writes.assert_not_called()
 
 
 @pytest.mark.parametrize('action,args,evidence,destination,gap', [

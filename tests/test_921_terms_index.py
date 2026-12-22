@@ -426,18 +426,3 @@ def test_terms_owner_prefix_holding_and_state_filters_before_limit(store, fts):
     assert hits(store, key_prefix='profile.', limit=1) == [wanted['id']]
     assert gone['id'] not in hits(store)
     assert hits(store, '" OR *') == []
-
-
-def test_status_counts_current_holding_profile_rows_only(store, clock):
-    for i, value in enumerate([None, meta('cleared'), meta('failed', n=2), meta('failed', n=3),
-                               meta('keyed'), meta('empty'), meta('oversize')]):
-        save(store, f'profile.count.{i}', retrieval_terms_meta=value)
-    save(store, 'profile.expired', valid_until='2026-11-16')
-    save(store, 'profile.foreign', owner_id='other-owner')
-    save(store, 'record.note')
-    old = save(store, 'profile.forgotten')
-    OwnerForget(store, clock).forget(OWNER, 'memory:' + old['id'])
-    counts = store.memory_status_counts(OWNER)
-    assert counts['retrieval_terms'] == {'processed': 4, 'keyed': 1, 'eligible': 3, 'oversize': 1}
-    assert counts['current_memory_count'] == 9
-    assert counts['candidate_counts'] == {'pending': 0, 'accepted': 0, 'rejected': 0}

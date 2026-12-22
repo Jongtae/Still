@@ -20,7 +20,7 @@ from personal_agent.conversation_handoff import (AUTHORITY_DEFAULT, AUTHORITY_OW
                                                  INTENT_NOTE_LIST,
                                                  INTENT_RESEARCH, INTENT_SETTINGS,
                                                  INTENT_WORKSPACE_SEARCH, SEVERAL_TASKS,
-                                                 JUDGMENT_UNAVAILABLE, ConversationFocus,
+                                                 ConversationFocus,
                                                  ConversationJudgments, IntentClassifier)
 from personal_agent.providers import ModelAdapter
 from personal_agent.quickstart_service import AgentService
@@ -68,10 +68,6 @@ CALENDAR_PARAPHRASES = ('내일 오후 3시에 팀 회의 일정 잡아줘', '�
                         'schedule a meeting with the vendor tomorrow',
                         'add a calendar event for friday')
 
-#: Natural memory phrasing is judged by the DecisionEngine's
-#: ``explicit_memory_request`` (#597), which may let Still issue an approval
-#: and leaves the utterance on the conversation route.  It is a flag, never a
-#: capability selection.
 MEMORY_PARAPHRASES = ('이 선호를 기억해줘', '다음 내용을 저장해',
                       'remember this preference', 'save this for later')
 
@@ -100,22 +96,11 @@ class ParaphraseTests(unittest.TestCase):
                 self.assertIsNone(decision.clarification, 'no rule answers the owner')
                 self.assertTrue(decision.executes)
 
-    def test_memory_phrasing_stays_on_the_conversation_route_as_an_approval_flag(self):
+    def test_memory_phrasing_stays_on_the_worker_route(self):
         for text in MEMORY_PARAPHRASES:
             with self.subTest(text=text):
                 self.assertIn(self.classifier.classify(text).intent,
                               (INTENT_CONVERSATION, INTENT_RESEARCH))
-
-    def test_no_regex_decides_a_memory_request_any_more(self):
-        # #597: with no DecisionEngine answer nothing is judged a memory
-        # request, however literal the phrasing.  #173 slice B: no lexical
-        # prefilter keeps such turns away from the follow-up judgment either.
-        judge = ConversationJudgments()
-        for text in (*MEMORY_PARAPHRASES, '기억하지 마세요', 'do not save this'):
-            with self.subTest(text=text):
-                self.assertEqual(judge.explicit_memory_request(text).outcome, JUDGMENT_UNAVAILABLE)
-        self.assertFalse(hasattr(AgentService, 'memory_followup_prefilter'))
-        self.assertFalse(hasattr(AgentService, 'explicit_memory_request'))
 
     def test_a_judged_mail_need_carries_no_query_taken_from_the_message(self):
         # #173: the worker searches mail with its own tools; Still extracts no query.

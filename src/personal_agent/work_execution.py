@@ -100,7 +100,6 @@ class WorkRun:
         self.act_focus = None
         #: What the worker reads first about what Still already settled from this message.
         self.act_note = None
-        self.owner_memory_request = None
         self.decision = None
         self.rule_note = None
         # Set by ``_run_rule_intent``.

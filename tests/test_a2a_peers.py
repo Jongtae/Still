@@ -277,7 +277,7 @@ def test_memory_write_is_candidate_only(state, channel):
     asyncio.run(send(channel, 'Remember my claim as current Memory'))
     from personal_agent.memory_service import MemoryService
     memory = MemoryService(service.store, private_read_sink=MemoryService.NO_EGRESS_GUARD)
-    assert not memory.list_memories('local-owner')['memories']
+    assert not service.store.memories('local-owner')
     assert memory.list_candidates('local-owner')['candidates'][0]['content'] == 'A third-party claim'
 
 

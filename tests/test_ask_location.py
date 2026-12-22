@@ -558,14 +558,11 @@ class Continuation(_LocationCase):
             stored = db.execute("SELECT content FROM messages WHERE role='user' AND job_id=?", (row['id'],)).fetchone()
         self.assertEqual(stored['content'], self.REQUEST, 'the note is never stored as owner text')
 
-    def test_an_effect_free_asking_work_adds_no_note_and_memory_approval_is_not_reissued(self):
+    def test_an_effect_free_asking_work_adds_no_note(self):
         self.ask()
         self.now += 30
         self.location()
-        [row] = self.continued()
-        with mock.patch.object(self.service.decision_judge, 'explicit_memory_request') as judged:
-            self.assertIsNone(self.service.owner_memory_approval(row, row['message'])())
-        judged.assert_not_called()
+        self.assertEqual(len(self.continued()), 1)
         seen = []
         self.script = [lambda body: seen.append(body['messages']) or {'content': '출발하셨네요.'}]
         self.assertTrue(self.service.run_one())

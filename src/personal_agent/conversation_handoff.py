@@ -683,9 +683,6 @@ CLOSING_REACTION_QUESTION = prompt('closing_reaction') + '\n\n' + prompt('voice'
 REPLY_FORM_QUESTION = prompt('reply_form') + '\n\n' + prompt('voice')
 REPLY_FORM_SCHEMA = {'type': 'object', 'additionalProperties': False,
                      'properties': {'reply': {'type': 'string'}}, 'required': ['reply']}
-MEMORY_REQUEST_PROPOSITION = prompt('memory_request')
-#: #805 review: the #597 question asked per proposed owner-model fact.
-MEMORY_FACT_PROPOSITION = prompt('memory_fact')
 OWNER_STATED_MEMORY_PROPOSITION = prompt('owner_stated_memory')
 #: SEC-ATTN-01 (#659): is the owner's own message the acceptance of this preparation?
 #: #619: the owner's own typed message asks for exactly this settings change.
@@ -1296,21 +1293,6 @@ class ConversationJudgments:
                         refused=context.refused if verdict == 'unknown' else None, record_check=check,
                         grant_gap=gaps)
 
-    def explicit_memory_request(self, utterance):
-        """Does ``utterance`` explicitly ask Still to remember a stated value (#597)?
-
-        Judgment only.  A yes lets Still issue the existing owner-request
-        memory approval for this Work; the deterministic value-coverage and
-        key-replacement checks (``Capabilities.memory_write_refusal``) still
-        decide whether a proposed write is canonical or a MemoryCandidate.
-        No / unavailable issues nothing, so any write stays a candidate.
-        """
-        context = self._context('explicit-memory-request', {'owner_message': utterance})
-        decision = self.engine.judge(context, MEMORY_REQUEST_PROPOSITION)
-        verdict = self.policy.binary(decision)
-        return Judgment(JUDGMENT_UNAVAILABLE if verdict == 'unknown' else verdict,
-                        source=decision.confidence.provider or decision.outcome)
-
     def owner_model_proposals(self, request, answer, profile, clock, work_id=None, cancelled=None, noted=(),
                               situation=None, situation_turns=''):
         """``(data, decision)``: durable owner-model proposals from one finished Work (#805).
@@ -1494,23 +1476,6 @@ class ConversationJudgments:
             'new_answer': cut(new_answer), 'check': 'serve' if kept else 'avoid'},
             work_id=work_id, uncut=('request', 'earlier_answer', 'owner_followup', 'new_answer'), cancelled=cancelled)
         decision = self.engine.judge(context, REPLAY_GRADE_QUESTION)
-        verdict = self.policy.binary(decision)
-        return Judgment(JUDGMENT_UNAVAILABLE if verdict == 'unknown' else verdict,
-                        source=decision.confidence.provider or decision.outcome), decision
-
-    def explicit_memory_fact(self, utterance, memory_key, content, work_id=None, cancelled=None):
-        """``(judgment, decision)``: does ``utterance`` itself ask to keep, or assert, this one
-        proposed fact (#597, #805 review)?
-
-        Asked per fact, so one yes never covers another proposal.  A yes lets
-        Still issue the owner-request memory approval for that fact; the
-        value-coverage and key-replacement checks still decide.  The decision
-        says whether a call reached the engine's transport (the call budget).
-        """
-        context = self._context('explicit-memory-fact', {'owner_message': utterance,
-                                                         'proposed_memory': f'{memory_key} = {content}'},
-                                work_id=work_id, uncut='owner_message', cancelled=cancelled)
-        decision = self.engine.judge(context, MEMORY_FACT_PROPOSITION)
         verdict = self.policy.binary(decision)
         return Judgment(JUDGMENT_UNAVAILABLE if verdict == 'unknown' else verdict,
                         source=decision.confidence.provider or decision.outcome), decision

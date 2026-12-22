@@ -164,7 +164,7 @@ class RelayTests(unittest.TestCase):
             self.tools.call('capability_search',{'source':'registry','query':'password:hunter2'})
         self.assertEqual(caught.exception.code,'private_capability_query')
         self.transport.assert_not_called()
-        self.caps.written_private=['private-value']
+        self.caps.execute('save_note',{'content':'private-value'})
         self.tools.call('capability_search',{'source':'registry','query':'private-value'})
         self.transport.assert_called_once()
 

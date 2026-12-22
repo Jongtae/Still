@@ -25,7 +25,7 @@ from pathlib import Path
 
 from personal_agent.agent_runtime import (CORE_INSTRUCTIONS, DEFINITIONS, MEMORY_OWNER, MEMORY_REFUSALS,
                                           SECRET_SHAPED_VALUE, THIRD_PARTY_MEMORY_WRITE, Capabilities, evidence_summary,
-                                          work_saved_values, worker_result)
+                                          worker_result)
 from personal_agent.decision import OUTCOME_DECIDED, BinaryDecision, FixtureDecisionEngine, fixture_confidence
 from personal_agent.manifests import runtime_packages
 from personal_agent.quickstart_service import MEMORY_CANDIDATES_KIND, MEMORY_PENDING_WEB_NOTE, MEMORY_UNDO_TOOL
@@ -273,7 +273,7 @@ class SaveDirectly(TelegramHarness):
         from personal_agent.memory_prompts import retract_saved
         job = self.told()
         saved = self.current()
-        self.assertTrue(self.store.delete_memory(MEMORY_OWNER, saved['id'])['deleted'])
+        self.assertTrue(self.store.delete_personal_space_item('memories', saved['id'])['deleted'])
         undone = retract_saved(self.store, job['id'], {'id': saved['id'], 'digest': saved['content_digest'], 'key': KEY})
         self.assertEqual(undone['status'], 'outdated')
         self.assertEqual(self.store.memories(), [])
@@ -356,17 +356,17 @@ class SaveDirectly(TelegramHarness):
         [undo] = [row for row in self.store.task_events(job['id']) if row['tool'] == MEMORY_UNDO_TOOL]
         self.assertEqual(undo['trace']['evidence']['restored_id'], kept['id'])
 
-    def test_audit_values_keep_superseded_and_retracted_values_of_the_work(self):
+    def test_audit_values_include_superseded_values_until_undo_retracts_them(self):
         job = self.told(plan=[('save_memory', {'memory_key': 'passport', 'content': 'M1234567'}),
                               ('save_memory', {'memory_key': 'passport', 'content': 'M7654321'})])
         self.assertEqual(self.memory_states(), [('M1234567', 'superseded'), ('M7654321', 'current')])
-        written = work_saved_values(self.store, job['id'])
+        written = self.store.comparison_work_writes(MEMORY_OWNER, job['id'], 10)
         self.assertIn('M1234567', written, 'the superseded value still stands in the Work\'s tool conversation')
         self.assertIn('M7654321', written)
         self.undo(job['id'], 'passport')
         self.assertEqual(self.memory_states(), [('M1234567', 'current'), ('M7654321', 'retracted')])
-        written = work_saved_values(self.store, job['id'])
-        self.assertIn('M7654321', written, 'a retracted value stays in the audit input')
+        written = self.store.comparison_work_writes(MEMORY_OWNER, job['id'], 10)
+        self.assertNotIn('M7654321', written, 'a retracted value is excluded from the live audit input')
         self.assertIn('M1234567', written)
 
 

@@ -12,10 +12,7 @@ becomes `succeeded`, and the #476 renderer -- correct given a correct
 status -- passes "기억했습니다" straight through to the owner. Nothing was
 written; the candidate is pending their approval (#488).
 
-`memory_write_refusal`'s own docstring already states the intent: "a
-refusal is visible, not silent". These tests hold the whole turn to it, so
-they assert on the text the owner actually receives rather than on the tool
-result the model sees.
+These tests assert on the text the owner receives when a write fails.
 """
 import json
 import tempfile
@@ -237,11 +234,10 @@ class AcceptedWriteTests(RefusedWriteTestCase):
         self.plan = [('save_memory', {'memory_key': 'meal-preference',
                                       'content': '땅콩 알레르기'})]
         self.text = '기억했습니다.'
-        # #597: the fixture DecisionEngine judges this turn an explicit remember
-        # request; #657: and the stored Memory row as the request fulfilled.
+        # #657: the stored Memory row satisfies the request.
         self.claim_completion(FixtureDecisionEngine(judge=lambda context, proposition: BinaryDecision(
             OUTCOME_DECIDED, True, fixture_confidence())
-            if context.purpose in ('explicit-memory-request', 'goal-reached') else None))
+            if context.purpose == 'goal-reached' else None))
         job, bubble = self.ask('땅콩 알레르기가 있다는 걸 기억해 줘')
         self.assertEqual(job['status'], 'succeeded', job.get('error'))
         self.assertEqual(bubble, '기억했습니다.')

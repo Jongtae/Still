@@ -271,13 +271,8 @@ class Recording(unittest.TestCase):
     """What a call's Evidence gains, and that the comparison can neither fail nor change a call."""
 
     class Caps:
-        def __init__(self, values=(), error=None):
-            self.values, self.error = list(values), error
-
-        def held_values(self):
-            if self.error:
-                raise self.error
-            return self.values
+        def __init__(self, values=()):
+            self.values = list(values)
 
     def test_matches_are_added_with_the_tool_and_browser_open_names_its_destination(self):
         caps = self.Caps(held(('member-number', MEMBER)))
@@ -360,24 +355,6 @@ class Recording(unittest.TestCase):
         self.assertNotIn('9876', recorded, 'the body stays length-only and the match is a label')
 
 
-class HeldValues(unittest.TestCase):
-    """What Still holds: current Memory whichever Work saved it, then this Work's own private writes."""
-
-    def test_memory_from_an_earlier_work_and_this_works_writes_are_held(self):
-        with tempfile.TemporaryDirectory() as folder:
-            store = QuickStore(Path(folder) / 'state')
-            earlier = store.enqueue('회원번호 기억해', 'earlier')
-            store.save_memory('member-number', MEMBER, work_id=earlier)
-            store.save_memory('old-phone', '010-1111-2222')
-            store.save_memory('old-phone', PHONE)
-            job = store.enqueue('혜택 찾아줘', 'later')
-            caps = Capabilities(store, None, {}, '', job, lambda *a: None)
-            caps.written_private = ['이번 작업 메모']
-            self.assertEqual(sorted(caps.held_values()), [('memory', 'member-number', MEMBER), ('memory', 'old-phone', PHONE),
-                                                          ('work_write', '', '이번 작업 메모')],
-                             'a superseded Memory value is no longer held')
-
-
 class BrowserRoute(unittest.TestCase):
     """The direct route through ``run_agent``: an earlier Work's Memory typed into a page is shown, not stored."""
 
@@ -444,7 +421,7 @@ class ApiRoute(_ServiceBase):
         self.turn(service, f'내 회원번호는 {MEMBER}야. 기억해')
         service = self.service(steps([('web_search', {'query': 'm1234 5678 회원 혜택'}),
                                       ('web_search', {'query': '서울 내일 날씨'})]))
-        with mock.patch.object(agent_runtime, 'held_value_matches', side_effect=AssertionError('recording compared')), mock.patch.object(Capabilities, 'held_values', side_effect=AssertionError('recording read Memory')):
+        with mock.patch.object(agent_runtime, 'held_value_matches', side_effect=AssertionError('recording compared')):
             job = self.turn(service, '회원 혜택이랑 날씨 찾아줘')
         self.assertEqual(sorted(plan['query'] for plan in self.wire.plans), ['m1234 5678 회원 혜택', '서울 내일 날씨'],
                          'detection only: both lookups went out as written')

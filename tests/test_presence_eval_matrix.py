@@ -155,7 +155,6 @@ class PresenceEval(unittest.TestCase):
         self.message_id = 7000
         self.relations = {}         # owner utterance -> follow-up relation the fixture engine judges
         self.withdrawals = set()    # owner utterances the fixture engine judges as withdrawing parked work
-        self.remember_requests = set()  # owner utterances the fixture engine judges as explicit remember requests
         # #672: owner utterance -> capability the fixture engine's capability-need
         # judgment selects.  A calendar create is chosen only by this judgment.
         self.capability_needs = {text: 'calendar-create' for text in CALENDAR_REQUESTS}
@@ -236,9 +235,6 @@ class PresenceEval(unittest.TestCase):
             if context.purpose == 'goal-reached':
                 served, self.finish_sent = (self.goal_reached if self.finish_sent else self.plain_reply_served), False
                 return BinaryDecision(OUTCOME_DECIDED, served, fixture_confidence())
-            if context.purpose == 'explicit-memory-request':
-                return BinaryDecision(OUTCOME_DECIDED, context.facts.get('owner_message') in self.remember_requests,
-                                      fixture_confidence())
             return BinaryDecision(OUTCOME_DECIDED, context.facts.get('owner_message') in self.withdrawals,
                                   fixture_confidence())
         return FixtureDecisionEngine(judge=judge, choose=choose)
@@ -1318,8 +1314,6 @@ class J_MemoryCorrection(LocalHttp, PresenceEval):
         self.serve(self.service)
 
     def remember(self, phrase, key, value, reply, judged=True):
-        if judged:
-            self.remember_requests.add(phrase)
         self.script = [('tool', 'save_memory', {'memory_key': key, 'content': value})]
         self.text = reply
         self.claim = judged
@@ -1370,13 +1364,7 @@ class J_MemoryCorrection(LocalHttp, PresenceEval):
         self.assertEqual(self.canonical(), [])
 
     def test_finding_j1_a_remember_request_without_a_memory_cue_word_is_honoured(self):
-        """J1 remediated (#597): an explicit remember instruction is judged, not pattern-matched.
-
-        None of these phrasings contains the old cue words (기억해/remember/
-        저장해/선호).  The DecisionEngine's ``explicit_memory_request``
-        judgment lets Still issue the owner-request approval; the
-        deterministic value-coverage check still decides the write.
-        """
+        """The worker saves Memory for varied owner phrasing."""
         cases = (('회의는 오후가 좋다는 거 잊지 마', 'meeting-time', '오후'),
                  ('keep in mind that I am allergic to peanuts', 'allergy', 'peanuts'),
                  ('출장 갈 때 창가 자리가 좋다는 거 꼭 알아둬', 'seat', '창가 자리'),

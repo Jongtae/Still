@@ -483,7 +483,9 @@ class WorkerFileWorkspaceTests(unittest.TestCase):
             lost = second.execute('save_result', {'title': 'Loser', 'content': 'LOSER-TEXT'})
         self.assertTrue(won['saved'])
         self.assertEqual((lost['saved'], lost['already_saved'], lost['path']), (False, True, won['path']))
-        self.assertNotIn('LOSER-TEXT', second.written_private)
+        stored = FileWorkspace(self.store).result_for('job-1')
+        self.assertEqual(stored['id'], won['id'])
+        self.assertEqual((self.workspace / stored['path']).read_text(encoding='utf-8').splitlines()[0], 'WINNER-TEXT')
 
     def test_an_older_project_answer_is_searchable_past_the_cap(self):
         workspace_id = self.store.create_workspace('출장')['id']
@@ -730,14 +732,6 @@ class WorkerFileWorkspaceTests(unittest.TestCase):
         found = later.execute('find_files', {'query': 'summary', 'root_id': SAVED_RESULTS_ROOT})
         self.assertEqual([item['path'] for item in found['files']], ['Notes.md'])
 
-    def test_saved_text_stays_in_the_private_write_set(self):
-        caps = self.caps()
-        caps.execute('read_file', {'root_id': self.root, 'path': 'trip.md'})
-        caps.execute('save_result', {'title': 'Notes', 'content': 'RESULT-TEXT-123'})
-        self.assertIn('RESULT-TEXT-123', caps.written_private)
-        self.assertIn('Notes', caps.written_private)
-        self.assertIn('Notes.md', caps.written_private)
-
     def test_a_reference_also_granted_as_a_connected_folder_is_found_as_the_reference(self):
         # Review: overlapping grants.  The reference folder is also a generic connected folder.
         self.store.put('file_roots', [{'id': 'aaaaaaaaaaaa', 'path': str(self.reference)}])
@@ -773,7 +767,8 @@ class WorkerFileWorkspaceTests(unittest.TestCase):
         again = caps.execute('save_result', {'title': 'trip', 'content': 'other summary'})
         self.assertEqual((again['saved'], again['already_saved'], again['id'], again['path']),
                          (False, True, saved['id'], saved['path']))
-        self.assertNotIn('other summary', caps.written_private)
+        stored = FileWorkspace(self.store).result_for(caps.job_id)
+        self.assertEqual((self.workspace / stored['path']).read_text(encoding='utf-8').splitlines()[0], 'summary')
         self.assertEqual(sorted(path.name for path in self.workspace.iterdir()), ['9월 출장 정리-2.md', '9월 출장 정리.md'])
         # A title cannot name a path outside the result folder.
         traversal = self.caps('job-3')
