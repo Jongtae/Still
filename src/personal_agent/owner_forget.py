@@ -555,6 +555,12 @@ class OwnerForget:
             protective_orders = db.execute('DELETE FROM line_protective_orders WHERE line_id=?', (line_id,)).rowcount
             if protective_orders:
                 counts['line_protective_orders'] = protective_orders
+            # #2138: the ledger keeps every read of a line, so deleting the line deletes them and its settled days.
+            for table in ('line_ledger_reads', 'line_ledger_days'):
+                if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (table,)).fetchone():
+                    deleted = db.execute(f'DELETE FROM {table} WHERE line_id=?', (line_id,)).rowcount
+                    if deleted:
+                        counts[table] = deleted
             # #1833: deleting a line erases its workspace and installed packages.  Review fix 6 on #1848: only once
             # this transaction has committed (``settle_workspaces``), so a delete that rolls back erases nothing and a
             # line whose files are gone is never undoable (its receipt is settled ``deleted`` first).
