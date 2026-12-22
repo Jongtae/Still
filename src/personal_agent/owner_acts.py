@@ -395,7 +395,7 @@ class OwnerActs:
         described = f'{how} the message that showed {", ".join(item["id"] for item in items)}' if target is not None else ''
         # #2120: what the words answer.  An approval that lapsed is no longer an item, so an old open one looked
         # like the only thing a yes could mean.  A reply-to or a reaction already names its message.
-        exchange = service.preparation_conversation(job) if target is None and not reaction else ''
+        exchange = service.preparation_conversation(job, own_channel=True) if target is None and not reaction else ''
         try:
             answer = service.decision_judge.owner_act_answer(act, shown, described, work_id=job.get('id'),
                                                              exchange=exchange)

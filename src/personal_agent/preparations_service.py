@@ -254,19 +254,20 @@ class PreparationsService:
             LOG.warning('prepared answers unavailable job=%s',job.get('id'))
             return None
 
-    def preparation_conversation(self, job):
+    def preparation_conversation(self, job, *, own_channel=False):
         """The exchange before this Work's request, as the acceptance judgment reads it (#573).
 
         The last ``PREPARATION_CONVERSATION_TURNS`` earlier owner and assistant
         rows, labelled as earlier Works like the plan call's (#170), document
         excerpts left out (#826), stored secrets redacted and the text bounded.
         '' when there is none or it cannot be read; the judgment then reads the
-        message alone, as before.
+        message alone, as before.  #2120: ``own_channel`` leaves out what was said on another surface.
         """
         service=self.service
         try:
             rows=service.store.history(through=job['id'])
             if not rows or rows[-1].get('job_id')!=job['id']:return ''
+            if own_channel:rows=[row for row in rows if row.get('channel')==rows[-1].get('channel')]
             earlier=service.planner_history(rows,service.store.config('file_workspace_document_jobs',[]))
             earlier=earlier[-PREPARATION_CONVERSATION_TURNS:]
             try:

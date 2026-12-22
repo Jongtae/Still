@@ -28,10 +28,18 @@ class Exchange(OwnerActCase):
         self.receive_reply('좋아', shown)
         self.assertNotIn('recent_conversation', seen[-1], 'a reply already names its message')
 
+    def test_what_was_said_on_another_surface_is_not_what_the_act_answers(self):
+        self.offered('현재 맥락 켜 줘')
+        self.typed_on_web('다른 화면에서 한 이야기')
+        seen = self.contexts()
+        self.receive('좋아')
+        self.assertIn('현재 맥락 켜 줘', seen[-1]['recent_conversation'])
+        self.assertNotIn('다른 화면에서 한 이야기', seen[-1]['recent_conversation'])
+
     def test_an_unreadable_conversation_leaves_the_judgment_as_it_was(self):
         self.offered()
         seen = self.contexts()
-        self.service.preparations_service.preparation_conversation = lambda job: ''
+        self.service.preparations_service.preparation_conversation = lambda job, **options: ''
         self.rule = lambda act, items: (items[0]['id'], 'approve', '')
         self.receive('좋아')
         self.assertNotIn('recent_conversation', seen[-1])

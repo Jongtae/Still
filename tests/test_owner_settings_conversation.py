@@ -824,7 +824,7 @@ class TypedConfirmation(ReviewRemediation):
 
     def judge(self, answer='approve', pick=lambda items: items[0]['id'], during=None):
         """Patch the owner-act judgment: ``answer`` for the item ``pick`` names (None: unavailable)."""
-        def owner_act(act, items, target='', work_id=None):
+        def owner_act(act, items, target='', work_id=None, exchange=''):
             if during:
                 during()
             if answer is None:
