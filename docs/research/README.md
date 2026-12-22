@@ -27,6 +27,7 @@ Rules:
 
 | Document | Purpose / status |
 | --- | --- |
+| [Embedding retrieval spike (#403)](embedding-spike-403.en.md) | **Stage:** R4. Closed no-go; the condition for reopening. |
 | [Presence and Settings UX](presence-and-settings-ux.ko.md) | **Stage:** R2; adopted parts in the Presence contract (A). Preserved Korean research source, not a statement of current shipped behavior. |
 | [Secretary agency specification — 2026-09-26](secretary-agency-spec-2026-09-26.ko.md) | **Stage:** R1–R2; adopted parts in the Secretary Agency Contract (A). Preserved owner-facing source; consult current canonical contracts for adopted scope. |
 | [Owner model and decision journal — 2026-09-28](owner-model-and-decision-journal-2026-09-28.ko.md) | **Stage:** R1–R2. Preserved research and concept source. |
