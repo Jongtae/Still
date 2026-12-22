@@ -105,12 +105,11 @@ def _timestamp(value, field):
     return stamp
 
 
-def _missing_columns(db):
-    """``(name, definition)`` of the DDL's ``line_decisions`` columns a store made before them lacks (#1796).
+def _columns():
+    """``(name, definition)`` of the DDL's ``line_decisions`` columns, so a store made before one gains it (#1796).
 
     The DDL is the one source: it is read back from an in-memory database, so a new column needs no second list.
     """
-    have = {item[1] for item in db.execute('PRAGMA table_info(line_decisions)')}
     model = sqlite3.connect(':memory:')
     try:
         model.executescript(DDL)
@@ -118,7 +117,7 @@ def _missing_columns(db):
     finally:
         model.close()
     return [(name, kind + (' NOT NULL' if notnull else '') + (f' DEFAULT {default}' if default is not None else ''))
-            for _cid, name, kind, notnull, default, _pk in columns if name not in have]
+            for _cid, name, kind, notnull, default, _pk in columns]
 
 
 def _row(row):
@@ -134,13 +133,7 @@ class LineDecisions:
         self.store, self.clock = store, clock
         with store.db() as db:
             db.executescript(DDL)
-            for name, definition in _missing_columns(db):
-                try:
-                    db.execute(f'ALTER TABLE line_decisions ADD COLUMN {name} {definition}')
-                except sqlite3.OperationalError:
-                    # Another instance may have added it first; anything else is a real failure.
-                    if name not in {item[1] for item in db.execute('PRAGMA table_info(line_decisions)')}:
-                        raise
+        store.add_missing_columns('line_decisions', _columns())
 
     def get(self, decision_id):
         with self.store.db() as db:

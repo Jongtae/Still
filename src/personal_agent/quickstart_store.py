@@ -218,7 +218,7 @@ class QuickStore:
         self._reads = threading.local()
         self.memory_search_available = False
         self._adopt_wal()
-        with self._schema_transaction() as db:
+        with self.schema_transaction() as db:
             #664: trigger mirrors ws.is_terminal and ws.is_resumable_continuation; keep SQL literal.
             db.executescript('''
             CREATE TABLE IF NOT EXISTS auth(id INTEGER PRIMARY KEY CHECK(id=1), salt TEXT, password TEXT);
@@ -569,7 +569,7 @@ class QuickStore:
         return 2 if meta and meta['version'] == 2 and 'retrieval_terms' in columns else 1
 
     def _setup_memory_search(self, db):
-        # Already inside _schema_transaction: SAVEPOINT preserves the real prior
+        # Already inside schema_transaction: SAVEPOINT preserves the real prior
         # mode on failure, rather than committing a partially replaced index.
         self.memory_search_version = 0
         self.memory_search_available = False
@@ -616,7 +616,7 @@ class QuickStore:
         self.memory_search_available = self.memory_search_version > 0
 
     @contextmanager
-    def _schema_transaction(self):
+    def schema_transaction(self):
         """The schema setup and migrations as one ``BEGIN IMMEDIATE`` transaction.
 
         #142: two processes opening the same store (the service and an MCP
@@ -625,7 +625,8 @@ class QuickStore:
         (an ``ALTER TABLE ADD COLUMN`` on upgrade can race the same way).
         Holding the write lock for the whole setup serializes openers; the
         later one sees the finished schema.  ``autocommit=True`` keeps
-        ``executescript`` from committing midway.
+        ``executescript`` from committing midway.  #2137: every other module
+        that creates or alters its own tables when it is built uses this too.
         """
         with self.db() as db:
             db.autocommit = True
@@ -637,6 +638,23 @@ class QuickStore:
                     db.execute('ROLLBACK')
                 raise
             db.execute('COMMIT')
+
+    def add_missing_columns(self, table, columns):
+        """#2137: add the ``(name, definition)`` columns an older store's ``table`` lacks.
+
+        A module that keeps its own table migrates it when it is built, often in a process other than the one
+        that opened the store first.  The check reads without a lock; a missing column is added under
+        ``schema_transaction``, which checks again, so two openers never race the same ``ALTER``.
+        """
+        def missing(db):
+            have = {row[1] for row in db.execute(f'PRAGMA table_info({table})')}
+            return [(name, definition) for name, definition in columns if name not in have]
+        with self.db() as db:
+            if not missing(db):
+                return
+        with self.schema_transaction() as db:
+            for name, definition in missing(db):
+                db.execute(f'ALTER TABLE {table} ADD COLUMN {name} {definition}')
 
     @contextmanager
     def read_checkpoint_writer(self, work_id, epoch, *, terminal=False):
