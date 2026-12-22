@@ -1331,6 +1331,12 @@
   "ja": "ツール呼び出しは一部のみ報告",
   "zh": "工具调用仅部分报告"
  },
+ "information_use.waiting_approval": {
+  "ko": "승인을 기다리는 요청",
+  "en": "Requests waiting for approval",
+  "ja": "承認待ちのリクエスト",
+  "zh": "等待批准的请求"
+ },
  "information_use.signed_in_browser_pages": {
   "ko": "로그인한 브라우저 페이지",
   "en": "Signed-in browser pages",
@@ -7248,11 +7254,53 @@
   "ja": "AI はまだ接続されていません。ブラウザの AI 設定で接続すれば、すぐに使えます。",
   "zh": "尚未连接 AI。在浏览器的 AI 设置中连接后即可使用。"
  },
- "browser.click_summary": {
-  "ko": "'{name}' 버튼을 눌러요",
-  "en": "Press the {name} button",
-  "ja": "「{name}」ボタンを押します",
-  "zh": "按下“{name}”按钮"
+ "browser.press_step": {
+  "ko": "{site} 화면에서 “{name}”라고 적힌 곳을 눌러요",
+  "en": "Press “{name}” on the {site} page",
+  "ja": "{site}の画面で“{name}”と書かれた所を押します",
+  "zh": "在 {site} 页面上按下写着“{name}”的位置"
+ },
+ "browser.press_step_unnamed": {
+  "ko": "{site} 화면에서 이름이 없는 버튼을 눌러요",
+  "en": "Press a control with no name on the {site} page",
+  "ja": "{site}の画面で名前のないボタンを押します",
+  "zh": "在 {site} 页面上按下一个没有名称的按钮"
+ },
+ "browser.press_payment_word": {
+  "ko": "결제로 보이는 말: “{text}”",
+  "en": "Words that look like a payment: “{text}”",
+  "ja": "支払いと思われる言葉: “{text}”",
+  "zh": "看起来像付款的文字：“{text}”"
+ },
+ "browser.press_page_text": {
+  "ko": "화면에 있는 글: “{text}”",
+  "en": "Text on the page: “{text}”",
+  "ja": "画面の文章: “{text}”",
+  "zh": "页面上的文字：“{text}”"
+ },
+ "browser.type_step": {
+  "ko": "{site} 화면의 “{name}” 칸에 글자를 입력해요",
+  "en": "Type into “{name}” on the {site} page",
+  "ja": "{site}の画面の“{name}”欄に文字を入力します",
+  "zh": "在 {site} 页面的“{name}”栏中输入文字"
+ },
+ "browser.type_step_unnamed": {
+  "ko": "{site} 화면의 이름이 없는 칸에 글자를 입력해요",
+  "en": "Type into a field with no name on the {site} page",
+  "ja": "{site}の画面の名前のない欄に文字を入力します",
+  "zh": "在 {site} 页面上一个没有名称的栏中输入文字"
+ },
+ "browser.type_preview": {
+  "ko": "주소: {url}\n대상: {target}\n입력할 글자: {text}",
+  "en": "Address: {url}\nTarget: {target}\nText to type: {text}",
+  "ja": "アドレス: {url}\n対象: {target}\n入力する文字: {text}",
+  "zh": "地址：{url}\n目标：{target}\n要输入的文字：{text}"
+ },
+ "browser.type_text_withheld": {
+  "ko": "결제나 보안 칸이라 여기에 적지 않아요",
+  "en": "Not shown, because this is a payment or security field",
+  "ja": "支払いまたはセキュリティの欄のため、ここには表示しません",
+  "zh": "这是付款或安全栏，因此不在此显示"
  },
  "browser.click_preview": {
   "ko": "주소: {url}\n대상: {target}\n상태 및 매개변수:\n{state}\n폼 전송 주소:\n{actions}",

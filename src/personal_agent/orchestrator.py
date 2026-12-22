@@ -58,7 +58,7 @@ from .agent_runtime import (BUDGET_CODES, BUDGET_TEXTS, CURRENT_CONTEXT_FACT_CHA
                             budget_stop_code, owner_context_fact, second_judgment_allowed, split_entrusted, utf8_prefix)
 from .current_context import without_moving_clock
 from .api_requests import CONTEXT_LINE_PREFIXES as API_SLOTS_LINES
-from .information_use import BROWSER_SIGNINS_PREFIX, ORDER_AUTHORITY_LINE
+from .information_use import BROWSER_SIGNINS_PREFIX, ORDER_AUTHORITY_LINE, WAITING_APPROVAL_ITEM, WAITING_APPROVALS_LEAD
 from .skills import CATALOGUE_BYTES, catalogue_ids
 from .decision import MAX_CONTEXT_CHARS, OUTCOME_DECIDED, OUTCOME_MALFORMED, DecisionContext, DecisionPolicy, StructuredSchema
 
@@ -1494,7 +1494,10 @@ class Orchestration:
         # #937: the entrusted-work line is read as its own fact (``_entrusted_fact``).
         lines = split_entrusted(self._redact(self.sections.get('current_context') or ''))[0].split('\n')
         routes = [line for line in lines if line.startswith(ROUTE_LINE_PREFIXES)]
-        rest = '\n'.join(line for line in lines if not line.startswith(ROUTE_LINE_PREFIXES))
+        # #2125: what a waiting approval would do is read first, so a long snapshot never cuts it off.
+        waiting = (WAITING_APPROVALS_LEAD, WAITING_APPROVAL_ITEM)
+        rest = '\n'.join(sorted((line for line in lines if not line.startswith(ROUTE_LINE_PREFIXES)),
+                                key=lambda line: not line.startswith(waiting)))
         return (rest[:CURRENT_CONTEXT_FACT_CHARS] or 'none',
                 '\n'.join(routes)[:CONNECTIONS_FACT_CHARS] or 'none')
 

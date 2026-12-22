@@ -290,13 +290,15 @@ def _number_value(text):
     return (head.lstrip('0') or '0')+sep+tail
 
 
-def request_prompt_parts(label):
+def request_prompt_parts(label, *, numbers_checked=True):
     """``(title, summary, rest, check, exact)`` of one request-approval label (owner choice 2026-10-14, mockup C).
 
     The label is the AI's description, an optional money line, then the exact request after
     ``보낼 요청:``.  ``summary`` is the description's first line (the key facts) and ``rest`` its
     other lines; ``check`` says whether every number in ``summary`` occurs in the exact request,
     so a summary can never quietly differ from what is approved.  No service, field or unit is named.
+    #2125: ``numbers_checked`` is False for a step on a page.  Its exact request carries the page's own text, so
+    a number found there would confirm what the page says, not what the step does.
     """
     from .code_run import APPROVAL_MONEY_LINE
     note,exact=split_approval_preview(label)
@@ -319,7 +321,7 @@ def request_prompt_parts(label):
     # the request, not as a substring of its digits.  As in the labelled check above (owner feedback
     # 2026-10-14), a number the request does not carry is said plainly when others match; the warning
     # is for a summary none of whose numbers the request carries.
-    numbers=list(dict.fromkeys(_REQUEST_NUMBER.findall(summary)))
+    numbers=list(dict.fromkeys(_REQUEST_NUMBER.findall(summary))) if numbers_checked else []
     exact_numbers=_REQUEST_NUMBER.findall(exact)
     carried={_number_value(item) for item in exact_numbers}
     # A summary can give the hour alone, including in 12-hour form.
@@ -1512,19 +1514,27 @@ class AgentService:
             return memory.reject_candidate(owner_id,work_ref,candidate_id,digest)
         raise ValueError(msg('quickstart_service.check_reviewed_memory_request'))
 
-    def current_context_text(self, job):
+    def current_context_text(self, job, *, approvals=True):
         """The bounded current-context snapshot every route carries for this Work (#627).
 
         #804: with current context off it is the clock only (local date,
         weekday, time and zone) unless a location was requested for this Work.
         Built before the route call, after admission; a failure here never
         blocks the turn (context is an aid, not a precondition).
+        ``approvals`` (#2125): False leaves out what waits for the owner's approval, for another person's agent.
         """
         try:
             text=self.current_state.render(job['id'])
         except Exception:
             LOG.warning('current context snapshot unavailable job=%s',job.get('id'))
             text=None
+        # #2125: what each waiting approval would do.
+        try:waiting=self.browser_signin.waiting_approvals_text(job) if job and approvals else ''
+        except Exception:
+            LOG.warning('waiting approvals unavailable job=%s',job.get('id'))
+            waiting=''
+        if waiting:
+            text=f'{text}\n{waiting}' if text else waiting
         # #942: which sites the browser is signed in to (names only), so the AI knows it can act there.
         sessions=self.browser_sessions_text()
         if sessions:

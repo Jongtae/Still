@@ -127,6 +127,13 @@ REDACTED = '[가림]'
 
 CANCELLED_NOTE = '승인 없이 시도된 결제 양식 제출을 멈췄습니다'
 APPROVAL_TEXT = '결제 단계는 승인이 필요합니다. 소유자가 이 단계를 승인하면 이 요청을 한 번만 이어서 처리합니다.'
+#: #2125: a press or typing step that needs the owner's approval is not asked about without the AI's own words.
+STEP_WORDS_REQUIRED = ('this step needs the owner\'s approval, and the owner is asked only with approval_note: one or two short '
+                       'sentences in the owner\'s language saying what happens on the site if they approve, whether anything '
+                       'changes, and which of their requests it is for. A label or text on the page does not say that. If you '
+                       'do not know what this control does, read the page first (browser_read, browser_find) or take another '
+                       'way, such as opening an address; if it stays unclear, say so in the note instead of guessing. Nothing '
+                       'was done and no approval was requested; call again with approval_note.')
 LOGIN_REQUIRED_TEXT = '이 페이지는 로그인이 필요합니다. 설정의 브라우저 로그인 세션에서 "로그인 창 열기"로 먼저 로그인해 주세요. Still은 비밀번호를 입력하지 않습니다.'
 TIMEOUT_TEXT = '브라우저 동작이 시간 안에 끝나지 않았습니다.'
 DESTINATION_CHECK_TIMEOUT_TEXT = msg('browser.destination_check_timeout')
@@ -269,6 +276,53 @@ def _commit_text(text):
     """NFKC, without format characters (zero-width and the like a page could hide inside a word)."""
     text = unicodedata.normalize('NFKC', str(text or ''))
     return ' '.join(''.join(char for char in text if unicodedata.category(char) != 'Cf').split())
+
+
+#: Letters that show nothing (the Hangul fillers), so a name made of them is no name.
+_BLANK_LETTERS = '\u115f\u1160\u3164\uffa0'
+
+
+def one_line(text):
+    """``text`` on one line, without control, invisible or direction characters (#2125)."""
+    kept = (' ' if char.isspace() else char for char in str(text or '')
+            if char.isspace() or unicodedata.category(char)[0] != 'C' and char not in _BLANK_LETTERS)
+    return ' '.join(''.join(kept).split())
+
+
+#: #2125: how much of a page's own words Still's line on an approval quotes; the exact request keeps all of them.
+PAGE_LABEL_CHARS = 120
+#: Every character that could end the quote a page's words stand in.
+_DOUBLE_QUOTES = dict.fromkeys(map(ord, '"\u201c\u201d\u201e\u201f\u00ab\u00bb\u300c\u300d\u300e\u300f\u301d\u301e\u301f\uff02\u2033\u2036\u02ba\u02dd\u275d\u275e'), "'")
+
+
+def page_label(text, limit=PAGE_LABEL_CHARS):
+    """A page's own words as Still's approval line quotes them (#2125), or '' when they name nothing.
+
+    The words stand inside double quotes on one bounded line and cannot close them, so a page cannot
+    continue the line as if Still wrote it.
+    """
+    text = one_line(text).translate(_DOUBLE_QUOTES)
+    if not any(char.isalnum() for char in text):
+        return ''
+    return text if len(text) <= limit else text[:limit - 1].rstrip() + '…'
+
+
+def approval_words(args, element):
+    """The AI's own words for the step it asks to run (``approval_note``, #953/#2125), or ''.
+
+    The words only describe: they are no part of the binding.  Repeating the control's label says
+    nothing about what the step does, so it counts as none.
+    """
+    from .code_run import approval_note_text
+    words = one_line(approval_note_text(args.get('approval_note')))
+    said = page_label(words).strip(" .!'").casefold()
+    return words if said and said not in page_label(element.get('name'), NAME_LIMIT).casefold() else ''
+
+
+def approval_summary(words, line):
+    """What an approval says before its exact request: the AI's words, then Still's own line of what runs."""
+    line = ' '.join(str(line).splitlines())
+    return f'{words}\n\n{line}' if words else line
 
 
 def step_posted(message):
@@ -1275,6 +1329,7 @@ class BrowserSession:
             try:
                 ticket=gate(binding,None,'browser_submit',page_reference(record.get('page')),record.get('fieldNames',()),
                             description=description+cancelled_note(record),
+                            note=approval_summary(words, description+cancelled_note(record)) if (words := getattr(self, '_input_words', '')) else '',
                             values=record,form_method=str(record.get('method') or ''),
                             **({'caps_only': True} if caps_only else {}),
                             **({'effect':'irreversible','request':False} if resuming else {}))
@@ -1325,7 +1380,8 @@ class BrowserSession:
             'browser.click_preview', url=login_window_url(record.get('page')),
             target=form_identity(record), state=record.get('state') or '',
             actions=login_window_url(record.get('action'))),
-            url=record.get('page') or (self.last or {}).get('_page'), action=record.get('action'))
+            url=record.get('page') or (self.last or {}).get('_page'), action=record.get('action'),
+            words=getattr(self, '_input_words', '') or None)
 
     def _settle(self):
         """Let a page that renders its content after load finish rendering, bounded (#709).
@@ -1672,7 +1728,7 @@ class BrowserSession:
             raise ValueError('effect는 read, navigate, mutate, payment 중 하나여야 합니다.')
         return effect
 
-    def _guard(self, binding, description, required, *, url, autonomy=True, exact='', origins=None):
+    def _guard(self, binding, description, required, *, url, autonomy=True, exact='', origins=None, words=None, shown=''):
         """Refuse a guarded step unless an exact owner approval is consumed now.
 
         ``required`` is Still's own classification of the target, or the
@@ -1684,6 +1740,8 @@ class BrowserSession:
         an approval the owner gave for exactly it.  A guarded step always
         needs its own approval, even while an approval of a cancelled submit
         is issued: a press can pay by ``fetch`` without any submit (#700 review).
+        #2125: ``words`` is the AI's description of the step ('' when it gave none, None when the step
+        takes none) and ``shown`` the exact step when only the approval request shows it.
         """
         self.__dict__.pop('_autonomy_payment', None)
         # #662: an exact owner approval is spent first; payment autonomy covers a step with none.
@@ -1699,17 +1757,20 @@ class BrowserSession:
             self._autonomy_payment = (binding, full_description, ticket, origins)
             return True
         if required:
-            self._refuse(binding, description, exact, origins=origins)
+            self._refuse(binding, description, exact or shown, origins=origins, words=words)
         return False
 
 
-    def _refuse(self, binding, description, exact='', *, url=None, action='', origins=None):
+    def _refuse(self, binding, description, exact='', *, url=None, action='', origins=None, words=None):
+        if words == '' and not self._unattended():
+            # #2125: the owner is not asked about a step nobody has put into words.
+            from .agent_runtime import not_run
+            raise not_run(ToolError(STEP_WORDS_REQUIRED, 'approval_note_required'))
         if exact:
             from .code_run import APPROVAL_EXACT_LABEL
             # Page text can contain line breaks. Keep it inside the summary line,
             # where it cannot supply the delimiter for the exact values.
-            summary = ' '.join(description.splitlines())
-            description = f'{summary}\n\n{APPROVAL_EXACT_LABEL} {exact}'
+            description = f'{approval_summary(words, description)}\n\n{APPROVAL_EXACT_LABEL} {exact}'
         # #1849 review: while a loss cap holds on the page's site or on the origin its form posts to, the card says
         # so, once per held cap: the owner's exact approval is what sends this one step through the capped account.
         cap_text = getattr(self.approvals, 'cap_text', None)
@@ -1723,7 +1784,11 @@ class BrowserSession:
             pass
         raise ToolError(APPROVAL_TEXT, 'approval_required', requires='browser-step-approval')
 
-    def _input(self, operation, description, write_ticket=None, form=None):
+    def _unattended(self):
+        ask = getattr(self.approvals, 'unattended', None)
+        return bool(callable(ask) and ask())
+
+    def _input(self, operation, description, write_ticket=None, form=None, words=''):
         """Run one click or type; a payment-form submit the worker cancelled asks the owner (#698).
 
         An approved step lets a submit of its target's payment form through;
@@ -1737,6 +1802,7 @@ class BrowserSession:
         # #1849 review: the approved press's ticket and its form (``form_match``), which a submit held for a cap must
         # match exactly to be released without a second card.
         self._input_ticket, self._input_form = write_ticket, form
+        self._input_words = words   # #2125: the AI's description of this step, for a submit the step sets off
         try:
             try:
                 return self._call(operation, payment=True, write_ticket=write_ticket)
@@ -1746,6 +1812,7 @@ class BrowserSession:
                 return self._cancelled_submit(getattr(exc, 'cancelled_form', None), description)
         finally:
             self._input_ticket = self._input_form = None
+            self._input_words = ''
 
     # -- the tools --
     def run(self, action, args):
@@ -2134,6 +2201,7 @@ class BrowserSession:
         # receive the minimized reversibility judgment below (#717).
         required = bool(element['submit_guarded'] or element['commit'] or effect == 'payment')
         state, summary, exact = self._click_preview(snapshot, element, scope=not required)
+        words = approval_words(args, element)
         form = self._press_form(snapshot, element)
         binding = step_binding(self.work_id, 'browser_click', snapshot['_page'], key, key, bind_form_state(state, form))
         write_ticket=None
@@ -2147,7 +2215,7 @@ class BrowserSession:
             link = bool(href) and effect in ('read', 'navigate')
             write_ticket=gate(binding,None,'browser_click',page_reference(snapshot['_page']),
                  self._write_metadata(snapshot, element),description=exact,
-                 note=' '.join(summary.splitlines()),
+                 note=approval_summary(words, summary) if words else '', require_note=True,
                  values=self._press_values(snapshot, element, url=snapshot['_page'], target=key, state=state),
                  form_method=self._form_method(snapshot, element),
                  **({'link': True} if link else {}), **({'href': href} if href else {}),
@@ -2169,7 +2237,7 @@ class BrowserSession:
                         current_element.get('submit_guarded')):
                     raise ToolError(TARGET_TEXT, 'target_unavailable')
                 snapshot, element = current, current_element
-            approved = False if write_ticket else self._guard(binding, summary, required, url=snapshot['_page'], exact=exact,
+            approved = False if write_ticket else self._guard(binding, summary, required, url=snapshot['_page'], exact=exact, words=words,
                                                               origins=self._press_payment_origins(snapshot, element))
             self._spend_step()   # #620: a press held for approval, or on a missing target, spends nothing
         except Exception:
@@ -2181,7 +2249,7 @@ class BrowserSession:
         try:
             answer = self._input(lambda timeout: self._driver().click(element['index'], timeout, approved=approved,
                                                                       confirm_ok=confirm_ok, effect=effect, **submit_scope),
-                                 summary, write_ticket=write_ticket, form=form)
+                                 summary, write_ticket=write_ticket, form=form, words=words)
         except ToolError as exc:
             if write_ticket:self.approvals.self_set_write_finished(write_ticket,observed=False,held=bool(getattr(self,'_self_set_submit',None)))
             raise self._named_cover(self._observed(exc, approved), snapshot) from None
@@ -2218,15 +2286,17 @@ class BrowserSession:
         """Readable input and binding share one source, before secret redaction (#744)."""
         state = self._state_of(snapshot, element, scope=scope)
         name = str(element.get('name') or element.get('role') or '')
-        description = msg('browser.click_summary', name=name)
+        # #2125: the page's words are quoted as the page's; a control with no usable name is said to have none.
+        label, site = page_label(element.get('name')), _host(urlsplit(snapshot['_page']))
+        description = msg('browser.press_step', site=site, name=label) if label else msg('browser.press_step_unnamed', site=site)
         if element.get('commit'):
             matched, context = element.get('detail') or ('', '')
             matched, context = scrub(matched)[0], scrub(context)[0]
             state += '\n\x1ecommit ' + matched + '\n' + context
             if matched and matched != name:
-                description = f"결제 신호 '{matched}' · " + description
+                description += ' · ' + msg('browser.press_payment_word', text=page_label(matched))
             if context:
-                description += f' · {context}'
+                description += ' · ' + msg('browser.press_page_text', text=page_label(context, 300))
         forms = {element.get('form'), element.get('label_form')}
         forms.update(row.get('form') for row in snapshot.get('_elements', ()) if row.get('payment'))
         # Queries are readable here and bound too; page_reference alone drops them.
@@ -2321,7 +2391,13 @@ class BrowserSession:
         form = self._press_form(snapshot, element)
         binding = step_binding(self.work_id, 'browser_type', snapshot['_page'], target_key(element), text,
                                bind_form_state(self._state_of(snapshot, element), form))
-        description = f"'{element.get('name') or element.get('role')}' 입력란에 입력"
+        name = page_label(element.get('name'))
+        site = _host(urlsplit(snapshot['_page']))
+        description = msg('browser.type_step', site=site, name=name) if name else msg('browser.type_step_unnamed', site=site)
+        words = approval_words(args, element)
+        # A payment or guarded field's text is never repeated; the owner is told that it is left out.
+        shown = msg('browser.type_preview', url=snapshot.get('_window_url') or snapshot['_page'], target=target_key(element),
+                    text=msg('browser.type_text_withheld') if element['payment'] or element['guarded'] else text)
         # Typing presses the field first, so a label forwarding that press is guarded too.
         required = element['payment'] or element.get('forwards_payment') or effect == 'payment'
         # insertText is not a keyboard Enter: multiline local input stays local.
@@ -2330,7 +2406,8 @@ class BrowserSession:
         gate = getattr(self.approvals, 'self_set_write', None)
         if not required and callable(gate) and (effect == 'mutate' or args.get('submit') or args.get('key') == 'Enter'):
             write_ticket = gate(binding, None, 'browser_type', page_reference(snapshot['_page']),
-                                self._write_metadata(snapshot, element), description=description,
+                                self._write_metadata(snapshot, element), description=shown,
+                                note=approval_summary(words, description) if words else '', require_note=True,
                                 values=self._press_values(snapshot, element, url=snapshot['_page'],
                                                           target=target_key(element), text=text,
                                                           state=self._state_of(snapshot, element)),
@@ -2347,7 +2424,7 @@ class BrowserSession:
                     raise ToolError(TARGET_TEXT, 'target_unavailable')
                 snapshot, element = current, current_element
             approved = self._guard(binding, description, required, url=snapshot['_page'], autonomy=not element['guarded'],
-                                   origins=self._press_payment_origins(snapshot, element))
+                                   words=words, shown=shown, origins=self._press_payment_origins(snapshot, element))
             self._spend_step()   # #620: typing held for approval, or into a missing field, spends nothing
         except Exception:
             if write_ticket:self.approvals.self_set_write_release(write_ticket)
@@ -2357,7 +2434,7 @@ class BrowserSession:
         try:
             answer = self._input(lambda timeout: self._driver().type(element['index'], text, timeout, approved=approved,
                                                                      confirm_ok=confirm_ok, effect=effect, **submit_scope),
-                                 description, write_ticket=write_ticket, form=form)
+                                 description, write_ticket=write_ticket, form=form, words=words)
         except ToolError as exc:
             if write_ticket:self.approvals.self_set_write_finished(write_ticket,observed=False,held=bool(getattr(self,'_self_set_submit',None)))
             raise self._named_cover(self._observed(exc, approved), snapshot) from None
