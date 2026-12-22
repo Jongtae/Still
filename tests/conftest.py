@@ -1,5 +1,10 @@
 """Suite-wide guards."""
 import functools
+import os
+import pwd
+import shutil
+import subprocess
+import tempfile
 import threading
 import unittest
 
@@ -13,6 +18,123 @@ SERVICE_SPAWNS = {
     'early_judgment_spawn': 'agentos-early-judgment',
 }
 SERVICE_THREAD_JOIN_SECONDS = 30
+
+
+#: #2141: the engine CLIs a test must not find or start on a development machine.  CI has none of them,
+#: so a test that found the developer's own install ran a different path there than in CI.
+ENGINE_COMMANDS = ('codex', 'claude', 'grok')
+#: The opt-in for tests that run a real installed CLI under the developer's own login (``skipUnless`` it).
+REAL_CLI_OPT_IN = 'AGENTOS_CLI_QUALIFICATION'
+#: The real engine CLIs found when the run started; the guard below hides and refuses these paths.
+INSTALLED_ENGINES = set()
+#: The run's home folder and the real home, handed from the controller to xdist workers.
+SHARED_HOME, REAL_HOME = 'STILL_TEST_HOME', 'STILL_TEST_REAL_HOME'
+
+
+def _installed_engines(home):
+    """Every path the product's lookup would find a real engine CLI at, before the suite moves HOME."""
+    from personal_agent.subscription_engines import INSTALL_DIRS
+    dirs = os.environ.get('PATH', '').split(os.pathsep)
+    dirs += [os.path.join(home, entry[2:]) if entry.startswith('~/') else entry for entry in INSTALL_DIRS]
+    found = set()
+    for command in ENGINE_COMMANDS:
+        for folder in dirs:
+            path = shutil.which(command, path=folder) if folder else None
+            if path:
+                found.update({os.path.abspath(path), os.path.realpath(path)})
+    return frozenset(found)
+
+
+_RESTORE = []
+
+
+def pytest_configure(config):
+    """#2141: a unit test runs as on CI, away from this machine's real Still data and engine CLIs.
+
+    It starts in ``pytest_configure``, before collection, because some modules build a path from
+    ``Path.home()`` when imported (``evals/agentos_eval/paths.py`` ``LIVE_DATA``).  HOME points at an
+    empty folder for the whole run, and so does the password-database fallback that
+    ``Path.home()`` uses when a test clears the environment (``test_first_run_login_service`` did, and
+    every run then made a login folder under the real ``~/.local/share/agentos/engine-runs``).  An
+    installed ``codex``, ``claude`` or ``grok`` is hidden from the product's lookup and refused if a test
+    starts it anyway, so a test never asks a real CLI for its version, login or models.  A fake CLI a
+    test puts on its own PATH is still found.  With ``AGENTOS_CLI_QUALIFICATION=1`` the opt-in real-CLI
+    tests run against the real home and CLIs, as before; nothing here limits the product, evals or
+    development tools.
+    """
+    if os.environ.get(REAL_CLI_OPT_IN) == '1':
+        return
+    # One folder for the whole run: xdist workers inherit it from the controller, so a test id that
+    # names a path under it (``test_research_tick_2092``) is collected the same in every worker.
+    owner = SHARED_HOME not in os.environ
+    real_home = os.environ.get(REAL_HOME) or os.path.expanduser('~')
+    INSTALLED_ENGINES.update(_installed_engines(real_home))
+    installed = INSTALLED_ENGINES
+    home = tempfile.mkdtemp(prefix='still-test-home-') if owner else os.environ[SHARED_HOME]
+    os.environ.setdefault(SHARED_HOME, home)
+    os.environ.setdefault(REAL_HOME, real_home)
+    saved = {name: os.environ.get(name) for name in ('HOME', 'PYENV_ROOT')}
+    if os.path.isdir(os.path.join(real_home, '.pyenv')) and not saved['PYENV_ROOT']:
+        os.environ['PYENV_ROOT'] = os.path.join(real_home, '.pyenv')    # a pyenv ``python3`` shim still resolves
+    os.environ['HOME'] = home
+    real_getpwuid = pwd.getpwuid
+
+    def getpwuid(uid):
+        entry = real_getpwuid(uid)
+        if uid != os.getuid():
+            return entry
+        return pwd.struct_passwd((*entry[:5], home, entry[6]))
+
+    from personal_agent import subscription_engines
+    real_which = subscription_engines.which
+
+    def which(command, *args, **kwargs):
+        found = real_which(command, *args, **kwargs)
+        return None if found and os.path.realpath(found) in installed else found
+
+    real_execute = subprocess.Popen._execute_child
+
+    def execute_child(popen, args, executable, *rest, **kwargs):
+        program = executable or (args if isinstance(args, (str, bytes)) else args[0])
+        program = os.fsdecode(program)
+        if os.path.basename(program) in ENGINE_COMMANDS:
+            env = rest[4] if len(rest) > 4 else kwargs.get('env')
+            path = (env or os.environ).get('PATH') if os.sep not in program else None
+            resolved = shutil.which(program, path=path) if os.sep not in program else program
+            if resolved and os.path.realpath(resolved) in installed:
+                raise PermissionError(f'a test tried to start the installed {os.path.basename(program)}; '
+                                      f'real-CLI tests run only with {REAL_CLI_OPT_IN}=1')
+        return real_execute(popen, args, executable, *rest, **kwargs)
+
+    pwd.getpwuid = getpwuid
+    subscription_engines.which = which
+    subprocess.Popen._execute_child = execute_child
+
+    def restore():
+        subprocess.Popen._execute_child = real_execute
+        subscription_engines.which = real_which
+        pwd.getpwuid = real_getpwuid
+        for name, value in saved.items():
+            if value is None:
+                os.environ.pop(name, None)
+            else:
+                os.environ[name] = value
+        if owner:
+            os.environ.pop(SHARED_HOME, None)
+            os.environ.pop(REAL_HOME, None)
+            shutil.rmtree(home, ignore_errors=True)
+    _RESTORE.append(restore)
+
+
+def pytest_unconfigure(config):
+    while _RESTORE:
+        _RESTORE.pop()()
+
+
+@pytest.fixture
+def installed_engines():
+    """The guard's set of real engine CLI paths, for the test of the guard itself."""
+    return INSTALLED_ENGINES
 
 
 @pytest.fixture(autouse=True)
