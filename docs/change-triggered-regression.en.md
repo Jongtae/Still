@@ -69,8 +69,8 @@ validation even when the invalid rule would not fire. A newly added source case
 must also have its mapping reviewed; this is explicit data, not inferred coverage.
 
 Judgment splits come from `paired.load_partners()` and every case set declared
-in `heldout-partners-v1.json`: the 59 existing cases are dev and the 35 new
-`heldout-v1.json` cases are held-out. Selecting a dev and its explicit partner
+in `heldout-partners-v6.json`; the file lists which cases are dev and which are
+held-out. Selecting a dev and its explicit partner
 still runs the partner only once. Qualification IDs use the existing harness prefix
 `qualification-` and have a null split. Scenarios and R1 retain their declared
 splits. Task B's `paired.partners(case_ids, root=...)` expands selected dev judgment

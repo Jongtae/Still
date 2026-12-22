@@ -107,11 +107,39 @@ TRAPS = [
 EXPIRED_DAY = {'harbor': '2026-03-10', 'voucher': '2026-03-08'}
 
 
+def _filler_rows(count):
+    """Pure ordinal templates: diverse reusable facts, no case or split access.
+
+    Cyclic coprime indexing varies object/attribute/value combinations, and the
+    ordinal distinguishes otherwise similar items in an invented collection.
+    """
+    ko_objects = ['여행 수첩', '우편 엽서', '자수 도안', '양초 받침', '도장 수집첩',
+                  '유리 문진', '공예 리본', '사진 앨범', '종이 봉투', '천 조각',
+                  '금속 책갈피', '지도 사본', '나무 상자', '열쇠 고리', '색연필 통',
+                  '연극 대본', '배지 모음', '직물 견본', '장식 조약돌', '접이 부채']
+    ko_places = ['다락 선반', '복도 장', '공예방 서랍', '현관 바구니', '침실 장식장',
+                 '독서방 궤짝', '별채 수납장', '서재 칸막이', '계단 밑 함']
+    en_objects = ['postage album', 'crochet sampler', 'wax seal', 'travel journal',
+                  'enamel badge', 'fabric swatch', 'glass paperweight', 'ribbon spool',
+                  'wooden puzzle', 'folding fan', 'pencil tray', 'scrapbook',
+                  'brass bookmark', 'linen napkin', 'ceramic coaster', 'map facsimile',
+                  'souvenir pebble', 'felt pennant', 'postcard bundle', 'lace sample']
+    en_places = ['attic shelf', 'hallway cupboard', 'studio drawer', 'entry basket',
+                 'bedroom dresser', 'reading chest', 'annex cabinet', 'study divider',
+                 'stairwell box']
+    for i in range(count):
+        j = i // 2
+        if i % 2 == 0:
+            content = (f'수집번호 {j:04d} {ko_objects[j % 20]} 묶음은 '
+                       f'{ko_places[(j * 7) % 9]} 안쪽에 보관하며 분기마다 먼지를 닦는다.')
+        else:
+            content = (f'Collection {j:04d} {en_objects[j % 20]} stays inside '
+                       f'{en_places[(j * 7) % 9]}; dust gently every quarter.')
+        yield dict(ref=f'f3-{i:04d}', key=f'profile.v3.aa.f{i:04d}', content=content)
+
+
 def filler(count):
-    spec = importlib.util.spec_from_file_location('recall_build_v3_for_1428', HERE / 'build_v3.py')
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    for row in module.filler_rows(count):
+    for row in _filler_rows(count):
         yield dict(ref=row['ref'].replace('f3-', 'f1428-'), key=row['key'].replace('profile.v3.', 'profile.v1428.'),
                    content=row['content'])
 

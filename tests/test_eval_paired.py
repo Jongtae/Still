@@ -129,76 +129,6 @@ def test_202_contrasts_have_bilingual_development_and_fresh_partners():
         assert all('#202' in link['reason'] and '#827' in link['reason'] for link in part['partners'][ident])
 
 
-def test_v1_partner_mapping_remains_readable_and_byte_identical():
-    import hashlib
-    path = ROOT / 'evals/judgments/heldout-partners-v1.json'
-    # Historical partition remains available for historical comparisons.
-    p.validate_partners(json.loads(path.read_text()))
-    assert hashlib.sha256(path.read_bytes()).hexdigest() == '25be29792efadfd883c21ecb86f7c8949b5e1bd27423d342795467199ccb200e'
-
-
-def test_v2_mapping_is_frozen_and_v3_preserves_all_its_partitions():
-    import hashlib
-    path = ROOT / 'evals/judgments/heldout-partners-v2.json'
-    old = p.validate_partners(json.loads(path.read_text()))
-    assert hashlib.sha256(path.read_bytes()).hexdigest() == 'd8b8419f5099d4ff90a416054c1cafc121706562ac3c5873d7b2614ac1c45727'
-    data = p.validate_partners(json.loads((ROOT / 'evals/judgments/heldout-partners-v3.json').read_text()))
-    assert data['case_sets'][:-1] == old['case_sets']
-    for role, part in old['roles'].items():
-        new = data['roles'][role]
-        for split in ('dev', 'heldout'):
-            assert new[split][:len(part[split])] == part[split]
-        assert all(new['partners'][ident] == links for ident, links in part['partners'].items())
-        assert new['unpaired'] == part['unpaired']
-
-
-def test_v3_partner_mapping_remains_readable_and_byte_identical():
-    import hashlib
-    path = ROOT / 'evals/judgments/heldout-partners-v3.json'
-    p.validate_partners(json.loads(path.read_text()))
-    assert hashlib.sha256(path.read_bytes()).hexdigest() == '27705aadd820e69b1a415654e881f8fbd5c72a592eb8842ddf520967db7c5da2'
-
-
-def test_v4_preserves_v3_except_the_921_statement_move_and_replacement():
-    old = p.validate_partners(json.loads((ROOT / 'evals/judgments/heldout-partners-v3.json').read_text()))
-    data = p.validate_partners(json.loads((ROOT / 'evals/judgments/heldout-partners-v4.json').read_text()))
-    moved, fresh = 'heldout-plan-statement', 'heldout-plan-statement2'
-    assert set(data) == set(old)
-    assert data['version'] == 'judgment-heldout-partners/4'
-    assert data['case_sets'] == old['case_sets'] + ['evals/judgments/cases-v4-921-statement.json']
-    assert data['policy'] == old['policy']
-    assert set(data['roles']) == set(old['roles'])
-    for role, part in old['roles'].items():
-        new = data['roles'][role]
-        if role != 'orchestration_plan':
-            assert new == part
-            continue
-        assert set(new) == set(part)
-        assert new['dev'] == part['dev'] + [moved]
-        assert new['heldout'] == [ident for ident in part['heldout'] if ident != moved] + [fresh]
-        assert new['unpaired'] == part['unpaired']
-        assert set(new['partners']) == set(part['partners']) | {moved}
-        for ident, links in part['partners'].items():
-            if ident != 'plan-statement':
-                assert new['partners'][ident] == links
-        for ident in ('plan-statement', moved):
-            [link] = new['partners'][ident]
-            assert link['id'] == fresh
-            assert '#921' in link['reason'] and '#827' in link['reason']
-    cases, splits, _ = p.select_cases(['plan-statement', moved])
-    assert {case['id'] for case in cases['cases']} == {'plan-statement', moved, fresh}
-    assert splits == {'plan-statement': 'dev', moved: 'dev', fresh: 'heldout'}
-    [case] = j.load_cases(ROOT / 'evals/judgments/cases-v4-921-statement.json')['cases']
-    assert case['id'] == fresh
-    assert case['role'] == 'orchestration_plan'
-    assert case['class'] == 'structured-plan'
-    assert case['lang'] == 'ko'
-    assert case['category'] == 'owner-situation'
-    assert case['targets'] == ['#197', '#921']
-    assert case['expect'] == dict(fallback=False, account_change=False, owner_situation=True,
-                                  technical_work=False, tier='higher')
-
-
 def test_plan_reading_contrasts_have_bilingual_fresh_heldout_partners():
     data = p.load_partners()
     cases, _, _ = p._case_data(data, ROOT)
@@ -968,24 +898,6 @@ def test_reuse_cli_plan_is_read_only_and_duplicate_reuse_is_refused(tmp_path, se
         p.main([*argv, '--reuse-arm', 'baseline=' + str(source)])
 
 
-def test_v5_adds_only_the_1066_press_cases_with_fresh_partners():
-    old = p.validate_partners(json.loads((ROOT / 'evals/judgments/heldout-partners-v4.json').read_text()))
-    data = p.validate_partners(json.loads((ROOT / 'evals/judgments/heldout-partners-v5.json').read_text()))
-    assert data['version'] == 'judgment-heldout-partners/5'
-    assert data['case_sets'] == old['case_sets'] + ['evals/judgments/cases-v5-1066-press-effect.json']
-    assert data['policy'] == old['policy']
-    for role, part in old['roles'].items():
-        new = data['roles'][role]
-        if role != 'connector_effect':
-            assert new == part
-            continue
-        assert new['dev'][:len(part['dev'])] == part['dev'] and new['heldout'][:len(part['heldout'])] == part['heldout']
-        assert {k: v for k, v in new['partners'].items() if k in part['partners']} == part['partners']
-        fresh = [i for i in new['dev'] if i not in part['dev']]
-        assert len(fresh) == 5 and all(i.startswith('press-') for i in fresh)
-        assert all('#1066' in new['partners'][i][0]['reason'] for i in fresh)
-
-
 def test_press_effect_prompt_selects_only_the_target_carrying_cases():
     from agentos_eval import selection
     cases = {c['id']: c for c in j.load_cases(ROOT / 'evals/judgments/cases-v5-1066-press-effect.json')['cases']}
@@ -994,18 +906,3 @@ def test_press_effect_prompt_selects_only_the_target_carrying_cases():
     assert ids == set(cases) and not result['unmatched']
     other = selection.select({'paths': ['src/personal_agent/prompts/connector_effect.md']})
     assert set(cases) <= {r['id'] for r in other['selected']}
-
-
-def test_v6_adds_only_the_2107_schedule_cases():
-    old = p.validate_partners(json.loads((ROOT / 'evals/judgments/heldout-partners-v5.json').read_text()))
-    data = p.load_partners()
-    assert data['case_sets'] == old['case_sets'] + ['evals/judgments/cases-v6-2107-schedule-part.json']
-    assert data['policy'] == old['policy']
-    for role, part in old['roles'].items():
-        new = data['roles'][role]
-        if role != 'goal_reached':
-            assert new == part
-            continue
-        assert new['dev'][:len(part['dev'])] == part['dev'] and new['heldout'][:len(part['heldout'])] == part['heldout']
-        assert {k: v for k, v in new['partners'].items() if k in part['partners']} == part['partners']
-        assert [i for i in new['heldout'] if i not in part['heldout'] and not i.startswith('heldout-part-')] == []

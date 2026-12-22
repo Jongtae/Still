@@ -106,7 +106,7 @@ def _case_data(data, root):
 
 def validate_partners(data, *, root=REPO):
     """Every case has one split; every dev has a partner or an explicit reason."""
-    if data.get('version') not in ('judgment-heldout-partners/1', 'judgment-heldout-partners/2', 'judgment-heldout-partners/3', 'judgment-heldout-partners/4', 'judgment-heldout-partners/5', PARTNER_VERSION) or not data.get('case_sets') or not data.get('roles'):
+    if data.get('version') != PARTNER_VERSION or not data.get('case_sets') or not data.get('roles'):
         raise PairedError('Unsupported or empty partner mapping')
     cases, _, _ = _case_data(data, root)
     assigned = set()

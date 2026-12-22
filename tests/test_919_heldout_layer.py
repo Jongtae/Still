@@ -14,7 +14,7 @@ from pathlib import Path
 
 import pytest
 
-from test_recall_pairs_v3 import BASELINES, FUNCTION_WORDS, MEANING, assert_no_needed_overlap, facets, stem, terms
+from recall_helpers import BASELINES, FUNCTION_WORDS, MEANING, assert_no_needed_overlap, facets, stem, terms
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'evals'))

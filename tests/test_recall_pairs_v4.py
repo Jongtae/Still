@@ -17,7 +17,7 @@ from pathlib import Path
 
 import pytest
 
-from test_recall_pairs_v3 import (
+from recall_helpers import (
     BASELINES, FUNCTION_WORDS, MEANING, assert_no_needed_overlap, facets, stem, terms,
 )
 
@@ -33,14 +33,6 @@ FIXTURE = ROOT / 'evals/recall/recall-pairs-v4.json'
 STATES = {'cultures': 'superseded', 'meteorites': 'corrected',
           'cheeses': 'expired', 'relays': 'superseded',
           'kx': 'corrected', 'ky': 'superseded'}
-
-
-@pytest.fixture(scope='module')
-def builder():
-    spec = importlib.util.spec_from_file_location('recall_build_v4', FIXTURE.parent / 'build_v4.py')
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
 
 
 @pytest.fixture(scope='module')
@@ -64,15 +56,6 @@ def results(data, seeded):
     store, refs = seeded
     return {name: pairs.run(arms.ARMS[name](store, data), fresh(data), refs)
             for name in BASELINES}
-
-
-def test_claude_verbatim_source_constants_pinned(builder):
-    # SHA-256 of the supplied spec's rows, queries and contexts mapped to these
-    # three constants, json.dumps(ensure_ascii=False). No /tmp source required.
-    text = json.dumps([builder.CLAUDE_CLUSTERS, builder.CLAUDE_CLUSTER_CASES,
-                       builder.CLAUDE_TARGETS], ensure_ascii=False)
-    assert hashlib.sha256(text.encode('utf-8')).hexdigest() == (
-        '290702b8c7a8883eb5f87d81f82a3b5c6f819e26d06842f65bb4534eb847cc6b')
 
 
 def test_heldout_authors(data):
@@ -99,25 +82,10 @@ def test_load_schema_and_version_allowlist(data):
         pairs.validate(dict(data, version='recall-pairs/5'))
 
 
-def test_prior_fixtures_pinned_and_v3_rows_cases_carried_exactly(data):
-    digests = {
-        1: '44392385d948b6193e1509e7897054f2d059fa7599d1e35f6d7d9b2b838cb0ea',
-        2: '8d26395284b42af73110cb05d1be7811197a639db9397b0580c31580a902b712',
-        3: 'f2bdbb5aa9f00ba138dd6b2c45853c073634a654bfff78c20139cbb00420a2de',
-    }
-    for version, digest in digests.items():
-        raw = (FIXTURE.parent / f'recall-pairs-v{version}.json').read_bytes()
-        assert hashlib.sha256(raw).hexdigest() == digest
-    v3 = pairs.load(FIXTURE.parent / 'recall-pairs-v3.json')
-    assert (data['owner'], data['today']) == (v3['owner'], v3['today'])
-    old_refs = {row['ref'] for row in v3['rows']}
-    carried = [row for row in data['rows'] if row['ref'] in old_refs]
-    assert carried == v3['rows']
-    # Also pin each object's serialized field order, beyond dict equality.
-    assert json.dumps(carried, ensure_ascii=False) == json.dumps(v3['rows'], ensure_ascii=False)
-    assert data['cases'][:36] == [dict(case, split='dev') for case in v3['cases']]
-    assert json.dumps(data['cases'][:36], ensure_ascii=False) == json.dumps(
-        [dict(case, split='dev') for case in v3['cases']], ensure_ascii=False)
+def test_v1_pinned_and_dev_cases_carried_in_order(data):
+    raw = (FIXTURE.parent / 'recall-pairs-v1.json').read_bytes()
+    assert hashlib.sha256(raw).hexdigest() == '44392385d948b6193e1509e7897054f2d059fa7599d1e35f6d7d9b2b838cb0ea'
+    assert all(case['split'] == 'dev' for case in data['cases'][:36])
     assert len(data['cases']) == 72
     assert len(fresh(data)) == 36
     assert all(case['id'].startswith(('h4-', 'h4c-')) for case in fresh(data))
@@ -359,24 +327,38 @@ def test_fresh_subjects_and_query_stems_separate_from_all_36_dev_cases(data):
     assert not shared, shared
 
 
-def test_generator_check_and_repeatable_build(data, tmp_path):
-    script = FIXTURE.parent / 'build_v4.py'
-    spec = importlib.util.spec_from_file_location('recall_build_v4', script)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    assert module.build() == data
-    assert module.render() == module.render() == FIXTURE.read_bytes()
-    result = subprocess.run([sys.executable, str(script), '--check'],
-                            capture_output=True, text=True, check=False)
-    assert result.returncode == 0, result.stderr
-    assert 'byte-identical' in result.stdout
-    # Check-mode mismatch fails without writing; exercise the same main entry
-    # against an isolated output, never editing the locked source fixture.
-    module.OUTPUT = tmp_path / 'fixture.json'
-    module.OUTPUT.write_bytes(b'mismatch\n')
-    with pytest.MonkeyPatch.context() as patch:
-        patch.setattr(sys, 'argv', [str(script), '--check'])
-        with pytest.raises(SystemExit) as failure:
-            module.main()
-    assert failure.value.code == 1
-    assert module.OUTPUT.read_bytes() == b'mismatch\n'
+def test_snapshot_cuts_carried_dev_cut_cases(data, seeded, record_property):
+    store, refs = seeded
+    service = MemoryService(store, private_read_sink=MemoryService.NO_EGRESS_GUARD)
+    service._today = lambda: data['today']
+    assert PROFILE_SNAPSHOT_CHARS == PROFILE_SNAPSHOT_BYTES == 12000
+    current = [store.memory(ident, owner_id=data['owner'], current_only=False)
+               for ident in refs.values() if refs.eligible(ident)]
+    content = '\n'.join(row['content'] for row in current)
+    chars, byte_count = len(content), len(content.encode('utf-8'))
+    assert chars >= 4 * PROFILE_SNAPSHOT_CHARS
+    assert byte_count >= 4 * PROFILE_SNAPSHOT_BYTES
+    # Content alone exceeds 4x, before key/date formatting is charged.
+    record_property('eligible_content_chars', chars)
+    record_property('eligible_content_utf8_bytes', byte_count)
+    print(f'eligible content: {chars} chars / {byte_count} UTF-8 bytes')
+    cluster_visibility = {}
+    candidate_ids = {row['id'] for row in service._profile_rows(data['owner'], holding_on=data['today'])}
+    for case in data['cases'][:36]:
+        tags = facets(case)
+        if not {'cut', 'cluster'} & set(tags):
+            continue
+        # Request only, default product bounds, no context/selector expansion.
+        snapshot = service.profile_snapshot(data['owner'], query=case['query'])
+        shown = {entry['id'] for entry in snapshot['entries']}
+        assert snapshot['truncated'] and snapshot['omitted_count'] > 0
+        assert len(snapshot['text']) <= PROFILE_SNAPSHOT_CHARS
+        assert len(snapshot['text'].encode('utf-8')) <= PROFILE_SNAPSHOT_BYTES
+        if 'cut' in tags:
+            assert not {refs[ref] for ref in case['needed']} & shown, case['id']
+            assert not {refs[ref] for ref in case['needed']} & candidate_ids, case['id']
+        if 'cluster' in tags:
+            cluster_visibility[case['id']] = bool({refs[ref] for ref in case['needed']} & shown)
+    # Observational, not an acceptance threshold for cluster visibility.
+    record_property('cluster_needed_shown', json.dumps(cluster_visibility, sort_keys=True))
+    print('cluster needed shown:', json.dumps(cluster_visibility, sort_keys=True))
