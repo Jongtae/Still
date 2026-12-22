@@ -391,9 +391,26 @@ def local_gmail_secret_values(store, environ):
                                      ('client_id','client_secret','encryption_key'),'Gmail')
 
 
+#: #2179: v0.9.0 ran Codex in a separate container when this was set; #2170 removed that route.
+#: Remove this check one release after #2170 ships.
+REMOVED_ISOLATED_ENGINE_VARIABLE='AGENTOS_ISOLATED_ENGINE_URL'
+REMOVED_ISOLATED_ENGINE_TEXT=(f'{REMOVED_ISOLATED_ENGINE_VARIABLE} is set, but Still no longer runs Codex in a separate '
+                              'container: that route was removed. Still did not start, so the engine does not run on '
+                              f'this machine without the isolation you configured. Unset {REMOVED_ISOLATED_ENGINE_VARIABLE} '
+                              'to start Still normally.')
+
+
+class RemovedIsolatedEngine(RuntimeError):
+    """The removed separate-container route is still configured (#2179)."""
+
+
 def configured_service(store, environ=None):
     """Build the service from the owner-local configuration."""
     environ=os.environ if environ is None else environ
+    # #2179: starting anyway would run the engine on the host and silently drop an isolation the
+    # owner configured, so the start stops and says what to do.
+    if environ.get(REMOVED_ISOLATED_ENGINE_VARIABLE):
+        raise RemovedIsolatedEngine(REMOVED_ISOLATED_ENGINE_TEXT)
     connector_registry=None
     gmail=None
     gmail_exchange=None
@@ -1653,7 +1670,8 @@ def main():
     env['AGENTOS_CALENDAR_LOCAL_PORT']=str(args.port)
     # #1172: the Google Drive callback is served here as well.
     env['AGENTOS_GOOGLE_LOCAL_PORT']=str(args.port)
-    service=configured_service(store,env)
+    try:service=configured_service(store,env)
+    except RemovedIsolatedEngine as exc:parser.exit(1,f'{exc}\n')
     public_hosts=args.public_tunnel_host
     public_token=args.public_access_token
     if public_hosts and not public_token:public_token=secrets.token_urlsafe(24)
