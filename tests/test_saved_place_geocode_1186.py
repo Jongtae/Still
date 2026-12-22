@@ -3,6 +3,7 @@ import unittest
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
+from personal_agent.owner_forget import OwnerForget
 from personal_agent.agent_runtime import Capabilities
 from personal_agent.context_observations import ContextObservations
 from personal_agent.current_context import PROFILE_OWNER, CurrentContext
@@ -137,7 +138,7 @@ class SavedPlaceResolutionTests(unittest.TestCase):
     def test_deleting_memory_removes_its_geocode(self):
         memory_id = self.resolve()['memory_id']
         self.weather()
-        self.memory.delete(PROFILE_OWNER, memory_id)
+        OwnerForget(self.store).forget(PROFILE_OWNER, 'memory:' + memory_id, delete=True)
         with self.store.db() as db:
             self.assertIsNone(db.execute('SELECT memory_id FROM place_resolutions').fetchone())
 
