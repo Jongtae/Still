@@ -256,6 +256,9 @@ def test_forwarded_telegram_provenance_reaches_judgment(service):
     {'forward_from': {'id': 12345}, 'forward_date': int(NOW - 60)},
     {'forward_from_chat': {'id': -12345}, 'forward_date': int(NOW - 60)},
     {'forward_sender_name': 'Legacy744', 'forward_date': int(NOW - 60)},
+    # #2137: a quote no longer removes owner standing; a forward that also quotes still never has it.
+    {'forward_origin': {'type': 'hidden_user', 'date': int(NOW - 60), 'sender_user_name': 'Hidden744'},
+     'quote': {'text': 'approve', 'position': 0}},
 ])
 def test_forward_cannot_approve_pending_settings(service, forward):
     service.use_decision_engine(ApprovingJudgment())
@@ -275,7 +278,8 @@ def test_forward_cannot_approve_pending_settings(service, forward):
     assert service.run_one()
     assert not [p for p, _ in service.decision_judge.engine.seen if p == 'owner-act']
     assert service.settings_orchestrator.pending_for_work(work), 'a permissive judgment must never be reached'
-    assert service.store.turn_provenance(forwarded['id'])['telegram_forwarding']['744'] == forward
+    assert service.store.turn_provenance(forwarded['id'])['telegram_forwarding']['744'] == {
+        key: value for key, value in forward.items() if key != 'quote'}
 
 
 def test_plain_telegram_owner_message_after_forward_is_unchanged(service):
