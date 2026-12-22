@@ -22,7 +22,7 @@ from personal_agent.decision import OUTCOME_DECIDED, FixtureDecisionEngine, Stru
 from personal_agent.orchestrator import Orchestration, plan_shape
 from personal_agent.telegram_presence import DOTS_FRAMES, NO_STEP_LINE, WaitState, draft_frame
 
-from test_orchestrator import OrchestrationUnit, plan
+from test_orchestrator import plan, unit_catalogue
 import test_imessage_surface as im
 from test_imessage_surface import ANSWER, OWNER, IMessageCase
 
@@ -47,7 +47,7 @@ class AcknowledgementInThePlan(unittest.TestCase):
             asked.append((question, schema))
             return decided(answers.pop(0)) if answers else None
         orchestration = Orchestration(ConversationJudgments(FixtureDecisionEngine(structured=structured)),
-                                      OrchestrationUnit.catalogue(self), request=request,
+                                      unit_catalogue(), request=request,
                                       record=lambda status, detail: None)
         return orchestration, asked
 

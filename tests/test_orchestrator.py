@@ -2532,19 +2532,24 @@ class PlanAsksLocation(unittest.TestCase):
         self.assertEqual(orchestration.first().fallback, 'plan_invalid')
 
 
+def unit_catalogue():
+    """Three workers, one unavailable; a helper importers share without re-running a test class (#2141)."""
+    workers = [{'id': 'a', 'kind': 'subscription', 'name': 'A', 'destination': '', 'default': True, 'available': True,
+                'reason': '', 'native_search': True, 'browser': False, 'cost': 'c', 'latency': 'l',
+                'default_model': '', 'models': ['m1'], 'model_tiers': {'m1': 'lowest-cost'},
+                'tools': ['list_notes', 'web_search']},
+               {'id': 'b', 'kind': 'api', 'name': 'B', 'destination': '', 'default': False, 'available': True,
+                'reason': '', 'native_search': False, 'browser': False, 'cost': 'c', 'latency': 'l',
+                'default_model': 'm2', 'models': ['m2'], 'model_tiers': {}, 'tools': ['weather']},
+               {'id': 'c', 'kind': 'api', 'name': 'C', 'destination': '', 'default': False, 'available': False,
+                'reason': 'no_api_key', 'native_search': False, 'browser': False, 'cost': 'c', 'latency': 'l',
+                'default_model': '', 'models': [], 'model_tiers': {}, 'tools': []}]
+    return Catalogue(workers, {}, 'a')
+
+
 class OrchestrationUnit(unittest.TestCase):
     def catalogue(self):
-        workers = [{'id': 'a', 'kind': 'subscription', 'name': 'A', 'destination': '', 'default': True, 'available': True,
-                    'reason': '', 'native_search': True, 'browser': False, 'cost': 'c', 'latency': 'l',
-                    'default_model': '', 'models': ['m1'], 'model_tiers': {'m1': 'lowest-cost'},
-                    'tools': ['list_notes', 'web_search']},
-                   {'id': 'b', 'kind': 'api', 'name': 'B', 'destination': '', 'default': False, 'available': True,
-                    'reason': '', 'native_search': False, 'browser': False, 'cost': 'c', 'latency': 'l',
-                    'default_model': 'm2', 'models': ['m2'], 'model_tiers': {}, 'tools': ['weather']},
-                   {'id': 'c', 'kind': 'api', 'name': 'C', 'destination': '', 'default': False, 'available': False,
-                    'reason': 'no_api_key', 'native_search': False, 'browser': False, 'cost': 'c', 'latency': 'l',
-                    'default_model': '', 'models': [], 'model_tiers': {}, 'tools': []}]
-        return Catalogue(workers, {}, 'a')
+        return unit_catalogue()
 
     def orchestration(self, answer, **kwargs):
         engine = FixtureDecisionEngine(structured=lambda context, question, schema: answer)
@@ -2739,12 +2744,14 @@ class LiveContinuationEvidence(Harness):
         self.assertEqual(row['status'], 'partial')
 
 
+def goal_step(tools, action, status, **detail):
+    tools.capabilities.record(action, status, json.dumps({'host_action': action, **detail}))
+
+
 class GoalDecidesOutcome(Harness):
     """#752: the goal judgment decides a CLI Work's outcome, not its intermediate steps."""
 
-    @staticmethod
-    def step(tools, action, status, **detail):
-        tools.capabilities.record(action, status, json.dumps({'host_action': action, **detail}))
+    step = staticmethod(goal_step)
 
     def test_a_reached_goal_after_an_effect_succeeds_despite_step_failures(self):
         def work(tools):

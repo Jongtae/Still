@@ -64,7 +64,9 @@ class SavedPlaceGeocodeTests(unittest.TestCase):
         self.assertNotIn('searched_text', result['location'])
 
 
-class SavedPlaceResolutionTests(unittest.TestCase):
+class _SavedPlaceCase(unittest.TestCase):
+    """The saved-place setup and helpers, with no tests of their own (#2141)."""
+
     ref = 'profile:place.home'
     label = 'Hilltop Southland'
 
@@ -96,6 +98,8 @@ class SavedPlaceResolutionTests(unittest.TestCase):
     def resolve(self):
         return self.context.resolve_location(self.job, self.ref)
 
+
+class SavedPlaceResolutionTests(_SavedPlaceCase):
     def test_first_lookup_keeps_region_match_and_second_uses_direct_forecast(self):
         revision = self.context.ref_revision(self.ref)
         self.assertEqual(self.resolve()['source']['resolved'], 'by_name')

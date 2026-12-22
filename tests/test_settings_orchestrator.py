@@ -1,4 +1,4 @@
-"""Settings read model and the retired CapabilityRegistry control plane (#506).
+"""Settings read model and the retired capability-registry control plane (#506).
 
 The legacy registry-backed pause/disconnect/resume changed only a config row
 while the real connector credential and execution path stayed usable.  These
@@ -16,7 +16,6 @@ from http.server import ThreadingHTTPServer
 from urllib.error import HTTPError
 from urllib.request import Request, build_opener, HTTPCookieProcessor
 
-from personal_agent.capabilities import CapabilityRegistry
 from personal_agent.connector_contract import ConnectorRegistry, ConnectorState
 from personal_agent.gmail import GMAIL_CONNECTOR
 from personal_agent.portable_state import export_owner_state, restore_owner_state
@@ -24,6 +23,7 @@ from personal_agent import preparations as prep
 from personal_agent.messages import msg
 from personal_agent.quickstart_service import AgentService
 from personal_agent.quickstart_store import QuickStore
+from legacy_capability_registry import store_legacy_registry
 from personal_agent.settings_orchestrator import RETIRED_CONTROL_MESSAGE, SettingsError, SettingsOrchestrator
 from personal_agent.quickstart import make_handler
 
@@ -63,7 +63,7 @@ class SettingsOrchestratorTests(unittest.TestCase):
                      {'id': 'mystery', 'service': 'Mystery', 'state': 'strange'}]
         self.settings = SettingsOrchestrator(self.store, now=lambda: self.clock[0], connections=lambda: self.rows)
         # A historical enabled registry row must neither be read nor changed.
-        CapabilityRegistry(self.store).transition('google-drive-read', 'enabled', ('read',))
+        store_legacy_registry(self.store)
         self.history = copy.deepcopy(self.store.config('capability_registry'))
 
     def tearDown(self): self.temp.cleanup()
@@ -232,7 +232,7 @@ class ServiceSettingsProjectionTests(unittest.TestCase):
 
     def test_queued_telegram_settings_commands_read_and_change_nothing(self):
         # #173: the explicit command's free text is never re-read for a phrase; it reads.
-        CapabilityRegistry(self.store).transition('google-drive-read', 'enabled', ('read',))
+        store_legacy_registry(self.store)
         history = copy.deepcopy(self.store.config('capability_registry'))
         service = AgentService(self.store)
         job = self.store.enqueue('/settings Drive pause', 'settings-telegram-draft', channel='telegram', chat_id=42)

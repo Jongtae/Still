@@ -26,10 +26,10 @@ from personal_agent.quickstart_service import REACTION_EVENT
 
 from owner_act_script import with_owner_acts
 from test_memory_candidate_confirm import CHAT, GENERATION, OTHER, VALUE
-from test_memory_save_undo import SaveDirectly
+from test_memory_save_undo import _SaveCase
 
 
-class _Answering(SaveDirectly):
+class _Answering(_SaveCase):
     #: How the scripted judgment reads an act on the open memory proposal: 'decline', 'approve', None (unavailable)
     #: or False (unrelated).  ``PARTS`` (#424) names numbered entries it answers alone.
     ANSWER = 'decline'

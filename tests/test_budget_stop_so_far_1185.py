@@ -4,7 +4,7 @@ import time
 import unittest
 
 from personal_agent.messages import msg
-from test_budget_continue import BudgetContinueTests as Base
+from test_budget_continue import _BudgetCase as Base
 
 READ='Station Seoul\nTemperature: 18 °C\nWind: 12 km/h\nForecast: Tue rain, Wed sun'
 

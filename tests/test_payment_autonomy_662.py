@@ -48,6 +48,13 @@ class Mode:
         self.assertFalse(any(row['job_id'] == work for row in messages))
         return rows[0]
 
+    def browser(self, job):
+        driver = FakeDriver()
+        browser = bs.BrowserSession(lambda: driver, work_id=job['id'], judgments=prior.NeverJudged(),
+                                    approvals=self.service.browser_approvals_for(job))
+        browser.open({'url': ORIGIN + '/one-press', 'effect': 'navigate'})
+        return browser, driver
+
 
 class Settings(Mode, _Case):
     def test_default_off_preview_confirm_revision_and_stale_draft(self):
@@ -101,13 +108,6 @@ class Settings(Mode, _Case):
         mode = self.settings.read('owner', 'payment_autonomy')['settings']['payment_autonomy']['enabled']
         self.assertEqual((mode['value'], mode['revision']), ('off', 0))
         self.assertIn('웹 페이지', mode['note'])
-
-    def browser(self, job):
-        driver = FakeDriver()
-        browser = bs.BrowserSession(lambda: driver, work_id=job['id'], judgments=prior.NeverJudged(),
-                                    approvals=self.service.browser_approvals_for(job))
-        browser.open({'url': ORIGIN + '/one-press', 'effect': 'navigate'})
-        return browser, driver
 
     def test_browser_payment_owner_and_unattended_with_receipt_notice_and_no_repeat(self):
         self.switch(True)

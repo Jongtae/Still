@@ -243,7 +243,7 @@ def test_the_test_scope_is_full_unless_every_changed_path_is_text(tmp_path) -> N
     (tmp_path / "tests/test_via_helper.py").write_text("from more_helpers import load\n\ndef test_x():\n    load()\n")
     assert "tests/test_via_helper.py" in module.text_tests(["docs/a.en.md"], tmp_path)
     assert "tests/test_pure.py" not in module.text_tests(["docs/a.en.md"], tmp_path)
-    assert "tests/test_fu1_program_governance.py" in module.text_tests(["docs/history/predecessor-delivery-plan.yaml"])
+    assert "tests/test_fresh_delivery_plan.py" in module.text_tests(["delivery-plan.yaml"])
     selected = set(module.text_tests(["docs/a.en.md"]))
     readers = {f"tests/{path.name}" for path in (ROOT / "tests").glob("test_*.py")
                if any(marker in path.read_text(encoding="utf-8") for marker in module.TEXT_MARKERS)}

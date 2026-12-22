@@ -23,7 +23,7 @@ from personal_agent.decision import OUTCOME_DECIDED, FixtureDecisionEngine, Stru
 from personal_agent.orchestrator import (MAX_PREVIEW_STEPS, PREVIEW_SHOWN, Orchestration, plan_preview, preview_text)
 from personal_agent.quickstart_store import PREVIEW_PROJECTION, UPDATE_PROJECTION, QuickStore
 
-from test_orchestrator import OrchestrationUnit, decided, plan
+from test_orchestrator import decided, plan, unit_catalogue
 from test_preparations import CHAT, GENERATION, SECRET, _Case, call, finish
 
 PREVIEW = {'understanding': '이번 주말 부산 1박 숙소를 찾으시는 걸로 이해했어요.',
@@ -43,7 +43,7 @@ class PlanPreviewUnit(unittest.TestCase):
             asked.append((question, schema))
             return decided(answers.pop(0)) if answers else None
         orchestration = Orchestration(ConversationJudgments(FixtureDecisionEngine(structured=structured)),
-                                      OrchestrationUnit.catalogue(self), request='부산 숙소 찾아줘',
+                                      unit_catalogue(), request='부산 숙소 찾아줘',
                                       record=lambda status, detail: events.append((status, detail)),
                                       can_preview=can_preview)
         return orchestration, asked, events
@@ -153,7 +153,7 @@ class PlanFactsCarryConnections(unittest.TestCase):
     def plan_facts(self, current):
         seen = []
         engine = FixtureDecisionEngine(structured=lambda context, question, schema: seen.append(context))
-        orchestration = Orchestration(ConversationJudgments(engine), OrchestrationUnit.catalogue(self), request='처리해줘',
+        orchestration = Orchestration(ConversationJudgments(engine), unit_catalogue(), request='처리해줘',
                                       sections={'current_context': current}, can_preview=True)
         orchestration.first()
         return orchestration, seen[0]
