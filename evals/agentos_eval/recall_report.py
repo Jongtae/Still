@@ -209,7 +209,7 @@ def run_arm(data, arm, runs=3):
             retriever = (phrasing(store, data, arm.phraser, run=index) if arm.phraser is not None
                          else arm.factory(store, data))
             result = pairs.run(retriever, data['cases'], refs)
-            from evals.embedding_spike.r1v3_snapshot import measure, summarize
+            from evals.agentos_eval.recall_snapshot import measure, summarize
             definitions = {case['id']: case for case in data['cases']}
             snapshots[str(index)] = summarize([
                 measure(store, data, definitions[row['id']], row['returned']) for row in result['rows']])
