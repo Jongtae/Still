@@ -1624,8 +1624,9 @@ class PreparationsService:
 
         One line per schedule: this run (which run, the next start, the end) and each active row this
         Work created (its state, what it does, next start, end), read from the rows at judgment time.
-        #2107: without what a created row does, the judgment could not tell a right arrangement from an
-        empty one and said the owner's content was missing.  A run's own goal is already its request.
+        #2107: what a row does is told only for a Work that is not itself a run.  Without it, the judgment
+        could not tell a right arrangement from an empty one and said the owner's content was missing.
+        A run is judged by its own result: told what it booked next, the judgment missed its shortfalls.
         '' when there is none or the rows cannot be read.
         """
         service=self.service
@@ -1655,13 +1656,15 @@ class PreparationsService:
                     (job['id'],*prep.ACTIVE_STATES))]
             for row in own:
                 start=row.get('check_next_at') if row.get('check_spec') else row.get('due_at')
+                told={'id':row['id'],'state':row['state'],'end':self.schedule_end_text(row),
+                      'next':prep.local_text(start,row['timezone']) if start is not None else msg('label.none')}
+                if preparation_id:
+                    lines.append(msg('preparations.schedule_set_up',**told))
+                    continue
                 goal=' '.join(service.redact_judgment_text(row['goal_text']).split())
                 room=SCHEDULED_WORK_CHARS//len(own)
                 if len(goal)>room:goal=goal[:room]+' … (cut here)'
-                lines.append(msg('preparations.schedule_set_up',id=row['id'],state=row['state'],goal=goal,
-                                 next=prep.local_text(start,row['timezone']) if start is not None
-                                 else msg('label.none'),
-                                 end=self.schedule_end_text(row)))
+                lines.append(msg('preparations.schedule_set_up_work',goal=goal,**told))
         except Exception:
             LOG.info('work schedule fact unavailable job=%s',job.get('id'))
             return ''

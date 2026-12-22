@@ -199,15 +199,19 @@ def _validate_input(role, values):
             raise CaseError(f'Expected text: {key}')
 
 
-#: The two lines Still's schedule record is made of (``PreparationsService.work_schedule_fact``).
+#: The lines Still's schedule record is made of (``PreparationsService.work_schedule_fact``).
 SCHEDULE_SHAPES = {'run': 'preparations.schedule_run', 'set_up': 'preparations.schedule_set_up'}
+SCHEDULE_WORK_LINE = 'preparations.schedule_set_up_work'
 
 
 def schedule_text(rows):
-    """A case's schedule rows in the measured revision's shipped lines; a revision whose line does not say what a row
-    does leaves it out, as it does live.  Always in Korean, the language ``work_schedule_fact`` uses."""
-    from personal_agent.messages import msg
-    return '\n'.join(msg(SCHEDULE_SHAPES[row['shape']], **{k: v for k, v in row.items() if k != 'shape'}) for row in rows)
+    """A case's schedule rows in the measured revision's shipped lines, always in Korean as ``work_schedule_fact``
+    says them.  What a row does is said where that revision says it: not in a revision without that line, and not
+    for a Work that is itself a run."""
+    from personal_agent.messages import catalog, msg
+    told = SCHEDULE_WORK_LINE in catalog() and all(row['shape'] == 'set_up' for row in rows)
+    return '\n'.join(msg(SCHEDULE_WORK_LINE if told else SCHEDULE_SHAPES[row['shape']],
+                         **{k: v for k, v in row.items() if k != 'shape'}) for row in rows)
 
 
 def _entries(cases):

@@ -78,3 +78,24 @@ measured the model's own variation and should not have been in the comparison. `
 One last run of the same change on 10 new held-out cases (`heldout-part-c-*`), each with a schedule the Work set up, 5
 repetitions, at most 150 calls. Adopt only if the paired verdict is `better` and at least 19 of the 20 trials that
 expect `no` are right. No further run follows for this change, whatever the result.
+
+Result: `better`. 124 calls, 0 USD. Pass rate 74% to 90%; `speech-en` 0/5 to 5/5, `wrong-topic-ko` 2/5 to 5/5, nothing worse, the 20 trials
+that expect `no` all right. `plants-en` stayed 0/5.
+
+## Stopped by the check on real records, then narrowed
+
+Real recorded judgments, rebuilt on the private copy (3 repetitions, counts only). For the 12 scheduled runs labelled as
+real shortfalls, `no` fell from 29/36 (26/36 in an earlier baseline run) to 20/36. That is the registered stop, so `6b1ede46` is **not adopted** as
+it was. The four records behind the fall are all runs that booked their own next run: told what comes next, the
+judgment forgave what this run had not done.
+
+The change was narrowed to Works that are not themselves a run. By digest of the schedule text (the prompt and the other
+inputs are the same in all arms):
+
+- every case with a run row has the same input as before the change, and so have all real scheduled runs;
+- every case without one, including the 10 confirmation cases, has the same input as the confirmed change. Its result
+  therefore holds for the narrowed change without another run.
+
+Registered before it was run: on the real owner requests that set up a schedule (15 records, 5 repetitions), `no` for
+those labelled as real shortfalls must not fall by more than 10 points, and the total of `no` for those recorded as
+reached must not rise by more than 10 points. Otherwise the narrowed change is not adopted either.

@@ -65,7 +65,7 @@ def test_the_goal_judgment_reads_the_run_and_the_schedule_a_work_set_up(case):
     row = window_row(c, setup)
     told = c.service.work_schedule_fact(setup)
     assert row['id'] in told and row['state'] in told
-    assert told == msg('preparations.schedule_set_up', id=row['id'], state=row['state'], goal=row['goal_text'],
+    assert told == msg('preparations.schedule_set_up_work', id=row['id'], state=row['state'], goal=row['goal_text'],
                        next=prep.local_text(row['due_at'], 'UTC'), end=prep.local_text(row['until_at'], 'UTC'))
     run = run_of(c, row)
     fact = c.service.work_schedule_fact(run)
@@ -92,9 +92,13 @@ def test_the_goal_judgment_is_told_what_a_work_arranged(case):
     long = told_with('x' * (SCHEDULED_WORK_CHARS * 2))
     assert '(cut here)' in long and len(long) < SCHEDULED_WORK_CHARS + 400
     assert prep.local_text(row['until_at'], 'UTC') in long
-    # A run is judged over its goal as its request; repeating it in the record let an idle run pass (#2107).
+    # A run is judged by its own result: neither its own line nor a row it booked next says what is to be done.
     told_with('Look at the page and tell its state')
-    assert 'Look at the page' not in c.service.work_schedule_fact(run_of(c, c.preps.get(row['id'])))
+    run = run_of(c, c.preps.get(row['id']))
+    with c.store.db() as db:
+        db.execute('UPDATE preparations SET created_from=? WHERE id=?', (run['id'], row['id']))
+    fact = c.service.work_schedule_fact(run)
+    assert len(fact.splitlines()) == 2 and 'Look at the page' not in fact
 
 
 class _Judgments:

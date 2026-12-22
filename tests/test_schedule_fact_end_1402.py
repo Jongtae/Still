@@ -68,7 +68,7 @@ def test_the_judgment_is_told_a_count_schedules_end_and_total(case):
     assert row['until_at'] is None and row['rule_start'] is not None
     end = prep.local_text(row['rule_start'] + 2 * 86400, 'UTC')
     told = c.service.work_schedule_fact(setup)
-    assert told == msg('preparations.schedule_set_up', id=row['id'], state=row['state'], goal=row['goal_text'],
+    assert told == msg('preparations.schedule_set_up_work', id=row['id'], state=row['state'], goal=row['goal_text'],
                        next=prep.local_text(row['due_at'], 'UTC'), end=end)
     c.clock[0] = row['due_at']
     assert c.preps.start(row, channel='web', chat_id=None, now=c.clock[0])
