@@ -178,6 +178,17 @@ class MainAiRoutes:
             self.store.put(KEY_META, meta)
         return self.status()
 
+    def store_slot_key(self, config, key):
+        """Keep a Main AI key typed outside the chooser (first setup) in its provider's slot as well."""
+        route_id = api_route_of(config)
+        if route_id not in API_ROUTES or not key:
+            return
+        with self.service.lock:
+            self.store.secret(key_slot(route_id), key)
+            meta = self._meta()
+            meta[route_id] = {'saved_at': self.clock(), 'source': 'owner'}
+            self.store.put(KEY_META, meta)
+
     def store_openrouter_key(self, key):
         """OpenRouter PKCE result: saved into its slot, never activated."""
         return self.save_key({'provider': 'openrouter', 'key': key})
