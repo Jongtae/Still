@@ -1172,10 +1172,10 @@
         {
           "class": "U",
           "kind": "test",
-          "source": "tests/test_presence_eval_matrix.py::G_LongResearch::test_long_generation_is_one_stop_able_draft_then_one_durable_answer",
-          "date": "2026-11-14",
-          "revision": "6ba8657",
-          "summary": "G_LongResearch tests progress drafts and one durable answer with a scripted comparison reply after two fake public-page reads; no model-generated comparison or live quality claim."
+          "source": "tests/test_presence_eval_matrix.py::G_LongResearch::test_long_generation_refreshes_typing_before_one_durable_answer",
+          "date": "2026-12-23",
+          "revision": "89156c1",
+          "summary": "G_LongResearch tests typing progress and one durable answer with a scripted comparison reply after two fake public-page reads; no model-generated comparison or live quality claim."
         },
         {
           "class": "S",
