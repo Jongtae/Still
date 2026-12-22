@@ -5457,6 +5457,12 @@ class AgentService:
                         authority.flush_cap_trips()
                         if code:raise authority.refusal_error(code, 'unattended_run')
                     if code:return None
+                if kwargs.get('dispatch') and not kwargs.get('protective_observation'):
+                    # #2117: a call begun before the owner's newer words sends no payment until its worker read
+                    # them.  A protective order only limits a loss, so it never waits.
+                    if service.store.newer_owner_messages(job['id'],db=kwargs.get('db')):
+                        from .agent_runtime import STEER_FIRST_CODE
+                        raise not_run(ToolError(msg('payment_autonomy.newer_words'),STEER_FIRST_CODE))
                 authorization=service._authorize_payment_autonomy(job,binding,description,capability=capability,
                                                                   amount=amount,also=also,**kwargs)
                 if binding is not None and not authorization and not kwargs.get('dispatch') and not kwargs.get('cap_exception'):
@@ -6141,6 +6147,10 @@ class AgentService:
             from .agent_runtime import line_rehearsal
             with self.store.db() as db:
                 if line_rehearsal(db,job['id']):return refused(msg('lines.rehearsal_not_sent'),rehearsal=True)
+            from .agent_runtime import STEER_FIRST_TEXT, claim_newer_owner_words
+            # #2117: a scheduled run reads what the owner typed since before it changes anything.
+            newer=claim_newer_owner_words(self.store,job['id'],redact=self._redact_known_secrets)
+            if newer:return refused(f'{STEER_FIRST_TEXT}\n{newer}')
             from .code_run import APPROVAL_EXACT_LABEL, APPROVAL_NOTE_REQUIRED, CONNECTOR_APPROVAL_NOTE_SUFFIX
             note=self._connector_approval_note(job['id'],input_digest)
             note_required=f'approval_note_required: {APPROVAL_NOTE_REQUIRED}{CONNECTOR_APPROVAL_NOTE_SUFFIX}'

@@ -271,6 +271,8 @@ def test_an_ai_runs_order_through_an_uncapped_account_is_sent(case, money):
     line, _capping = capped_account(c, account=OTHER)
     row = command_row(c, line)
     use_set(c, money=money)
+    with c.store.db() as db:  # the owner's setup messages are handled; an unhandled one is read first (#2117)
+        db.execute("UPDATE jobs SET status='succeeded' WHERE owner_typed=1")
     sent = []
     assert run_work(c, run_of(c, row), sent)['allow'] and sent == [POST]
 

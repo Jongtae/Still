@@ -1149,6 +1149,52 @@ class QuickStore:
                 db.execute('UPDATE work_steers SET delivered_at=? WHERE job_id=? AND delivered_at IS NULL',(time.time(),job_id))
         return [row['content'] for row in rows]
 
+    def newer_owner_messages(self, job_id, db=None):
+        """``[(source Work, text)]``: what the owner typed that scheduled run ``job_id``'s worker has not read (#2117).
+
+        A scheduled run is outside the owner's conversation, so no message there is judged to steer it
+        (``SteerService.consider_steer``).  These are the messages typed since the run was set going, and the
+        earlier ones a Work is still handling, whose changes the run's own instructions may not carry yet.
+        A message is unread until it is handed to the run's current attempt (``claim_newer_owner_messages``);
+        a withdrawn or forgotten one is left out.  Empty for a Work the owner's own message started.
+        """
+        if db is None:
+            with self.db() as conn:return self.newer_owner_messages(job_id,db=conn)
+        from .preparations import preparation_of
+        run=db.execute('SELECT request_key,created FROM jobs WHERE id=?',(job_id,)).fetchone()
+        if run is None or preparation_of(run['request_key']) is None:return []
+        rows=db.execute(
+            f"SELECT id,message,owner_typed,owner_words,channel FROM jobs WHERE owner_typed=1 AND id!=? "
+            f"AND (created>? OR status IN {ws.sql_in(ws.ACTIVE)}) AND status!='cancelled' "
+            f"AND NOT {forgotten_turn('user')} "
+            # A message judged to steer this very run reaches it as a steer (#999).
+            'AND NOT EXISTS (SELECT 1 FROM work_steers s WHERE s.source_job_id=jobs.id AND s.job_id=?) '
+            'ORDER BY created,rowid',(job_id,run['created'],job_id)).fetchall()
+        rows=[row for row in rows if owner_words_work(dict(row)) and (row['message'] or '').strip()]
+        if not rows:return []
+        # A new attempt is a new worker: what an earlier one was handed is unread again.
+        attempt=db.execute("SELECT max(id) FROM tool_events WHERE job_id=? AND tool='orchestrator' AND status='planned'",
+                           (job_id,)).fetchone()[0] or 0
+        read=set()
+        for event in db.execute("SELECT detail FROM tool_events WHERE job_id=? AND tool='owner_steer' AND status='relayed' AND id>?",
+                                (job_id,attempt)):
+            read.update(json.loads(event['detail'])['source_work_ids'])
+        return [(row['id'],row['message']) for row in rows if row['id'] not in read]
+
+    def claim_newer_owner_messages(self, job_id, *, ledger=None):
+        """``newer_owner_messages``' texts, recorded as handed to the run's worker; each reaches an attempt once."""
+        # Read first, so a call with nothing waiting takes no write lock.
+        if not self.newer_owner_messages(job_id):return []
+        with self.db() as db:
+            db.execute('BEGIN IMMEDIATE')
+            if not db.execute("SELECT 1 FROM jobs WHERE id=? AND status='running'",(job_id,)).fetchone():return []
+            if ledger is not None and ledger.lapse(db=db) in ('superseded','unavailable'):return []
+            found=self.newer_owner_messages(job_id,db=db)
+            if found:
+                db.execute('INSERT INTO tool_events(job_id,tool,status,detail,created) VALUES (?,?,?,?,?)',
+                           (job_id,'owner_steer','relayed',json.dumps({'source_work_ids':[source for source,_text in found]}),time.time()))
+        return [text for _source,text in found]
+
     def work_steer_texts(self, job_id):
         """#428: every owner message judged to steer Work ``job_id`` so far, oldest first, claimed or not."""
         with self.db() as db:

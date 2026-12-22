@@ -18,7 +18,7 @@ from mcp_types.version import HANDSHAKE_PROTOCOL_VERSIONS, LATEST_HANDSHAKE_VERS
 
 from .agent_runtime import (CONNECTOR_APPROVAL_NOTE, CONNECTOR_APPROVAL_NOTE_DEFINITION, ENGINE_UNMEDIATED, OWNER_STATE_ACTIONS,
                             Capabilities, LedgerSuperseded, ToolError, WorkBudget, WorkLedger, attempted_outbound, classify_failure, declared_effect,
-                            STEER_EVENT, call_operation_field, call_target_field, claim_owner_steers, evidence_summary, steer_before_effect, steer_first_result, lookup_sources, outbound_evidence, executed_field, observed_field, progress_step, ran_field, worker_result,
+                            STEER_EVENT, call_operation_field, call_target_field, claim_newer_owner_words, claim_owner_steers, evidence_summary, newer_words_before_effect, steer_before_effect, steer_first_result, lookup_sources, outbound_evidence, executed_field, observed_field, progress_step, ran_field, worker_result,
                             recorded_private_sources, split_status, work_source_records,
                             work_stop_requested)
 from .current_context import redact_known_secrets
@@ -405,6 +405,18 @@ def _with_steer(result, store, job_id, record, *, ledger=None):
     return result
 
 
+def _with_newer_words(result, store, job_id, capabilities):
+    """#2117: what the owner typed since this scheduled run was set going rides on its next tool result."""
+    try:
+        words = claim_newer_owner_words(store, job_id, ledger=getattr(capabilities.budget, 'ledger', None),
+                                        redact=capabilities.secret_redactor)
+    except Exception:  # noqa: BLE001 - the call already ran; its result is returned and the words stay unread
+        words = None
+    if words and isinstance(result, dict) and isinstance(result.get('content'), list):
+        result['content'].append({'type': 'text', 'text': words})
+    return result
+
+
 def _with_remaining(result, budget):
     """#620 (LangGraph ``RemainingSteps``): what the Work may still spend rides on every tool result.
 
@@ -629,6 +641,11 @@ def serve(data, job_id, provenance=(), native_search=False, profile=BOUNDED_PROF
                 steer = (steer_before_effect(store, job_id, action, arguments, record,
                                              ledger=getattr(capabilities.budget, 'ledger', None))
                          if action and not session_steers and current_run() else None)
+                # A steer sent to the session's stdin never carries these: they steer no Work.
+                if not steer and action and current_run():
+                    steer = newer_words_before_effect(store, job_id, action, arguments,
+                                                      ledger=getattr(capabilities.budget, 'ledger', None),
+                                                      redact=capabilities.secret_redactor)
                 if steer:
                     record(STEER_EVENT, 'call_not_run', json.dumps({'scope':'subscription-mcp-bridge','call_id':call_id}))
                     return _with_remaining({'content':[{'type':'text','text':json.dumps(steer_first_result(), ensure_ascii=False)},
@@ -666,6 +683,8 @@ def serve(data, job_id, provenance=(), native_search=False, profile=BOUNDED_PROF
                                    **attempted_outbound(capabilities, action, arguments, exc), **bound_epoch()}, ensure_ascii=False))
                 if not session_steers and current_run():
                     _with_steer(result, store, job_id, record, ledger=getattr(capabilities.budget, 'ledger', None))
+                if current_run():
+                    _with_newer_words(result, store, job_id, capabilities)
                 _with_remaining(result, capabilities.budget)
                 return result
             except Exception as exc:
@@ -681,6 +700,8 @@ def serve(data, job_id, provenance=(), native_search=False, profile=BOUNDED_PROF
                                    **attempted_outbound(capabilities, action, arguments, exc), **bound_epoch()}, ensure_ascii=False))
                 if not session_steers and current_run():
                     _with_steer(result, store, job_id, record, ledger=getattr(capabilities.budget, 'ledger', None))
+                if current_run():
+                    _with_newer_words(result, store, job_id, capabilities)
                 _with_remaining(result, capabilities.budget)
                 return result
             # The same redacted Evidence the direct route records
@@ -696,6 +717,8 @@ def serve(data, job_id, provenance=(), native_search=False, profile=BOUNDED_PROF
             result = {'content':[{'type':'text','text':json.dumps(worker_result(host_action, value), ensure_ascii=False)}]}
             if not session_steers and current_run():
                 _with_steer(result, store, job_id, record, ledger=getattr(capabilities.budget, 'ledger', None))
+            if current_run():
+                _with_newer_words(result, store, job_id, capabilities)
             _with_remaining(result, capabilities.budget)
         elif method == 'notifications/initialized': return {}
         else: raise _Rejected(-32601, 'Method not found.')
