@@ -675,6 +675,18 @@ class HostZoneFallback(unittest.TestCase):
             self.assertEqual(self.zone({}, store=store)[0], 'Asia/Seoul')
 
 
+    def test_an_unknown_zone_leaves_no_local_time_in_the_snapshot(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            from personal_agent.current_context import CurrentContext
+            context = CurrentContext(QuickStore(Path(tmp) / 's'))
+            with mock.patch('personal_agent.current_context.host_zone', side_effect=LookupError('unset')):
+                body = context.snapshot(now=1790000000.0)
+        self.assertEqual(body['timezone'], 'unknown')
+        self.assertNotIn('local_time', body)
+        self.assertNotIn('timezone_source', body)
+        self.assertIn('as_of', body)
+
+
 class OwnerZoneIsRead(unittest.TestCase):
     """#2139: the zone the owner set in Settings or conversation is the one dates are read in."""
 
@@ -688,17 +700,6 @@ class OwnerZoneIsRead(unittest.TestCase):
                 # 2026-12-22 15:00 in New York is already 12-23 in Seoul.
                 at = datetime(2026, 12, 22, 15, 0, tzinfo=ZoneInfo('America/New_York')).timestamp()
                 self.assertEqual(owner_today(store, now=at), '2026-12-22')
-
-    def test_an_unknown_zone_leaves_no_local_time_in_the_snapshot(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            from personal_agent.current_context import CurrentContext
-            context = CurrentContext(QuickStore(Path(tmp) / 's'))
-            with mock.patch('personal_agent.current_context.host_zone', side_effect=LookupError('unset')):
-                body = context.snapshot(now=1790000000.0)
-        self.assertEqual(body['timezone'], 'unknown')
-        self.assertNotIn('local_time', body)
-        self.assertNotIn('timezone_source', body)
-        self.assertIn('as_of', body)
 
 
 class Situation(ContextCase):
