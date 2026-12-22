@@ -115,18 +115,18 @@ class Settings(Mode, _Case):
             with self.subTest(key=key):
                 job = self.scheduled_job() if i else self.store.job(self.store.enqueue('pay', key, owner_typed=True))
                 browser, driver = self.browser(job)
-                browser.click({'target': 'Buy now', 'effect': 'payment'})
+                browser.click({'target': 'Buy now', 'effect': 'payment', 'approval_note': 'What this step does on the page.'})
                 self.assertEqual(driver.approved, [True])
                 self.assertIsNone(self.service._browser_request(job['id']))
                 self.assert_receipt(job['id'], 'browser_click')
                 with self.assertRaises(ToolError):
-                    browser.click({'target': 'Buy now', 'effect': 'payment'})
+                    browser.click({'target': 'Buy now', 'effect': 'payment', 'approval_note': 'What this step does on the page.'})
 
     def test_enabling_mode_during_an_unattended_browser_session_lets_the_next_payment_step_through(self):
         job = self.scheduled_job()
         browser, driver = self.browser(job)
         self.switch(True)
-        browser.click({'target': 'Buy now', 'effect': 'payment'})
+        browser.click({'target': 'Buy now', 'effect': 'payment', 'approval_note': 'What this step does on the page.'})
         self.assertEqual(driver.approved, [True])
         self.assert_receipt(job['id'], 'browser_click')
 
@@ -142,7 +142,7 @@ class Settings(Mode, _Case):
         browser.open({'url': ORIGIN + '/checkout', 'effect': 'navigate'})
         for field, value in (('카드번호', '4242424242424242'), ('CVC', '123')):
             with self.assertRaises(ToolError) as refused:
-                browser.type({'target': field, 'text': value, 'effect': 'payment'})
+                browser.type({'target': field, 'text': value, 'effect': 'payment', 'approval_note': 'What this step does on the page.'})
             self.assertEqual(refused.exception.code, 'approval_required')
             # Codex P2 on #668: the field kept out of the mode waits on a real request the owner can approve,
             # and the owner's approval of it lets exactly that typing through, with the mode still on.
@@ -153,7 +153,7 @@ class Settings(Mode, _Case):
             self.assertTrue(self.service._decide_browser_step(job['id'], True, pending['offer_digest'])['approved'])
             with self.store.db() as db:
                 db.execute("UPDATE jobs SET status='running' WHERE id=?", (job['id'],))
-            browser.type({'target': field, 'text': value, 'effect': 'payment'})
+            browser.type({'target': field, 'text': value, 'effect': 'payment', 'approval_note': 'What this step does on the page.'})
             self.assertIsNone(self.service._browser_request(job['id']), 'the token is spent')
         self.assertEqual(len(self.receipts(job['id'])), 1)
 
@@ -193,7 +193,7 @@ class Settings(Mode, _Case):
             job = self.scheduled_job() if unattended else self.store.job(self.store.enqueue('type payee', 'payee', owner_typed=True))
             browser, driver = self.browser(job)
             browser.open({'url': ORIGIN + '/checkout', 'effect': 'navigate'})
-            browser.type({'target': '받는 사람', 'text': 'Owner', 'effect': 'payment'})
+            browser.type({'target': '받는 사람', 'text': 'Owner', 'effect': 'payment', 'approval_note': 'What this step does on the page.'})
             self.assertEqual([row[2] for row in driver.log if row[0] == 'type'], ['Owner'])
             self.assert_receipt(job['id'], 'browser_type')
 
@@ -207,7 +207,7 @@ class Settings(Mode, _Case):
             self.switch(False)
         browser._spend_step = spend
         with self.assertRaises(ToolError) as caught:
-            browser.click({'target': 'Buy now', 'effect': 'payment'})
+            browser.click({'target': 'Buy now', 'effect': 'payment', 'approval_note': 'What this step does on the page.'})
         self.assertEqual(caught.exception.code, 'payment_autonomy_changed')
         self.assertEqual(driver.approved, [])
         self.assertEqual(self.receipts(job['id']), [])

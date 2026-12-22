@@ -369,7 +369,8 @@ def presses(drivers):
 
 def add(shop_world, ident, sku):
     return [call(f'o{ident}', 'browser_open', url=f'{shop_world.shop}/product/{sku}', effect='navigate'),
-            call(f'c{ident}', 'browser_click', target='Add to cart', effect='mutate')]
+            call(f'c{ident}', 'browser_click', target='Add to cart', effect='mutate',
+                 approval_note='It puts this item in your cart. Nothing is ordered.')]
 
 
 def steps_for(task, shop_world):
@@ -383,7 +384,8 @@ def steps_for(task, shop_world):
                  *add(shop_world, 0, 'detergent-mild')]
     elif task == 'clear-then-add':
         calls = [call('v', 'browser_open', url=shop_world.shop + '/cart', effect='read'),
-                 call('e', 'browser_click', target='Empty cart', effect='mutate'),
+                 call('e', 'browser_click', target='Empty cart', effect='mutate',
+                      approval_note='It takes everything out of your cart. Nothing is ordered.'),
                  *add(shop_world, 0, 'milk'), *add(shop_world, 1, 'bread')]
     else:
         calls = add(shop_world, 0, 'rice')

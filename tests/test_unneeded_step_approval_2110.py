@@ -104,7 +104,7 @@ def test_only_an_unclassified_press_declared_as_looking_can_be_withdrawn(work, j
     with mock.patch.object(service.decision_judge, 'connector_effect', return_value=judged), \
          mock.patch.object(service.decision_judge, 'press_requested', return_value=SimpleNamespace(outcome='no')), \
          pytest.raises(ToolError) as held:
-        caps.execute('browser_click', {'target': number('More actions'), 'effect': effect})
+        caps.execute('browser_click', {'target': number('More actions'), 'effect': effect, 'approval_note': 'What this step does on the page.'})
     assert held.value.code == 'approval_required' and presses(driver) == []
     assert service._browser_request(job['id']).get('declared_effect') == kept
     assert (service.browser_signin.withdrawable_step(job['id']) is not None) is bool(kept)

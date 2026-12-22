@@ -646,7 +646,7 @@ class DriverProtocolTests(unittest.TestCase):
                 sess.open({'url': 'https://shop.test/' + path, 'effect': 'navigate'})
                 before = len([c for c in self.commands() if c['op'] == 'click'])
                 with self.assertRaises(ToolError) as caught:
-                    sess.click({'target': 'Go', 'effect': 'mutate'})
+                    sess.click({'target': 'Go', 'effect': 'mutate', 'approval_note': 'What this step does on the page.'})
                 exc = caught.exception
                 self.assertEqual((exc.code, str(exc), getattr(exc, 'effect', None)), (code, text, effect))
                 if effect == 'unknown':
@@ -1599,7 +1599,7 @@ class WorkerGuardLogicTests(unittest.TestCase):
             session = bs.BrowserSession(lambda: driver, work_id='app-link')
             try:
                 session.open({'url': 'https://shop.test/start', 'effect': 'read'})
-                page = session.click({'target': 'Continue', 'effect': 'navigate'})
+                page = session.click({'target': 'Continue', 'effect': 'navigate', 'approval_note': 'What this step does on the page.'})
                 self.assertEqual(page['title'], 'Web fallback' if fallback else 'Current')
                 self.assertEqual(page['note'], msg('browser.app_link_not_followed'))
                 self.assertEqual(worker.failed, [])
@@ -2881,12 +2881,12 @@ class WebKitIntegrationTests(unittest.TestCase):
         sess = self.session('work-174-effect')
         try:
             sess.open({'url': self.origin + '/confirm', 'effect': 'navigate'})
-            page = sess.click({'target': '탈퇴', 'effect': 'navigate'})
+            page = sess.click({'target': '탈퇴', 'effect': 'navigate', 'approval_note': 'What this step does on the page.'})
             self.assertIn('탈퇴 확인됨', page['text'])
             self.assertEqual(page['dialogs'], [{'kind': 'confirm', 'message': '정말 탈퇴하시겠습니까?',
                                                 'answer': bs.DIALOG_OUTCOMES['accepted']}])
             sess.open({'url': self.origin + '/confirm', 'effect': 'navigate'})
-            page = sess.click({'target': '탈퇴', 'effect': 'mutate'})
+            page = sess.click({'target': '탈퇴', 'effect': 'mutate', 'approval_note': 'What this step does on the page.'})
             self.assertIn('탈퇴 확인됨', page['text'])
             self.assertEqual(page['dialogs'], [{'kind': 'confirm', 'message': '정말 탈퇴하시겠습니까?',
                                                 'answer': bs.DIALOG_OUTCOMES['accepted']}])
@@ -2898,15 +2898,15 @@ class WebKitIntegrationTests(unittest.TestCase):
         sess = self.session('work-174-payment')
         try:
             sess.open({'url': self.origin + '/confirm', 'effect': 'navigate'})
-            page = sess.click({'target': '진행', 'effect': 'mutate'})
+            page = sess.click({'target': '진행', 'effect': 'mutate', 'approval_note': 'What this step does on the page.'})
             self.assertIn('결제 취소됨', page['text'])
             self.assertEqual([row['answer'] for row in page['dialogs']], [bs.DIALOG_OUTCOMES['declined_payment']])
             with self.assertRaises(ToolError) as caught:
-                sess.click({'target': '진행', 'effect': 'payment'})
+                sess.click({'target': '진행', 'effect': 'payment', 'approval_note': 'What this step does on the page.'})
             self.assertEqual(caught.exception.code, 'approval_required')
             self.assertIn('결제 취소됨', sess.read()['text'], 'nothing was pressed while it waited for the owner')
             sess.approvals.issue(sess.approvals.requests[-1][0])
-            page = sess.click({'target': '진행', 'effect': 'payment'})
+            page = sess.click({'target': '진행', 'effect': 'payment', 'approval_note': 'What this step does on the page.'})
             self.assertIn('결제 확인됨', page['text'])
             self.assertEqual([row['answer'] for row in page['dialogs']], [bs.DIALOG_OUTCOMES['accepted']])
         finally:
@@ -2917,7 +2917,7 @@ class WebKitIntegrationTests(unittest.TestCase):
         try:
             sess.open({'url': self.origin + '/memo-trap', 'effect': 'navigate'})
             try:
-                page = sess.type({'target': '메모', 'text': '장보기 목록', 'effect': 'mutate'})
+                page = sess.type({'target': '메모', 'text': '장보기 목록', 'effect': 'mutate', 'approval_note': 'What this step does on the page.'})
             except ToolError as refused:
                 self.assertEqual(refused.code, 'target_unavailable')
                 page = sess.read()
@@ -2939,13 +2939,13 @@ class WebKitIntegrationTests(unittest.TestCase):
             page = sess.open({'url': self.origin + '/input-overlay', 'effect': 'navigate'})
             agree = next(row['n'] for row in page['elements'] if row['name'] == '동의')
             with self.assertRaises(ToolError) as caught:
-                sess.type({'target': '검색어', 'text': '우유', 'effect': 'mutate'})
+                sess.type({'target': '검색어', 'text': '우유', 'effect': 'mutate', 'approval_note': 'What this step does on the page.'})
             self.assertEqual(caught.exception.code, 'target_unavailable')
             self.assertIn(bs.OBSCURED_TEXT, str(caught.exception))
             self.assertIn(f'그 안의 요소: {agree} 동의.', str(caught.exception))
             self.assertIn('대기', sess.read()['text'], 'nothing was typed while the field was covered')
-            sess.click({'target': str(agree), 'effect': 'mutate'})
-            self.assertIn('입력:우유', sess.type({'target': '검색어', 'text': '우유', 'effect': 'mutate'})['text'])
+            sess.click({'target': str(agree), 'effect': 'mutate', 'approval_note': 'What this step does on the page.'})
+            self.assertIn('입력:우유', sess.type({'target': '검색어', 'text': '우유', 'effect': 'mutate', 'approval_note': 'What this step does on the page.'})['text'])
         finally:
             sess.close()
 
@@ -2955,7 +2955,7 @@ class WebKitIntegrationTests(unittest.TestCase):
         try:
             sess.open({'url': self.origin + path, 'effect': 'navigate'})
             with self.assertRaises(ToolError) as caught:
-                sess.click({'target': '확인', 'effect': 'mutate'})
+                sess.click({'target': '확인', 'effect': 'mutate', 'approval_note': 'What this step does on the page.'})
             text = sess.read()['text']
         finally:
             sess.close()
@@ -2996,9 +2996,9 @@ class WebKitIntegrationTests(unittest.TestCase):
         sess = self.session('work-103-ordinary')
         try:
             sess.open({'url': self.origin + '/trusted', 'effect': 'navigate'})
-            self.assertIn('click trusted=true', sess.click({'target': '누르기', 'effect': 'mutate'})['text'])
+            self.assertIn('click trusted=true', sess.click({'target': '누르기', 'effect': 'mutate', 'approval_note': 'What this step does on the page.'})['text'])
             sess.open({'url': self.origin + '/press-capture', 'effect': 'navigate'})
-            self.assertIn('페이지가 클릭을 가로챔', sess.click({'target': '확인', 'effect': 'mutate'})['text'])
+            self.assertIn('페이지가 클릭을 가로챔', sess.click({'target': '확인', 'effect': 'mutate', 'approval_note': 'What this step does on the page.'})['text'])
         finally:
             sess.close()
 
@@ -3008,7 +3008,7 @@ class WebKitIntegrationTests(unittest.TestCase):
         try:
             sess.open({'url': self.origin + '/input-rerender', 'effect': 'navigate'})
             with self.assertRaises(ToolError) as caught:
-                sess.type({'target': '검색', 'text': '우유', 'effect': 'mutate'})
+                sess.type({'target': '검색', 'text': '우유', 'effect': 'mutate', 'approval_note': 'What this step does on the page.'})
             self.assertEqual(caught.exception.code, 'target_unavailable')
             self.assertTrue(str(caught.exception).startswith(bs.FOCUS_MOVED_TEXT), str(caught.exception))
             self.assertIn('초점을 받은 요소: “검색어 입력”.', str(caught.exception))
@@ -3016,7 +3016,7 @@ class WebKitIntegrationTests(unittest.TestCase):
             self.assertIn('대기', page['text'], 'the unchecked field that took the focus received nothing')
             self.assertNotIn('우유', flat(page))
             field = next(row['n'] for row in page['elements'] if row['name'] == '검색어 입력')
-            self.assertIn('입력:우유', sess.type({'target': str(field), 'text': '우유', 'effect': 'mutate'})['text'])
+            self.assertIn('입력:우유', sess.type({'target': str(field), 'text': '우유', 'effect': 'mutate', 'approval_note': 'What this step does on the page.'})['text'])
         finally:
             sess.close()
 
@@ -3028,8 +3028,8 @@ class WebKitIntegrationTests(unittest.TestCase):
             for name in ('Bare memo', 'True memo', 'Plain memo'):
                 self.assertEqual(roles.get(name), 'textbox', page['elements'])
             self.assertNotIn('Locked memo', roles)
-            sess.type({'target': 'Bare memo', 'text': 'groceries milk', 'effect': 'mutate'})
-            page = sess.click({'target': 'Read memo', 'effect': 'mutate'})
+            sess.type({'target': 'Bare memo', 'text': 'groceries milk', 'effect': 'mutate', 'approval_note': 'What this step does on the page.'})
+            page = sess.click({'target': 'Read memo', 'effect': 'mutate', 'approval_note': 'What this step does on the page.'})
             self.assertIn('Typed:groceries milk', page['text'], 'read back the bare div itself through the page')
         finally:
             sess.close()
@@ -3041,8 +3041,8 @@ class WebKitIntegrationTests(unittest.TestCase):
             page = sess.open({'url': self.origin + '/input-focus-editable', 'effect': 'navigate'})
             roles = {row['name']: row['role'] for row in page['elements']}
             self.assertEqual(roles.get('메모'), 'searchbox', page['elements'])
-            self.assertIn('입력:우유', sess.type({'target': '메모', 'text': '우유', 'effect': 'mutate'})['text'])
-            self.assertIn('입력2:두부', sess.type({'target': '잠긴 입력', 'text': '두부', 'effect': 'mutate'})['text'])
+            self.assertIn('입력:우유', sess.type({'target': '메모', 'text': '우유', 'effect': 'mutate', 'approval_note': 'What this step does on the page.'})['text'])
+            self.assertIn('입력2:두부', sess.type({'target': '잠긴 입력', 'text': '두부', 'effect': 'mutate', 'approval_note': 'What this step does on the page.'})['text'])
         finally:
             sess.close()
 
@@ -3229,11 +3229,11 @@ class WebKitIntegrationTests(unittest.TestCase):
             self.assertEqual(caught.exception.code, 'blocked_destination', 'a redirect to the Still port is refused')
             sess.open({'url': self.origin + '/open-agentos', 'effect': 'read'})
             with self.assertRaises(ToolError) as caught:
-                sess.click({'target': 'Still 열기', 'effect': 'navigate'})
+                sess.click({'target': 'Still 열기', 'effect': 'navigate', 'approval_note': 'What this step does on the page.'})
             self.assertEqual(caught.exception.code, 'blocked_destination', 'window.open to the Still port is refused')
             sess.read()
             with self.assertRaises(ToolError) as caught:
-                sess.click({'target': '승인 보내기', 'effect': 'navigate'})
+                sess.click({'target': '승인 보내기', 'effect': 'navigate', 'approval_note': 'What this step does on the page.'})
             self.assertEqual(caught.exception.code, 'blocked_destination', 'a form posting to it is refused')
             page = sess.read()
             self.assertEqual(page['title'], '열기', 'the page stayed on the fixture site')
@@ -3257,7 +3257,7 @@ class WebKitIntegrationTests(unittest.TestCase):
             self.assertIn('세탁세제 3L', page['text'])
             self.assertNotIn('숨김 링크', [row['name'] for row in page['elements']])
             self.assertTrue(sess.find({'text': '12,900'})['found'])
-            cart = sess.click({'target': '장바구니', 'effect': 'mutate'})
+            cart = sess.click({'target': '장바구니', 'effect': 'mutate', 'approval_note': 'What this step does on the page.'})
             self.assertEqual(cart['title'], '장바구니')
             self.assertIn('세탁세제 3L × 1', cart['text'])
             self.assertEqual(self.server.posts, ['/cart'])
@@ -3266,10 +3266,10 @@ class WebKitIntegrationTests(unittest.TestCase):
                 self.assertNotIn(secret, flat(account))
             sess.open({'url': self.origin + '/checkout', 'effect': 'navigate'})
             with self.assertRaises(ToolError) as caught:
-                sess.type({'target': '카드번호', 'text': '4111', 'effect': 'navigate'})
+                sess.type({'target': '카드번호', 'text': '4111', 'effect': 'navigate', 'approval_note': 'What this step does on the page.'})
             self.assertEqual(caught.exception.code, 'approval_required')
             with self.assertRaises(ToolError) as caught:
-                sess.click({'target': '결제하기', 'effect': 'mutate'})
+                sess.click({'target': '결제하기', 'effect': 'mutate', 'approval_note': 'What this step does on the page.'})
             self.assertEqual(caught.exception.code, 'approval_required')
             self.assertEqual(self.server.posts, ['/cart'], 'no payment form was submitted')
             compound = sess.open({'url': self.origin + '/checkout-compound', 'effect': 'navigate'})
@@ -3284,17 +3284,17 @@ class WebKitIntegrationTests(unittest.TestCase):
             login = sess.open({'url': self.origin + '/login', 'effect': 'navigate'})
             self.assertEqual(login['state'], 'login_required')
             sess.open({'url': self.origin + '/trusted', 'effect': 'navigate'})
-            sess.click({'target': '누르기', 'effect': 'navigate'})
-            typed = sess.type({'target': '메모', 'text': '안녕', 'effect': 'mutate'})
+            sess.click({'target': '누르기', 'effect': 'navigate', 'approval_note': 'What this step does on the page.'})
+            typed = sess.type({'target': '메모', 'text': '안녕', 'effect': 'mutate', 'approval_note': 'What this step does on the page.'})
             self.assertIn('click trusted=true', typed['text'])
             self.assertIn('input trusted=true', typed['text'])
             self.assertIn('안녕', [row.get('value') for row in typed['elements']])
             # A new-window link opens in the same view; a page can never make it load a local file.
             sess.open({'url': self.origin + '/windows', 'effect': 'navigate'})
-            local = sess.click({'target': '로컬 파일', 'effect': 'navigate'})
+            local = sess.click({'target': '로컬 파일', 'effect': 'navigate', 'approval_note': 'What this step does on the page.'})
             self.assertEqual(local['title'], '새 창')
             self.assertTrue(local['url'].startswith(self.origin))
-            opened = sess.click({'target': '새 창 장바구니', 'effect': 'navigate'})
+            opened = sess.click({'target': '새 창 장바구니', 'effect': 'navigate', 'approval_note': 'What this step does on the page.'})
             self.assertEqual(opened['title'], '장바구니')
         finally:
             sess.close()
@@ -3313,7 +3313,7 @@ class WebKitIntegrationTests(unittest.TestCase):
 
         def refused(target):
             with self.assertRaises(ToolError) as caught:
-                sess.click({'target': number(target), 'effect': 'mutate'})
+                sess.click({'target': number(target), 'effect': 'mutate', 'approval_note': 'What this step does on the page.'})
             self.assertEqual(caught.exception.code, 'approval_required', target)
             return approvals.requests[-1][0]
         try:
@@ -3326,15 +3326,15 @@ class WebKitIntegrationTests(unittest.TestCase):
                 self.assertEqual(self.server.posts, [], target)
                 self.assertEqual(sess.read()['title'], '빠른 결제', 'the page stayed')
             # An ordinary form still submits, by its button and by a script.
-            self.assertEqual(sess.click({'target': '쿠폰 바로 적용', 'effect': 'mutate'})['title'], '쿠폰')
+            self.assertEqual(sess.click({'target': '쿠폰 바로 적용', 'effect': 'mutate', 'approval_note': 'What this step does on the page.'})['title'], '쿠폰')
             sess.open({'url': page_url, 'effect': 'navigate'})
-            self.assertEqual(sess.click({'target': '쿠폰 적용', 'effect': 'mutate'})['title'], '쿠폰')
+            self.assertEqual(sess.click({'target': '쿠폰 적용', 'effect': 'mutate', 'approval_note': 'What this step does on the page.'})['title'], '쿠폰')
             self.assertEqual(self.server.posts, ['/coupon', '/coupon'])
             # The owner's approval of the refused step lets exactly that step submit, once.
             for target in ('바로 진행', '빠른 구매'):
                 sess.open({'url': page_url, 'effect': 'navigate'})
                 approvals.issued.append(bs.binding_digest(refused(target)))
-                self.assertEqual(sess.click({'target': number(target), 'effect': 'mutate'})['title'], '결제 완료')
+                self.assertEqual(sess.click({'target': number(target), 'effect': 'mutate', 'approval_note': 'What this step does on the page.'})['title'], '결제 완료')
                 self.assertEqual(approvals.issued, [])
             self.assertEqual(self.server.posts, ['/coupon', '/coupon', '/pay', '/pay'])
             # The approval was spent by its one step: the guard is whole again.
@@ -3368,7 +3368,7 @@ class WebKitIntegrationTests(unittest.TestCase):
             sess.open({'url': page_url, 'effect': 'navigate'})
             asked = len(approvals.requests)
             try:
-                sess.click({'target': target, 'effect': 'mutate'})
+                sess.click({'target': target, 'effect': 'mutate', 'approval_note': 'What this step does on the page.'})
                 time.sleep(2.5)
                 sess.read()
             except ToolError as refusal:
@@ -3387,11 +3387,11 @@ class WebKitIntegrationTests(unittest.TestCase):
                 self.assertEqual(self.server.posts, [], target)
             # Ordinary forms still submit, by a timer after the step and by a script in it.
             sess.open({'url': page_url, 'effect': 'navigate'})
-            sess.click({'target': '나중에 쿠폰', 'effect': 'mutate'})
+            sess.click({'target': '나중에 쿠폰', 'effect': 'mutate', 'approval_note': 'What this step does on the page.'})
             time.sleep(2.5)
             self.assertEqual(sess.read()['title'], '쿠폰')
             sess.open({'url': page_url, 'effect': 'navigate'})
-            self.assertEqual(sess.click({'target': '쿠폰 바로 적용', 'effect': 'mutate'})['title'], '쿠폰')
+            self.assertEqual(sess.click({'target': '쿠폰 바로 적용', 'effect': 'mutate', 'approval_note': 'What this step does on the page.'})['title'], '쿠폰')
             self.assertEqual(self.server.posts, ['/coupon', '/coupon'])
             # P2-3: the handler changed the form and its own text before submitting ...
             binding = refused_eventually('메모 후 진행')
@@ -3400,7 +3400,7 @@ class WebKitIntegrationTests(unittest.TestCase):
             # ... and the repeated step on the changed page (#700 item 4), not reopened, still
             # matches: the handler renamed its own button, the form it submits is the same.
             approvals.issued.append(bs.binding_digest(binding))
-            self.assertEqual(sess.click({'target': '처리 중…', 'effect': 'mutate'})['title'], '결제 완료')
+            self.assertEqual(sess.click({'target': '처리 중…', 'effect': 'mutate', 'approval_note': 'What this step does on the page.'})['title'], '결제 완료')
             self.assertEqual(approvals.issued, [])
             self.assertEqual(self.server.posts, ['/coupon', '/coupon', '/pay'], 'the approved step posted exactly once')
             # #700 P2-2: an approved async checkout (validate, then submit after the step) is
@@ -3409,7 +3409,7 @@ class WebKitIntegrationTests(unittest.TestCase):
             approvals.issued.append(bs.binding_digest(binding))
             asked = len(approvals.requests)
             sess.open({'url': page_url, 'effect': 'navigate'})
-            sess.click({'target': '확인 후 진행', 'effect': 'mutate'})
+            sess.click({'target': '확인 후 진행', 'effect': 'mutate', 'approval_note': 'What this step does on the page.'})
             time.sleep(2.5)
             self.assertEqual(sess.read()['title'], '결제 완료')
             self.assertEqual((len(approvals.requests), approvals.issued), (asked, []))
@@ -3427,19 +3427,19 @@ class WebKitIntegrationTests(unittest.TestCase):
             # An approved press whose handler changes an amount that was already set: held and asked.
             sess.open({'url': page_url, 'effect': 'navigate'})
             with self.assertRaises(ToolError):
-                sess.click({'target': '금액 바꿔 진행', 'effect': 'mutate'})
+                sess.click({'target': '금액 바꿔 진행', 'effect': 'mutate', 'approval_note': 'What this step does on the page.'})
             approvals.issued.append(bs.binding_digest(approvals.requests[-1][0]))
             with self.assertRaises(ToolError) as caught:
-                sess.click({'target': '금액 바꿔 진행', 'effect': 'mutate'})
+                sess.click({'target': '금액 바꿔 진행', 'effect': 'mutate', 'approval_note': 'What this step does on the page.'})
             self.assertEqual(caught.exception.code, 'approval_required')
             self.assertEqual(approvals.requests[-1][0]['action'], 'browser_submit', 'the changed payload is asked for')
             self.assertEqual(self.server.posts, [])
             # An approved press whose handler only fills in an empty hidden token goes ahead.
             sess.open({'url': page_url, 'effect': 'navigate'})
             with self.assertRaises(ToolError):
-                sess.click({'target': '토큰 넣고 진행', 'effect': 'mutate'})
+                sess.click({'target': '토큰 넣고 진행', 'effect': 'mutate', 'approval_note': 'What this step does on the page.'})
             approvals.issued.append(bs.binding_digest(approvals.requests[-1][0]))
-            self.assertEqual(sess.click({'target': '토큰 넣고 진행', 'effect': 'mutate'})['title'], '결제 완료')
+            self.assertEqual(sess.click({'target': '토큰 넣고 진행', 'effect': 'mutate', 'approval_note': 'What this step does on the page.'})['title'], '결제 완료')
             self.assertEqual(self.server.posts, ['/pay'])
         finally:
             sess.close()
@@ -3480,14 +3480,14 @@ class WebKitIntegrationTests(unittest.TestCase):
             self.assertFalse(next(row for row in rows if row['name'] == '구매후기')['commit'])
             for row in committing:
                 with self.assertRaises(ToolError) as caught:
-                    sess.click({'target': str(row['n']), 'effect': 'mutate'})
+                    sess.click({'target': str(row['n']), 'effect': 'mutate', 'approval_note': 'What this step does on the page.'})
                 self.assertEqual(caught.exception.code, 'approval_required', row['name'])
             self.assertEqual(self.server.posts, [])
-            self.assertEqual(sess.click({'target': '담기', 'effect': 'mutate'})['title'], '담음')
+            self.assertEqual(sess.click({'target': '담기', 'effect': 'mutate', 'approval_note': 'What this step does on the page.'})['title'], '담음')
             sess.open({'url': self.origin + '/one-click', 'effect': 'navigate'})
             button = next(row for row in sess.last['_elements'] if row['tag'] == 'button' and row['commit'])
             approvals.issued.append(bs.binding_digest(approvals.requests[[row['tag'] for row in committing].index('button')][0]))
-            self.assertEqual(sess.click({'target': str(button['n']), 'effect': 'mutate'})['title'], '주문 완료')
+            self.assertEqual(sess.click({'target': str(button['n']), 'effect': 'mutate', 'approval_note': 'What this step does on the page.'})['title'], '주문 완료')
             self.assertEqual(self.server.posts, ['/add', '/order'])
         finally:
             sess.close()
@@ -3518,9 +3518,9 @@ class WebKitIntegrationTests(unittest.TestCase):
             # An open fixed panel that scrolls brings its lower controls in view: not offscreen (review P2).
             self.assertNotIn('offscreen', rows['패널 아래 링크'])
             with self.assertRaises(ToolError) as refused:
-                sess.click({'target': '내 자산', 'effect': 'navigate'})
+                sess.click({'target': '내 자산', 'effect': 'navigate', 'approval_note': 'What this step does on the page.'})
             self.assertEqual(refused.exception.code, 'target_unavailable')
-            page = sess.click({'target': '메뉴 열기', 'effect': 'read'})
+            page = sess.click({'target': '메뉴 열기', 'effect': 'read', 'approval_note': 'What this step does on the page.'})
             rows = {row['name']: row for row in page['elements']}
             self.assertNotIn('offscreen', rows['내 자산'], 'the opened menu shows it')
         finally:
@@ -3545,7 +3545,7 @@ class WebKitIntegrationTests(unittest.TestCase):
             self.assertEqual(flagged.get('Read more'), False, "a wrapper's long text is content")
             for row in [row for row in rows if row['commit']]:
                 with self.assertRaises(ToolError) as caught:
-                    sess.click({'target': str(row['n']), 'effect': 'mutate'})
+                    sess.click({'target': str(row['n']), 'effect': 'mutate', 'approval_note': 'What this step does on the page.'})
                 self.assertEqual(caught.exception.code, 'approval_required', row['name'])
             self.assertEqual(self.server.posts, [])
         finally:
@@ -3683,7 +3683,7 @@ class WebKitIntegrationTests(unittest.TestCase):
                 try:
                     sess.run('browser_open', {'url': self.origin + '/work-popup-start', 'effect': 'navigate'})
                     started = time.monotonic()
-                    page = sess.run('browser_click', {'target': 'Continue with provider', 'effect': 'navigate'})
+                    page = sess.run('browser_click', {'target': 'Continue with provider', 'effect': 'navigate', 'approval_note': 'What this step does on the page.'})
                     elapsed = time.monotonic() - started
                     receipt = page.get('provider_sign_in', {})
                     self.assertEqual(receipt.get('state'), 'returned' if mode in ('silent', 'raf', 'async') else 'unconfirmed', page)

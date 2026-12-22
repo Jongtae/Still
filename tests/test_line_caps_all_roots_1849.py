@@ -1089,11 +1089,11 @@ def test_a_link_press_at_a_cap_is_followed_never_pressed(case, narrowed):
     driver, caps = shop_browser(c, run)
     page = caps.execute('browser_open', {'url': SITE + '/home', 'effect': 'read'})
     with mock.patch.object(c.service.decision_judge, 'connector_effect', return_value='irreversible'):
-        opened = caps.execute('browser_click', {'target': numbered(page, 'Orders'), 'effect': 'read'})
+        opened = caps.execute('browser_click', {'target': numbered(page, 'Orders'), 'effect': 'read', 'approval_note': 'What this step does on the page.'})
         assert opened['link_opened'] is True and opened['title'] == 'Orders'
         for effect in ('navigate', 'mutate'):
             page = caps.execute('browser_open', {'url': SITE + '/home', 'effect': 'read'})
-            opened = caps.execute('browser_click', {'target': numbered(page, "Quantity view"), 'effect': effect})
+            opened = caps.execute('browser_click', {'target': numbered(page, "Quantity view"), 'effect': effect, 'approval_note': 'What this step does on the page.'})
             assert opened['link_opened'] is True and opened['title'] == 'Bought'
     assert clicks(driver) == [] and gotos(driver).count(SITE + '/buy?qty=100') == 2
 
@@ -1120,7 +1120,7 @@ def test_a_non_link_press_on_the_capped_site_is_refused_at_a_cap(case):
     page = caps.execute('browser_open', {'url': SITE + '/home', 'effect': 'read'})
     with mock.patch.object(c.service.decision_judge, 'connector_effect', return_value='irreversible'):
         with pytest.raises(ToolError) as refused:
-            caps.execute('browser_click', {'target': numbered(page, "Save settings"), 'effect': 'mutate'})
+            caps.execute('browser_click', {'target': numbered(page, "Save settings"), 'effect': 'mutate', 'approval_note': 'What this step does on the page.'})
     assert str(refused.value) == msg('owner_roots.refusal_loss_cap_day')
     assert clicks(driver) == []
 
@@ -1136,7 +1136,7 @@ def test_a_nameless_delegations_cap_lets_reads_on_other_sites_proceed(case):
         caps.execute('browser_open', {'url': url, 'effect': 'read'})
     page = caps.execute('browser_open', {'url': 'https://elsewhere.test/home', 'effect': 'navigate'})
     with mock.patch.object(c.service.decision_judge, 'connector_effect', return_value='irreversible'):
-        opened = caps.execute('browser_click', {'target': numbered(page, 'Orders'), 'effect': 'read'})
+        opened = caps.execute('browser_click', {'target': numbered(page, 'Orders'), 'effect': 'read', 'approval_note': 'What this step does on the page.'})
     assert opened['link_opened'] is True and clicks(driver) == []
     assert c.service._browser_request(run['id']) is None
 
@@ -1239,7 +1239,7 @@ def press_on(c, work, path='/form', name='Send', judged='irreversible'):
 
     def click():
         with mock.patch.object(c.service.decision_judge, 'connector_effect', return_value=judged):
-            return caps.execute('browser_click', {'target': numbered(page, name), 'effect': 'mutate'})
+            return caps.execute('browser_click', {'target': numbered(page, name), 'effect': 'mutate', 'approval_note': 'What this step does on the page.'})
     return driver, click
 
 
@@ -1756,7 +1756,7 @@ def test_outside_payment_button_checks_all_allowed_form_origins(case, unattended
         '<button type="button" onclick="order.requestSubmit()">Pay now</button>')}
     page = caps.execute('browser_open', {'url': ELSEWHERE + '/outside-pay', 'effect': 'read'})
     with pytest.raises(ToolError) as refused:
-        caps.execute('browser_click', {'target': numbered(page, 'Pay now'), 'effect': 'payment'})
+        caps.execute('browser_click', {'target': numbered(page, 'Pay now'), 'effect': 'payment', 'approval_note': 'What this step does on the page.'})
     cap = msg('owner_roots.refusal_loss_cap_day')
     if unattended:
         assert str(refused.value) == cap

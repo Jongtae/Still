@@ -695,9 +695,9 @@ class PaymentGuardTests(unittest.TestCase):
 
     def test_card_fields_and_their_form_button_need_approval_whatever_the_label_says(self):
         for effect in ('read', 'navigate', 'mutate', 'payment'):
-            self.refused(self.sess.type, {'target': '카드번호', 'text': '4111', 'effect': effect})
-            self.refused(self.sess.type, {'target': 'CVC', 'text': '123', 'effect': effect})
-            self.refused(self.sess.click, {'target': '결제하기', 'effect': effect})
+            self.refused(self.sess.type, {'target': '카드번호', 'text': '4111', 'effect': effect, 'approval_note': 'What this step does on the page.'})
+            self.refused(self.sess.type, {'target': 'CVC', 'text': '123', 'effect': effect, 'approval_note': 'What this step does on the page.'})
+            self.refused(self.sess.click, {'target': '결제하기', 'effect': effect, 'approval_note': 'What this step does on the page.'})
         self.assertEqual([entry for entry in self.driver.log if entry[0] in ('type', 'click')], [], 'nothing reached the page')
         self.assertEqual(len(self.approvals.requests), 12)
         binding, description = self.approvals.requests[0]
@@ -710,12 +710,12 @@ class PaymentGuardTests(unittest.TestCase):
 
     def test_ordinary_fields_and_buttons_proceed_and_the_label_can_only_add(self):
         # A field of the payment form that is not a card field, and another form's button: no approval.
-        self.sess.type({'target': '받는 사람', 'text': '홍길동', 'effect': 'mutate'})
-        page = self.sess.click({'target': '쿠폰 적용', 'effect': 'mutate'})
+        self.sess.type({'target': '받는 사람', 'text': '홍길동', 'effect': 'mutate', 'approval_note': 'What this step does on the page.'})
+        page = self.sess.click({'target': '쿠폰 적용', 'effect': 'mutate', 'approval_note': 'What this step does on the page.'})
         self.assertEqual(page['title'], '쿠폰')
         self.sess.open({'url': ORIGIN + '/checkout', 'effect': 'navigate'})
         # The model's own `payment` label adds the requirement on an ordinary control.
-        self.refused(self.sess.click, {'target': '쿠폰 적용', 'effect': 'payment'})
+        self.refused(self.sess.click, {'target': '쿠폰 적용', 'effect': 'payment', 'approval_note': 'What this step does on the page.'})
         self.refused(self.sess.open, {'url': ORIGIN + '/pay', 'effect': 'payment'})
 
     def refused_binding(self, pages, action, args):
@@ -728,26 +728,26 @@ class PaymentGuardTests(unittest.TestCase):
         return probe.requests[-1][0]
 
     def test_an_exact_approval_is_consumed_once_and_only_for_its_binding(self):
-        approvals = Approvals(self.refused_binding(PAGES, 'type', {'target': '카드번호', 'text': '4111', 'effect': 'payment'}))
+        approvals = Approvals(self.refused_binding(PAGES, 'type', {'target': '카드번호', 'text': '4111', 'effect': 'payment', 'approval_note': 'What this step does on the page.'}))
         sess, driver = session(approvals=approvals)
         sess.open({'url': ORIGIN + '/checkout', 'effect': 'navigate'})
         # Same page, different target (CVC): refused.  Same target on another page: refused.
         with self.assertRaises(ToolError):
-            sess.type({'target': 'CVC', 'text': '1', 'effect': 'payment'})
-        sess.type({'target': '카드번호', 'text': '4111', 'effect': 'payment'})
+            sess.type({'target': 'CVC', 'text': '1', 'effect': 'payment', 'approval_note': 'What this step does on the page.'})
+        sess.type({'target': '카드번호', 'text': '4111', 'effect': 'payment', 'approval_note': 'What this step does on the page.'})
         self.assertIn(('type', 0, '4111'), [entry[:3] for entry in driver.log], 'the driver index of the card field')
         with self.assertRaises(ToolError) as caught:
-            sess.type({'target': '카드번호', 'text': '4111', 'effect': 'payment'})
+            sess.type({'target': '카드번호', 'text': '4111', 'effect': 'payment', 'approval_note': 'What this step does on the page.'})
         self.assertEqual(caught.exception.code, 'approval_required', 'one approval, one step')
 
     def test_different_text_or_a_changed_form_does_not_consume_the_approval(self):
-        approved = self.refused_binding(PAGES, 'type', {'target': '카드번호', 'text': '4111', 'effect': 'payment'})
+        approved = self.refused_binding(PAGES, 'type', {'target': '카드번호', 'text': '4111', 'effect': 'payment', 'approval_note': 'What this step does on the page.'})
         # The resumed run types different text: a new request, the approval is left unspent.
         approvals = Approvals(approved)
         sess, driver = session(approvals=approvals)
         sess.open({'url': ORIGIN + '/checkout', 'effect': 'navigate'})
         with self.assertRaises(ToolError) as caught:
-            sess.type({'target': '카드번호', 'text': '5555', 'effect': 'payment'})
+            sess.type({'target': '카드번호', 'text': '5555', 'effect': 'payment', 'approval_note': 'What this step does on the page.'})
         self.assertEqual(caught.exception.code, 'approval_required')
         self.assertEqual(len(approvals.issued), 1, 'the old approval was not consumed')
         self.assertEqual(approvals.requests[-1][0]['argument_digest'], bs.digest('5555'))
@@ -757,23 +757,23 @@ class PaymentGuardTests(unittest.TestCase):
         sess, driver = session(FakeDriver(changed), approvals=approvals)
         sess.open({'url': ORIGIN + '/checkout', 'effect': 'navigate'})
         with self.assertRaises(ToolError):
-            sess.type({'target': '카드번호', 'text': '4111', 'effect': 'payment'})
+            sess.type({'target': '카드번호', 'text': '4111', 'effect': 'payment', 'approval_note': 'What this step does on the page.'})
         self.assertEqual(len(approvals.issued), 1)
         self.assertNotEqual(approvals.requests[-1][0]['state_digest'], approved['state_digest'])
         self.assertEqual([entry for entry in driver.log if entry[0] == 'type'], [])
         # A changed field value of the form (quantity, recipient) changes the state of the button too.
-        click = self.refused_binding(PAGES, 'click', {'target': '결제하기', 'effect': 'navigate'})
+        click = self.refused_binding(PAGES, 'click', {'target': '결제하기', 'effect': 'navigate', 'approval_note': 'What this step does on the page.'})
         approvals = Approvals(click)
         sess, driver = session(approvals=approvals)
         sess.open({'url': ORIGIN + '/checkout', 'effect': 'navigate'})
-        sess.type({'target': '받는 사람', 'text': '다른 사람', 'effect': 'mutate'})
+        sess.type({'target': '받는 사람', 'text': '다른 사람', 'effect': 'mutate', 'approval_note': 'What this step does on the page.'})
         with self.assertRaises(ToolError):
-            sess.click({'target': '결제하기', 'effect': 'navigate'})
+            sess.click({'target': '결제하기', 'effect': 'navigate', 'approval_note': 'What this step does on the page.'})
         self.assertEqual(len(approvals.issued), 1)
         # Unchanged page, same button: the approval is spent and the click runs.
         sess.open({'url': ORIGIN + '/checkout', 'effect': 'navigate'})
         driver.values.clear()
-        sess.click({'target': '결제하기', 'effect': 'navigate'})
+        sess.click({'target': '결제하기', 'effect': 'navigate', 'approval_note': 'What this step does on the page.'})
         self.assertEqual(driver.posts, [('post', '/pay')])
         self.assertEqual(approvals.issued, [])
 
@@ -792,10 +792,10 @@ class PaymentGuardTests(unittest.TestCase):
         self.assertEqual(rows['메모']['value'], '서울', 'a non-credential compound token keeps its value')
         for target in ('카드', '보안코드', '확인 코드'):
             with self.assertRaises(ToolError) as caught:
-                sess.type({'target': target, 'text': '1', 'effect': 'mutate'})
+                sess.type({'target': target, 'text': '1', 'effect': 'mutate', 'approval_note': 'What this step does on the page.'})
             self.assertEqual(caught.exception.code, 'approval_required', target)
         with self.assertRaises(ToolError) as caught:
-            sess.click({'target': '주문하기', 'effect': 'navigate'})
+            sess.click({'target': '주문하기', 'effect': 'navigate', 'approval_note': 'What this step does on the page.'})
         self.assertEqual(caught.exception.code, 'approval_required', 'the submit of a form with those fields')
         self.assertEqual([entry for entry in driver.log if entry[0] in ('type', 'click')], [])
 
@@ -803,12 +803,12 @@ class PaymentGuardTests(unittest.TestCase):
         sess, _ = session()
         sess.open({'url': ORIGIN + '/account', 'effect': 'read'})
         with self.assertRaises(ToolError) as caught:
-            sess.type({'target': '비밀번호', 'text': 'x', 'effect': 'mutate'})
+            sess.type({'target': '비밀번호', 'text': 'x', 'effect': 'mutate', 'approval_note': 'What this step does on the page.'})
         self.assertEqual(caught.exception.code, 'approval_required')
         with self.assertRaises(ToolError) as caught:
-            sess.type({'target': '인증 코드', 'text': '000000', 'effect': 'mutate'})
+            sess.type({'target': '인증 코드', 'text': '000000', 'effect': 'mutate', 'approval_note': 'What this step does on the page.'})
         self.assertEqual(caught.exception.code, 'approval_required')
-        sess.type({'target': '이름', 'text': '김철수', 'effect': 'mutate'})
+        sess.type({'target': '이름', 'text': '김철수', 'effect': 'mutate', 'approval_note': 'What this step does on the page.'})
 
 
 class ForwardedSubmitTests(unittest.TestCase):
@@ -821,7 +821,7 @@ class ForwardedSubmitTests(unittest.TestCase):
 
     def refused(self, target):
         with self.assertRaises(ToolError) as caught:
-            self.sess.click({'target': target, 'effect': 'mutate'})
+            self.sess.click({'target': target, 'effect': 'mutate', 'approval_note': 'What this step does on the page.'})
         self.assertEqual((caught.exception.code, caught.exception.requires), ('approval_required', 'browser-step-approval'))
         return self.approvals.requests[-1][0]
 
@@ -861,10 +861,10 @@ class ForwardedSubmitTests(unittest.TestCase):
         self.assertEqual(self.approvals.requests[0][0], self.approvals.requests[1][0], 'the same form in the same state')
 
     def test_a_scripted_submit_of_an_ordinary_form_still_runs(self):
-        page = self.sess.click({'target': '쿠폰 바로 적용', 'effect': 'mutate'})
+        page = self.sess.click({'target': '쿠폰 바로 적용', 'effect': 'mutate', 'approval_note': 'What this step does on the page.'})
         self.assertEqual(page['title'], '쿠폰')
         self.sess.open({'url': ORIGIN + '/checkout-forwarded', 'effect': 'navigate'})
-        self.sess.click({'target': '쿠폰 적용', 'effect': 'mutate'})
+        self.sess.click({'target': '쿠폰 적용', 'effect': 'mutate', 'approval_note': 'What this step does on the page.'})
         self.assertEqual(self.driver.posts, [('post', '/coupon'), ('post', '/coupon')])
         self.assertEqual(self.approvals.requests, [])
 
@@ -877,7 +877,7 @@ class ForwardedSubmitTests(unittest.TestCase):
             self.assertEqual(binding['action'], action)
             self.approvals.issued.append(bs.binding_digest(binding))
             self.sess.open({'url': ORIGIN + '/checkout-forwarded', 'effect': 'navigate'})
-            page = self.sess.click({'target': target, 'effect': 'mutate'})
+            page = self.sess.click({'target': target, 'effect': 'mutate', 'approval_note': 'What this step does on the page.'})
             self.assertEqual(page['title'], '결제 완료')
             self.assertTrue(page['navigated'])
             self.assertEqual(self.driver.approved[-1], approved)
@@ -893,12 +893,12 @@ class ForwardedSubmitTests(unittest.TestCase):
         sess, driver = session(approvals=approvals)
         sess.open({'url': ORIGIN + '/checkout-cross', 'effect': 'navigate'})
         with self.assertRaises(ToolError):
-            sess.click({'target': '결제하기', 'effect': 'mutate'})
+            sess.click({'target': '결제하기', 'effect': 'mutate', 'approval_note': 'What this step does on the page.'})
         click = approvals.requests[-1][0]
         self.assertEqual(click['action'], 'browser_click')
         approvals.issued.append(bs.binding_digest(click))
         with self.assertRaises(ToolError) as caught:
-            sess.click({'target': '결제하기', 'effect': 'mutate'})
+            sess.click({'target': '결제하기', 'effect': 'mutate', 'approval_note': 'What this step does on the page.'})
         self.assertEqual(caught.exception.code, 'approval_required')
         self.assertEqual(driver.approved[-1], True, 'the step was approved')
         submit = approvals.requests[-1][0]
@@ -912,7 +912,7 @@ class ForwardedSubmitTests(unittest.TestCase):
         sess, _ = session(FakeDriver(pages), approvals=probe)
         sess.open({'url': ORIGIN + path, 'effect': 'navigate'})
         with self.assertRaises(ToolError):
-            sess.click({'target': target, 'effect': 'mutate'})
+            sess.click({'target': target, 'effect': 'mutate', 'approval_note': 'What this step does on the page.'})
         return probe.requests[-1][0]
 
     def test_a_changed_non_card_value_of_the_payment_form_asks_again(self):
@@ -921,15 +921,15 @@ class ForwardedSubmitTests(unittest.TestCase):
             approvals = Approvals(self.approved_binding(target))
             sess, driver = session(approvals=approvals)
             sess.open({'url': ORIGIN + '/checkout-forwarded', 'effect': 'navigate'})
-            sess.type({'target': '받는 사람', 'text': '다른 사람', 'effect': 'mutate'})
+            sess.type({'target': '받는 사람', 'text': '다른 사람', 'effect': 'mutate', 'approval_note': 'What this step does on the page.'})
             with self.assertRaises(ToolError) as caught:
-                sess.click({'target': target, 'effect': 'mutate'})
+                sess.click({'target': target, 'effect': 'mutate', 'approval_note': 'What this step does on the page.'})
             self.assertEqual(caught.exception.code, 'approval_required', target)
             self.assertEqual(len(approvals.issued), 1, 'the approval of the unchanged form is not spent')
             self.assertEqual(driver.posts, [])
             driver.values.clear()
             sess.open({'url': ORIGIN + '/checkout-forwarded', 'effect': 'navigate'})
-            self.assertEqual(sess.click({'target': target, 'effect': 'mutate'})['title'], '결제 완료')
+            self.assertEqual(sess.click({'target': target, 'effect': 'mutate', 'approval_note': 'What this step does on the page.'})['title'], '결제 완료')
             self.assertEqual((approvals.issued, driver.posts), ([], [('post', '/pay')]))
 
     def test_a_label_pointed_at_another_identical_payment_form_asks_again(self):
@@ -940,18 +940,18 @@ class ForwardedSubmitTests(unittest.TestCase):
         sess, driver = session(FakeDriver(retargeted), approvals=approvals)
         sess.open({'url': ORIGIN + '/checkout-twins', 'effect': 'navigate'})
         with self.assertRaises(ToolError):
-            sess.click({'target': '빠른 구매', 'effect': 'mutate'})
+            sess.click({'target': '빠른 구매', 'effect': 'mutate', 'approval_note': 'What this step does on the page.'})
         self.assertEqual(len(approvals.issued), 1)
         self.assertNotEqual(approvals.requests[-1][0]['state_digest'], approved['state_digest'])
         self.assertEqual(driver.posts, [])
         sess, driver = session(approvals=approvals)
         sess.open({'url': ORIGIN + '/checkout-twins', 'effect': 'navigate'})
-        sess.click({'target': '빠른 구매', 'effect': 'mutate'})
+        sess.click({'target': '빠른 구매', 'effect': 'mutate', 'approval_note': 'What this step does on the page.'})
         self.assertEqual((approvals.issued, driver.posts), ([], [('post', '/pay')]), 'the original label spends it')
 
     def test_a_submit_cancelled_after_the_step_answered_is_reported_by_the_next_snapshot(self):
         # Review P1-1: a timer or async callback submits the payment form after the step.
-        self.sess.type({'target': '쿠폰', 'text': 'SAVE', 'effect': 'mutate'})
+        self.sess.type({'target': '쿠폰', 'text': 'SAVE', 'effect': 'mutate', 'approval_note': 'What this step does on the page.'})
         self.driver.hold(1)
         with self.assertRaises(ToolError) as caught:
             self.sess.read()
@@ -959,7 +959,7 @@ class ForwardedSubmitTests(unittest.TestCase):
         binding, description = self.approvals.requests[-1]
         # #700: bound to the cancelled form's own submitted state; the owner reads the step.
         self.assertEqual((binding['action'], binding['target_digest']), ('browser_submit', bs.digest(f'form 0|post|{ORIGIN}/pay')))
-        self.assertIn("'쿠폰' 입력란에 입력", description)
+        self.assertIn('“쿠폰” 칸에 글자를 입력해요', description)
         self.assertIn(bs.CANCELLED_NOTE, description)
         self.assertIn('/pay', description)
         self.assertEqual(self.sess.read()['title'], '빠른 결제', 'reported once')
@@ -971,13 +971,13 @@ class ForwardedSubmitTests(unittest.TestCase):
         with self.assertRaises(ToolError):
             sess.read()
         self.assertEqual(approvals.requests[-1][0]['action'], 'browser_submit')
-        self.assertTrue(approvals.requests[-1][1].startswith('결제 양식 제출'))
+        self.assertTrue(approvals.requests[-1][1].startswith(f'승인하면 이 화면의 결제 양식을 “{ORIGIN}/pay”로 보내요 · 결제 양식 제출'))
         self.assertEqual(driver.posts, [])
 
     def test_an_approved_deferred_submit_is_released_instead_of_asked_again(self):
         # #700 P2-2: async validation submits after the step; once the owner approved that
         # form in that state, the next cancelled submit of it is released, not asked again.
-        self.sess.click({'target': '쿠폰 적용', 'effect': 'mutate'})
+        self.sess.click({'target': '쿠폰 적용', 'effect': 'mutate', 'approval_note': 'What this step does on the page.'})
         self.sess.open({'url': ORIGIN + '/checkout-forwarded', 'effect': 'navigate'})
         self.driver.hold(1)
         with self.assertRaises(ToolError):
@@ -1011,14 +1011,14 @@ class ForwardedSubmitTests(unittest.TestCase):
         self.assertNotEqual(self.sess.last['_states'], before, 'a binding to the pre-click page would no longer match')
         self.approvals.issued.append(bs.binding_digest(binding))
         # The same run repeats the step on the changed page: it matches.
-        page = self.sess.click({'target': '메모 후 진행', 'effect': 'mutate'})
+        page = self.sess.click({'target': '메모 후 진행', 'effect': 'mutate', 'approval_note': 'What this step does on the page.'})
         self.assertEqual(page['title'], '결제 완료')
         self.assertEqual((self.approvals.issued, self.driver.posts), ([], [('post', '/pay')]))
         # A resumed run that opens the page again matches too.
         approvals = Approvals(binding)
         sess, driver = session(approvals=approvals)
         sess.open({'url': ORIGIN + '/checkout-forwarded', 'effect': 'navigate'})
-        self.assertEqual(sess.click({'target': '메모 후 진행', 'effect': 'mutate'})['title'], '결제 완료')
+        self.assertEqual(sess.click({'target': '메모 후 진행', 'effect': 'mutate', 'approval_note': 'What this step does on the page.'})['title'], '결제 완료')
         self.assertEqual((approvals.issued, driver.posts), ([], [('post', '/pay')]))
 
     def test_a_hidden_amount_is_part_of_the_submitted_state(self):
@@ -1098,7 +1098,7 @@ class CoveredTargetTests(unittest.TestCase):
             raise exc
         driver.click = covered
         with self.assertRaises(ToolError) as caught:
-            sess.click({'target': str(target['n']), 'effect': 'mutate'})
+            sess.click({'target': str(target['n']), 'effect': 'mutate', 'approval_note': 'What this step does on the page.'})
         text = str(caught.exception)
         self.assertEqual(caught.exception.code, 'target_unavailable')
         self.assertIn(f"그 안의 요소: {coupon['n']} 받는 사람.", text)
@@ -1122,7 +1122,7 @@ class CoveredTargetTests(unittest.TestCase):
             raise exc
         driver.click = unconfirmed
         with self.assertRaises(ToolError) as caught:
-            sess.click({'target': str(target['n']), 'effect': 'read'})
+            sess.click({'target': str(target['n']), 'effect': 'read', 'approval_note': 'What this step does on the page.'})
         exc = caught.exception
         self.assertEqual((exc.code, exc.effect, exc.observed_step),
                          (bs.PRESS_UNCONFIRMED_CODE, 'unknown', {'posted': False, 'approved': False}))
@@ -1168,7 +1168,7 @@ class InputTargetTests(unittest.TestCase):
             raise exc
         driver.type = moved
         with self.assertRaises(ToolError) as caught:
-            sess.type({'target': str(field['n']), 'text': '우유', 'effect': 'mutate'})
+            sess.type({'target': str(field['n']), 'text': '우유', 'effect': 'mutate', 'approval_note': 'What this step does on the page.'})
         text = str(caught.exception)
         self.assertEqual(caught.exception.code, 'target_unavailable')
         self.assertIn('초점을 받은 요소: “검색', text)
@@ -1384,11 +1384,12 @@ class CommitControlTests(unittest.TestCase):
         sess.open({'url': ORIGIN + '/one-click', 'effect': 'navigate'})
         for target in ('Buy now', '바로구매', 'Pay ₩12,900', '빠른 진행'):
             with self.assertRaises(ToolError) as caught:
-                sess.click({'target': target, 'effect': 'mutate'})
+                sess.click({'target': target, 'effect': 'mutate', 'approval_note': 'What this step does on the page.'})
             self.assertEqual((caught.exception.code, caught.exception.requires), ('approval_required', 'browser-step-approval'))
         self.assertEqual([entry for entry in driver.log if entry[0] == 'click'], [], 'refused before the page')
         self.assertEqual(len(approvals.requests), 4)
-        self.assertTrue(approvals.requests[3][1].startswith("결제 신호 'Buy now'"), 'the owner reads what the label forwards to')
+        self.assertTrue(approvals.requests[3][1].startswith('What this step does on the page.\n\nfixture.test 화면에서 “빠른 진행”라고 '
+                                                               '적힌 곳을 눌러요 · 결제로 보이는 말: “Buy now”'), 'the owner reads what the label forwards to')
 
     def test_a_changed_purchase_text_or_price_is_another_approval(self):
         # #763 review (Codex): a neutral name ("Continue") whose button value says "Buy $10":
@@ -1400,15 +1401,15 @@ class CommitControlTests(unittest.TestCase):
         sess, driver = session(FakeDriver(pages), approvals=approvals)
         sess.open({'url': ORIGIN + '/song', 'effect': 'navigate'})
         with self.assertRaises(ToolError):
-            sess.click({'target': 'Continue', 'effect': 'mutate'})
+            sess.click({'target': 'Continue', 'effect': 'mutate', 'approval_note': 'What this step does on the page.'})
         self.assertIn('Buy $10', approvals.requests[-1][1])
         approvals.issue(approvals.requests[-1][0])
         driver.pages = {**PAGES, '/song': page.replace('Buy $10', 'Buy $1000')}
         with self.assertRaises(ToolError):
-            sess.click({'target': 'Continue', 'effect': 'mutate'})
+            sess.click({'target': 'Continue', 'effect': 'mutate', 'approval_note': 'What this step does on the page.'})
         self.assertEqual((len(approvals.issued), driver.posts), (1, []), 'the approval of $10 is not spent on $1000')
         driver.pages = pages
-        self.assertEqual(sess.click({'target': 'Continue', 'effect': 'mutate'})['title'], '주문 완료')
+        self.assertEqual(sess.click({'target': 'Continue', 'effect': 'mutate', 'approval_note': 'What this step does on the page.'})['title'], '주문 완료')
 
     def test_a_form_post_refused_between_steps_is_reported_to_the_model(self):
         sess, driver = session()
@@ -1416,7 +1417,7 @@ class CommitControlTests(unittest.TestCase):
         original = driver.snapshot
         driver.snapshot = lambda: {**original(), 'refused_submit': True}
         # The click's own first snapshot reads the report; the result the model sees carries it.
-        page = sess.run('browser_click', {'target': '담기', 'effect': 'mutate'})
+        page = sess.run('browser_click', {'target': '담기', 'effect': 'mutate', 'approval_note': 'What this step does on the page.'})
         self.assertEqual(page['submit_refused'], bs.SUBMIT_REFUSED_TEXT)
         driver.snapshot = original
         self.assertNotIn('submit_refused', sess.run('browser_read', {}))
@@ -1565,13 +1566,13 @@ class LoginAndBudgetTests(unittest.TestCase):
         sess, _ = session(FakeDriver(pages))
         sess.open({'url': ORIGIN + '/two', 'effect': 'read'})
         with self.assertRaises(ToolError) as caught:
-            sess.click({'target': '확인', 'effect': 'read'})
+            sess.click({'target': '확인', 'effect': 'read', 'approval_note': 'What this step does on the page.'})
         self.assertEqual(caught.exception.code, 'ambiguous_target')
         with self.assertRaises(ToolError) as caught:
-            sess.click({'target': '9', 'effect': 'read'})
+            sess.click({'target': '9', 'effect': 'read', 'approval_note': 'What this step does on the page.'})
         self.assertEqual(caught.exception.code, 'target_not_found')
-        sess.click({'target': '취', 'effect': 'read'})
-        sess.click({'target': '3', 'effect': 'read'})
+        sess.click({'target': '취', 'effect': 'read', 'approval_note': 'What this step does on the page.'})
+        sess.click({'target': '3', 'effect': 'read', 'approval_note': 'What this step does on the page.'})
 
 
 # ---------------------------------------------------------------- the loop
@@ -1597,7 +1598,8 @@ class LoopTests(unittest.TestCase):
     def test_product_to_cart_through_the_loop_with_repeated_reads(self):
         script = Script({'tool_calls': [call('1', 'browser_open', url=ORIGIN + '/product', effect='navigate')]},
                         {'tool_calls': [call('2', 'browser_find', text='세탁세제')]},
-                        {'tool_calls': [call('3', 'browser_click', target='장바구니', effect='mutate')]},
+                        {'tool_calls': [call('3', 'browser_click', target='장바구니', effect='mutate',
+                                             approval_note='What this step does on the page.')]},
                         {'tool_calls': [call('4', 'browser_read')]},
                         {'tool_calls': [call('5', 'browser_read')]},
                         # #657: the cart page the model read is the claim's evidence.
@@ -1624,7 +1626,8 @@ class LoopTests(unittest.TestCase):
         """#787: the direct route records the model's declared effect on each event of a browser call."""
         script = Script({'tool_calls': [call('1', 'browser_open', url=ORIGIN + '/checkout', effect='read')]},
                         {'tool_calls': [call('2', 'browser_find', text='카드번호')]},
-                        {'tool_calls': [call('3', 'browser_type', target='카드번호', text='4111111111111111', effect='mutate')]},
+                        {'tool_calls': [call('3', 'browser_type', target='카드번호', text='4111111111111111', effect='mutate',
+                                             approval_note='What this step does on the page.')]},
                         {'content': '결제 단계는 승인이 필요합니다.'})
         caps = self.caps(script, FakeDriver(), browser_approvals=Approvals())
         run_agent(caps.adapter, CFG, '', [{'role': 'user', 'content': '결제해줘'}], '', caps, self.record)
@@ -1638,12 +1641,16 @@ class LoopTests(unittest.TestCase):
     def test_the_same_step_on_the_same_page_is_refused_and_on_a_changed_page_runs(self):
         """#657: a browser repeat is keyed on (action, target, input, page digest), not on the memo."""
         script = Script({'tool_calls': [call('1', 'browser_open', url=ORIGIN + '/account', effect='navigate')]},
-                        {'tool_calls': [call('2', 'browser_click', target='저장', effect='mutate')]},
+                        {'tool_calls': [call('2', 'browser_click', target='저장', effect='mutate',
+                                             approval_note='What this step does on the page.')]},
                         # Nothing on the page changed: the same click met its observation already.
-                        {'tool_calls': [call('3', 'browser_click', target='저장', effect='mutate')]},
-                        {'tool_calls': [call('4', 'browser_type', target='이름', text='김철수', effect='mutate')]},
+                        {'tool_calls': [call('3', 'browser_click', target='저장', effect='mutate',
+                                             approval_note='What this step does on the page.')]},
+                        {'tool_calls': [call('4', 'browser_type', target='이름', text='김철수', effect='mutate',
+                                             approval_note='What this step does on the page.')]},
                         # The page now differs (the field's value): the same target is a new step.
-                        {'tool_calls': [call('5', 'browser_click', target='저장', effect='mutate')]},
+                        {'tool_calls': [call('5', 'browser_click', target='저장', effect='mutate',
+                                             approval_note='What this step does on the page.')]},
                         {'tool_calls': [call('6', 'finish', status='done', evidence_refs=['5'], summary='저장했습니다.')]})
         driver = FakeDriver()
         caps = self.caps(script, driver, judgments=judgments(True))
@@ -1661,7 +1668,8 @@ class LoopTests(unittest.TestCase):
 
     def test_a_refused_payment_step_is_a_typed_failure_the_owner_can_read(self):
         script = Script({'tool_calls': [call('1', 'browser_open', url=ORIGIN + '/checkout', effect='navigate')]},
-                        {'tool_calls': [call('2', 'browser_type', target='카드번호', text='4111111111111111', effect='mutate')]},
+                        {'tool_calls': [call('2', 'browser_type', target='카드번호', text='4111111111111111', effect='mutate',
+                                             approval_note='What this step does on the page.')]},
                         {'content': '결제 단계는 승인이 필요합니다.'})
         driver = FakeDriver()
         approvals = Approvals()
@@ -1678,8 +1686,10 @@ class LoopTests(unittest.TestCase):
     def test_browser_type_text_is_never_recorded(self):
         card = '4111111111111111'
         script = Script({'tool_calls': [call('1', 'browser_open', url=ORIGIN + '/checkout', effect='navigate')]},
-                        {'tool_calls': [call('2', 'browser_type', target='카드번호', text=card, effect='mutate'),
-                                        call('3', 'browser_type', target='받는 사람', text='홍길동 010-1234-5678', effect='mutate')]},
+                        {'tool_calls': [call('2', 'browser_type', target='카드번호', text=card, effect='mutate',
+                                             approval_note='What this step does on the page.'),
+                                        call('3', 'browser_type', target='받는 사람', text='홍길동 010-1234-5678', effect='mutate',
+                                             approval_note='What this step does on the page.')]},
                         {'content': '끝'})
         caps = self.caps(script, FakeDriver())
         run_agent(caps.adapter, CFG, '', [{'role': 'user', 'content': '입력해줘'}], '', caps, self.record)
@@ -1844,7 +1854,8 @@ class ServiceTests(unittest.TestCase):
 
     def payment_script(self):
         return Script({'tool_calls': [call('1', 'browser_open', url=ORIGIN + '/checkout', effect='navigate')]},
-                      {'tool_calls': [call('2', 'browser_type', target='카드번호', text='4111111111111111', effect='mutate')]},
+                      {'tool_calls': [call('2', 'browser_type', target='카드번호', text='4111111111111111', effect='mutate',
+                                             approval_note='What this step does on the page.')]},
                       {'content': '카드번호를 입력했습니다.'})
 
     def refused_work(self):
@@ -1893,8 +1904,10 @@ class ServiceTests(unittest.TestCase):
         self.assertNotIn(pending['token'], flat(self.service.browser_status()), 'the token never reaches a read model')
         # The re-run consumes the approval at execution and the step runs; a further guarded step is refused again.
         self.scripts = [Script({'tool_calls': [call('1', 'browser_open', url=ORIGIN + '/checkout', effect='navigate')]},
-                               {'tool_calls': [call('2', 'browser_type', target='카드번호', text='4111111111111111', effect='mutate')]},
-                               {'tool_calls': [call('3', 'browser_click', target='결제하기', effect='navigate')]},
+                               {'tool_calls': [call('2', 'browser_type', target='카드번호', text='4111111111111111', effect='mutate',
+                                             approval_note='What this step does on the page.')]},
+                               {'tool_calls': [call('3', 'browser_click', target='결제하기', effect='navigate',
+                                             approval_note='What this step does on the page.')]},
                                {'content': '카드번호를 입력했지만 결제 버튼은 승인이 필요합니다.'})]
         self.assertTrue(self.service.run_one())
         typed = [entry for entry in self.driver_log if entry[0] == 'type']
@@ -1937,7 +1950,8 @@ class ServiceTests(unittest.TestCase):
         job_id = self.refused_work()
         self.service.browser_step_decision({'work_id': job_id, 'decision': 'approve', 'digest': self.service._browser_request(job_id)['offer_digest']})
         self.scripts = [Script({'tool_calls': [call('1', 'browser_open', url=ORIGIN + '/checkout', effect='navigate')]},
-                               {'tool_calls': [call('2', 'browser_type', target='카드번호', text='5555555555554444', effect='mutate')]},
+                               {'tool_calls': [call('2', 'browser_type', target='카드번호', text='5555555555554444', effect='mutate',
+                                             approval_note='What this step does on the page.')]},
                                {'content': '다른 카드를 입력하려 했습니다.'})]
         self.assertTrue(self.service.run_one())
         self.assertEqual([e for e in self.driver_log if e[0] == 'type'], [], 'the approval did not cover different text')
@@ -2287,13 +2301,13 @@ class ObservedStepTests(unittest.TestCase):
                         return {'navigated': False, 'posted': posted}
                 browser, driver = session(Reporting())
                 browser.open({'url': ORIGIN + '/product', 'effect': 'read'})
-                result = browser.click({'target': '내 계정', 'effect': 'navigate'})
+                result = browser.click({'target': '내 계정', 'effect': 'navigate', 'approval_note': 'What this step does on the page.'})
                 self.assertEqual(result['observed_step'], {'posted': posted, 'approved': False})
 
     def test_no_report_means_no_observation(self):
         browser, driver = session()
         browser.open({'url': ORIGIN + '/product', 'effect': 'read'})
-        self.assertNotIn('observed_step', browser.click({'target': '내 계정', 'effect': 'navigate'}))
+        self.assertNotIn('observed_step', browser.click({'target': '내 계정', 'effect': 'navigate', 'approval_note': 'What this step does on the page.'}))
 
     def test_a_step_that_timed_out_carries_what_the_worker_observed(self):
         # #1496 (live, Work 3cc7b7e4): a navigation click timed out; the worker still knew whether it posted.
@@ -2308,7 +2322,7 @@ class ObservedStepTests(unittest.TestCase):
                 browser, _driver = session(TimingOut())
                 browser.open({'url': ORIGIN + '/product', 'effect': 'read'})
                 with self.assertRaises(ToolError) as caught:
-                    browser.click({'target': '내 계정', 'effect': 'navigate'})
+                    browser.click({'target': '내 계정', 'effect': 'navigate', 'approval_note': 'What this step does on the page.'})
                 self.assertEqual(caught.exception.code, 'browser_timeout')
                 expected = None if posted is None else {'posted': posted, 'approved': False}
                 self.assertEqual(getattr(caught.exception, 'observed_step', None), expected)
@@ -2327,7 +2341,7 @@ class ObservedStepTests(unittest.TestCase):
                 browser, _driver = session(Refused())
                 browser.open({'url': ORIGIN + '/product', 'effect': 'read'})
                 with self.assertRaises(ToolError) as caught:
-                    browser.click({'target': '내 계정', 'effect': 'navigate'})
+                    browser.click({'target': '내 계정', 'effect': 'navigate', 'approval_note': 'What this step does on the page.'})
                 self.assertEqual(caught.exception.code, code)
                 expected = None if posted is None else {'posted': posted, 'approved': False}
                 self.assertEqual(getattr(caught.exception, 'observed_step', None), expected)

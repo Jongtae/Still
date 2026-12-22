@@ -349,7 +349,7 @@ class Bundles(_LinesCase):
         browser=bs.BrowserSession(lambda:driver,work_id=job['id'],approvals=self.service.browser_approvals_for(job))
         self.addCleanup(browser.close)
         browser.open({'url':ORIGIN+'/edit','effect':'navigate'})
-        args={'target':'Note','text':'Reviewed value','effect':'mutate'}
+        args={'target':'Note','text':'Reviewed value','effect':'mutate','approval_note':'Fills in the note.'}
         with patch.object(self.service.decision_judge,'connector_effect',return_value='irreversible'):
             with self.assertRaises(ToolError) as raised:browser.type(args)
             self.assertEqual(raised.exception.code,'approval_required')

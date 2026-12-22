@@ -64,14 +64,14 @@ class TestLinkNavigation(scheduled._Runs):
     def refused(self, name, effect='read', judged='irreversible'):
         with mock.patch.object(self.service.decision_judge, 'connector_effect', return_value=judged) as judge:
             with pytest.raises(ToolError) as refusal:
-                self.caps.execute('browser_click', {'target': self.number(name), 'effect': effect})
+                self.caps.execute('browser_click', {'target': self.number(name), 'effect': effect, 'approval_note': 'What this step does on the page.'})
         assert refusal.value.ran is False
         assert self.presses() == [] and self.gotos() == [ORIGIN + '/read']
         return refusal.value, judge
 
     def test_plain_link_navigates_unjudged_like_browser_open(self):
         with mock.patch.object(self.service.decision_judge, 'connector_effect', side_effect=NOT_JUDGED):
-            page = self.caps.execute('browser_click', {'target': self.number('Notices'), 'effect': 'read'})
+            page = self.caps.execute('browser_click', {'target': self.number('Notices'), 'effect': 'read', 'approval_note': 'What this step does on the page.'})
         assert page['title'] == 'Notices' and page['navigated'] is True and page['link_opened'] is True
         assert 'Hours change on Monday.' in page['text']
         # Opened at its address; the page's element was never pressed, no ticket and no approval.
@@ -118,14 +118,14 @@ class TestLinkNavigation(scheduled._Runs):
     def test_commit_link_keeps_the_payment_floor(self):
         with mock.patch.object(self.service.decision_judge, 'connector_effect', side_effect=NOT_JUDGED):
             with pytest.raises(ToolError) as refusal:
-                self.caps.execute('browser_click', {'target': self.number('결제'), 'effect': 'navigate'})
+                self.caps.execute('browser_click', {'target': self.number('결제'), 'effect': 'navigate', 'approval_note': 'What this step does on the page.'})
         assert refusal.value.ran is False
         assert self.presses() == [] and self.gotos() == [ORIGIN + '/read']
 
     def test_followed_link_keeps_browser_open_destination_checks(self):
         with mock.patch.object(self.service.decision_judge, 'connector_effect', side_effect=NOT_JUDGED):
             with pytest.raises(ToolError) as refusal:
-                self.caps.execute('browser_click', {'target': self.number('Local notices'), 'effect': 'navigate'})
+                self.caps.execute('browser_click', {'target': self.number('Local notices'), 'effect': 'navigate', 'approval_note': 'What this step does on the page.'})
         assert refusal.value.code == 'blocked_destination'
         assert self.presses() == [] and self.gotos() == [ORIGIN + '/read']
 
@@ -154,7 +154,7 @@ def test_owner_work_without_outside_content_presses_the_link(tmp_path):
     assert store.outside_content_sources(job['id']) == []
     number = next(row['n'] for row in session.last['elements'] if row['name'] == 'Notices')
     with mock.patch.object(service.decision_judge, 'connector_effect', side_effect=NOT_JUDGED):
-        page = session.click({'target': str(number), 'effect': 'read'})
+        page = session.click({'target': str(number), 'effect': 'read', 'approval_note': 'What this step does on the page.'})
     # Nothing narrows this Work's presses: the link is pressed as before.
     assert page['title'] == 'Notices'
     assert [row[0] for row in driver.log if row[0] in ('click', 'goto')] == ['goto', 'click', 'goto']

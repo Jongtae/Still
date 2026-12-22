@@ -819,7 +819,7 @@ class BrowserThroughTheBridge(_BridgeHarness):
         replies = self.wire(LIST,
                             _call(3, 'browser_open', url=ORIGIN + '/product', effect='navigate'),
                             _call(4, 'browser_find', text='12,900'),
-                            _call(5, 'browser_click', target='장바구니', effect='mutate'),
+                            _call(5, 'browser_click', target='장바구니', effect='mutate', approval_note='이 단계가 하는 일'),
                             _call(6, 'browser_read'), before=saved_value)
         args = self.server['args']
         self.assertIn('--profile=trusted-local', args)
@@ -841,7 +841,7 @@ class BrowserThroughTheBridge(_BridgeHarness):
             'work_id': self.job, 'decision': 'approve', 'digest': offered['offer_digest']}),
             {'approved': True, 'resumed': True, 'work_id': self.job})
         resumed = self.rerun(_call(3, 'browser_open', url=ORIGIN + '/product', effect='navigate'),
-                             _call(5, 'browser_click', target='장바구니', effect='mutate'),
+                             _call(5, 'browser_click', target='장바구니', effect='mutate', approval_note='이 단계가 하는 일'),
                              _call(6, 'browser_read'))
         cart = _value(resumed[5])
         self.assertEqual(cart['title'], '장바구니')
@@ -865,7 +865,7 @@ class BrowserThroughTheBridge(_BridgeHarness):
         self.service.decision_judge.connector_effect = mock.Mock(return_value='reversible')
         replies = self.wire(_call(2, 'browser_open', url=ORIGIN + '/product', effect='navigate'),
                   _call(3, 'browser_find', text='12,900'),
-                  _call(4, 'browser_click', target='장바구니', effect='mutate'),
+                  _call(4, 'browser_click', target='장바구니', effect='mutate', approval_note='이 단계가 하는 일'),
                   _call(5, 'browser_open', url=ORIGIN + '/checkout', effect='payment'))
         self.assertEqual(replies[4]['result']['structuredContent']['code'], 'approval_required')
         self.assertEqual(self.drivers[0].posts, [])
@@ -886,7 +886,7 @@ class BrowserThroughTheBridge(_BridgeHarness):
 
     def test_the_payment_guard_holds_whatever_the_label_and_the_web_approval_resumes_once(self):
         replies = self.wire(_call(2, 'browser_open', url=ORIGIN + '/checkout', effect='navigate'),
-                            _call(3, 'browser_type', target='카드번호', text=CARD, effect='navigate'))
+                            _call(3, 'browser_type', target='카드번호', text=CARD, effect='navigate', approval_note='이 단계가 하는 일'))
         refused = replies[3]['result']
         self.assertTrue(refused['isError'])
         self.assertEqual(refused['structuredContent']['code'], 'approval_required')
@@ -900,8 +900,8 @@ class BrowserThroughTheBridge(_BridgeHarness):
         decision = self.service.browser_step_decision({'work_id': self.job, 'decision': 'approve', 'digest': self.service._browser_request(self.job)['offer_digest']})
         self.assertEqual(decision, {'approved': True, 'resumed': True, 'work_id': self.job})
         replies = self.rerun(_call(2, 'browser_open', url=ORIGIN + '/checkout', effect='navigate'),
-                             _call(3, 'browser_type', target='카드번호', text=CARD, effect='mutate'),
-                             _call(4, 'browser_click', target='결제하기', effect='navigate'))
+                             _call(3, 'browser_type', target='카드번호', text=CARD, effect='mutate', approval_note='이 단계가 하는 일'),
+                             _call(4, 'browser_click', target='결제하기', effect='navigate', approval_note='이 단계가 하는 일'))
         self.assertNotIn('isError', replies[3]['result'])
         self.assertEqual(len([entry for entry in self.driver_log if entry[0] == 'type']), 1, 'the approved step ran once')
         self.assertEqual(replies[4]['result']['structuredContent']['code'], 'approval_required', 'the submit asks again')
@@ -912,7 +912,7 @@ class BrowserThroughTheBridge(_BridgeHarness):
 
     def test_the_telegram_buttons_bind_the_cli_step(self):
         self.wire(_call(2, 'browser_open', url=ORIGIN + '/checkout', effect='navigate'),
-                  _call(3, 'browser_type', target='카드번호', text=CARD, effect='mutate'), telegram=True)
+                  _call(3, 'browser_type', target='카드번호', text=CARD, effect='mutate', approval_note='이 단계가 하는 일'), telegram=True)
         self.assertTrue(self.service.deliver_notification())
         notification_id = self.store.notification_of(self.job, 'browser_approval_needed')['id']
         row = self.store.notification(notification_id)
@@ -934,9 +934,9 @@ class BrowserThroughTheBridge(_BridgeHarness):
         replies = self.wire(_call(2, 'browser_open', url='http://127.0.0.1:8765/api/state', effect='read'),
                             _call(3, 'browser_open', url='http://localhost/', effect='read'),
                             _call(4, 'browser_open', url=ORIGIN + '/product', effect='navigate'),
-                            _call(5, 'browser_type', target='검색어', text='세제', effect='mutate'),
-                            _call(6, 'browser_type', target='검색어', text='세제', effect='mutate'),
-                            _call(7, 'browser_type', target='검색어', text='세제', effect='mutate'))
+                            _call(5, 'browser_type', target='검색어', text='세제', effect='mutate', approval_note='이 단계가 하는 일'),
+                            _call(6, 'browser_type', target='검색어', text='세제', effect='mutate', approval_note='이 단계가 하는 일'),
+                            _call(7, 'browser_type', target='검색어', text='세제', effect='mutate', approval_note='이 단계가 하는 일'))
         for ident in (2, 3):
             self.assertEqual(replies[ident]['result']['structuredContent']['code'], 'blocked_destination', ident)
         self.assertEqual([entry for entry in self.driver_log if entry[0] == 'goto' and 'fixture' not in entry[1]], [],
@@ -1114,7 +1114,7 @@ class RealWorkerThroughTheBridge(_BridgeHarness):
             original(session, *args, **{**kwargs, 'allowed_origins_for_tests': (self.fixture,)})
         with mock.patch.object(bs.BrowserSession, '__init__', allow_fixture):
             replies = self.wire(_call(2, 'browser_open', url=origin + '/product', effect='navigate'),
-                                _call(3, 'browser_click', target='장바구니', effect='mutate'))
+                                _call(3, 'browser_click', target='장바구니', effect='mutate', approval_note='이 단계가 하는 일'))
             self.assertEqual(replies[3]['result']['structuredContent']['code'], 'approval_required')
             self.assertEqual(self.site.posts, [], 'a reversible cart POST still needs exact approval')
             offered = self.service._browser_request(self.job)
@@ -1122,10 +1122,10 @@ class RealWorkerThroughTheBridge(_BridgeHarness):
                 'work_id': self.job, 'decision': 'approve', 'digest': offered['offer_digest']}),
                 {'approved': True, 'resumed': True, 'work_id': self.job})
             resumed = self.rerun(_call(2, 'browser_open', url=origin + '/product', effect='navigate'),
-                                _call(3, 'browser_click', target='장바구니', effect='mutate'),
+                                _call(3, 'browser_click', target='장바구니', effect='mutate', approval_note='이 단계가 하는 일'),
                                 _call(4, 'browser_open', url=origin + '/account', effect='read'),
                                 _call(5, 'browser_open', url=origin + '/checkout', effect='navigate'),
-                                _call(6, 'browser_type', target='카드번호', text=CARD, effect='navigate'))
+                                _call(6, 'browser_type', target='카드번호', text=CARD, effect='navigate', approval_note='이 단계가 하는 일'))
         self.assertIn('세탁세제 3L', _value(replies[2])['text'])
         cart = _value(resumed[3])
         self.assertEqual(cart['title'], '장바구니')

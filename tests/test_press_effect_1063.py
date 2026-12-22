@@ -53,7 +53,7 @@ def presses(driver):
 def test_press_is_judged_with_its_target_kind(work):
     service, job, driver, caps, number = work
     with mock.patch.object(service.decision_judge, 'connector_effect', return_value='read') as judge:
-        caps.execute('browser_click', {'target': number('More actions'), 'effect': 'read'})
+        caps.execute('browser_click', {'target': number('More actions'), 'effect': 'read', 'approval_note': 'What this step does on the page.'})
     judge.assert_called_once()
     assert judge.call_args.args[0] == 'browser_click @ ' + ORIGIN
     # Role then name, from Still's own snapshot; the owner's request never reaches the judgment.
@@ -69,7 +69,7 @@ def test_press_not_judged_read_or_reversible_still_waits_for_the_owner(work, jud
     service, job, driver, caps, number = work
     with mock.patch.object(service.decision_judge, 'connector_effect', return_value=judged):
         with pytest.raises(ToolError) as refusal:
-            caps.execute('browser_click', {'target': number('Post'), 'effect': 'read'})
+            caps.execute('browser_click', {'target': number('Post'), 'effect': 'read', 'approval_note': 'What this step does on the page.'})
     assert refusal.value.code == 'approval_required' and refusal.value.ran is False
     assert presses(driver) == [] and driver.posts == []
     assert service._browser_request(job['id'])['state'] == 'requested'
@@ -79,7 +79,7 @@ def test_owner_request_covers_a_reversible_press_after_outside_content(work):
     # #1065 (owner decision 2026-11-21): the owner's typed request covers a reversible press.
     service, job, driver, caps, number = work
     with mock.patch.object(service.decision_judge, 'connector_effect', return_value='reversible'):
-        caps.execute('browser_click', {'target': number('More actions'), 'effect': 'mutate'})
+        caps.execute('browser_click', {'target': number('More actions'), 'effect': 'mutate', 'approval_note': 'What this step does on the page.'})
     assert len(presses(driver)) == 1
     assert service._browser_request(job['id']) is None
     with service.store.db() as db:
@@ -92,7 +92,7 @@ def test_payment_press_still_refused_in_an_owner_work(work):
     service, job, driver, caps, number = work
     with mock.patch.object(service.decision_judge, 'connector_effect', return_value='payment'):
         with pytest.raises(ToolError) as refusal:
-            caps.execute('browser_click', {'target': number('More actions'), 'effect': 'read'})
+            caps.execute('browser_click', {'target': number('More actions'), 'effect': 'read', 'approval_note': 'What this step does on the page.'})
     assert refusal.value.ran is False and presses(driver) == []
 
 
@@ -112,7 +112,7 @@ def test_dialog_press_reaches_owner_request_judgment_on_a_long_page(work):
          mock.patch.object(service.decision_judge, 'connector_effect', return_value=None), \
          mock.patch.object(service.decision_judge, 'press_requested',
                            return_value=SimpleNamespace(outcome=ch.JUDGMENT_YES)) as judge:
-        caps.execute('browser_click', {'target': target, 'effect': 'mutate'})
+        caps.execute('browser_click', {'target': target, 'effect': 'mutate', 'approval_note': 'What this step does on the page.'})
     judge.assert_called_once()
     values = judge.call_args.kwargs['values']
     assert len(values) <= PRESS_REQUESTED_VALUES_LIMIT
@@ -169,5 +169,5 @@ class TestScheduledRunStillAsks(scheduled._Runs):
         target = str(next(row['n'] for row in page['elements'] if row['name'] == 'More actions'))
         with mock.patch.object(self.service.decision_judge, 'connector_effect', return_value='reversible'):
             with pytest.raises(ToolError) as refusal:
-                caps.execute('browser_click', {'target': target, 'effect': 'mutate'})
+                caps.execute('browser_click', {'target': target, 'effect': 'mutate', 'approval_note': 'What this step does on the page.'})
         assert refusal.value.ran is False and presses(driver) == []

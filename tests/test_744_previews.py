@@ -49,7 +49,7 @@ def browser(service, name='Buy now', parameters=PARAMETERS):
 
 def request_click(service, work, session):
     with pytest.raises(ToolError) as error:
-        session.click({'target': '1', 'effect': 'payment'})
+        session.click({'target': '1', 'effect': 'payment', 'approval_note': 'What this step does on the page.'})
     assert error.value.code == 'approval_required'
     with service.store.db() as db:
         db.execute("UPDATE jobs SET status='failed' WHERE id=?", (work,))
@@ -64,7 +64,7 @@ def test_browser_preview_keeps_destination_and_parameters(service):
     assert DESTINATION in preview and PARAMETERS in preview
     assert FORM_DESTINATION in preview
     summary, exact = service.browser_step_prompt_html(work).split('<blockquote expandable>')
-    assert summary.startswith("'Buy now $700'")
+    assert summary.startswith('What this step does on the page.') and '“Buy now $700”' in summary
     assert DESTINATION not in summary and FORM_DESTINATION not in summary
     assert PARAMETERS in exact and DESTINATION in exact and FORM_DESTINATION in exact
     pending = next(row for row in service.browser_status()['pending_steps'] if row['work_id'] == work)
@@ -118,7 +118,7 @@ def test_browser_exact_approval_is_consumed_once(service):
     assert service.browser_step_decision({'work_id': work, 'decision': 'approve', 'digest': row['offer_digest']})['approved']
     # The fake page doesn't navigate, so the same exact press can be attempted twice.
     driver.click = lambda *a, **k: {'navigated': False}
-    session.click({'target': '1', 'effect': 'payment'})
+    session.click({'target': '1', 'effect': 'payment', 'approval_note': 'What this step does on the page.'})
     assert service._browser_request(work) is None
     request_click(service, work, session)
 
