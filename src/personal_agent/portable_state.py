@@ -17,7 +17,12 @@ from .manifests import validate
 FORMAT = "agentos-owner-state-v1"
 ROOT = "agentos-owner-state"
 DB_RELATIVE = "private/quickstart.db"
-_RESET_CONFIG = ("telegram", "telegram_status", "model", "model_test", "model_draft_test", "subscription_engine", "tool_run", "file_roots", "file_workspace", "file_workspace_document_jobs", "capability_registry", "connector_contract_state", "connector_pending_work", "a2a_peers", CHROME_HISTORY_GRANTS_KEY)
+#: Runtime-bound rows a portable copy never carries. Each messenger's pairing (#2139: iMessage has no
+#: token, so its pairing row alone made a restored copy look paired) and the retired copies of settings
+#: drafts (confirmation material) and selected Drive files.
+_RESET_CONFIG = ("telegram", "telegram_status", "imessage", "imessage_status", "slack", "slack_status",
+                 "mattermost", "mattermost_status", "terminal", "terminal_status",
+                 "retired_family_657", "retired_drive_739", "model", "model_test", "model_draft_test", "subscription_engine", "tool_run", "file_roots", "file_workspace", "file_workspace_document_jobs", "capability_registry", "connector_contract_state", "connector_pending_work", "a2a_peers", CHROME_HISTORY_GRANTS_KEY)
 
 def _sha256(path):
     digest = hashlib.sha256()
