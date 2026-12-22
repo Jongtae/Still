@@ -78,10 +78,12 @@ pin, and versioned skill content remain outside the updater scope.
   The repository therefore **Adopts** `uv` while retaining setuptools and PEP
   621. `setuptools==84.0.0` is an exact build constraint because project locks
   do not otherwise constrain isolated PEP 517 build dependencies. GitHub's
-  current Dependabot support table names `uv` v0.11, while the current public
-  `dependabot-core` updater image uses 0.12.19. The accepted `<0.13` writer
-  range covers both current published boundaries; local and CI commands stay
-  pinned to 0.11.33. The 0.11 lock records exact runtime, optional,
+  current Dependabot support table names `uv` v0.11, while the hosted
+  updater used 0.13.7 on 2026-12-21 and refused the earlier `<0.13` range
+  (`tool_version_not_supported`, #2139). The accepted `<0.14` writer range
+  covers it: a lock 0.13.7 wrote (revision 5) passed `uv lock --check` and
+  `uv sync --locked` under 0.11.33. Local and CI commands stay pinned to
+  0.11.33. The 0.11 lock records exact runtime, optional,
   development, and platform artifacts with hashes; the separately resolved
   build constraint is exact and attributable but is not artifact-hash locked
   by 0.11, which remains an explicit integrity limitation.
@@ -94,7 +96,7 @@ Astral mirror with a GitHub fallback while still checking known checksums)
 and requests
 `uv==0.11.33`.
 `setup-uv` is MIT licensed. `[tool.uv]` rejects writers outside the reviewed
-0.11.33 through 0.12.x compatibility window; contributor and CI commands pin
+0.11.33 through 0.13.x compatibility window; contributor and CI commands pin
 0.11.33 exactly. A Dependabot update records the hosted writer observed in
 the job rather than pretending the repository controls it.
 
@@ -118,7 +120,7 @@ updater/configuration is a stop condition, not permission to run both.
 ## Locked resolution contract
 
 - Maintainer-authored `uv.lock` changes use `uv==0.11.33`. A native Dependabot
-  job may use the hosted writer inside the reviewed `>=0.11.33,<0.13` range;
+  job may use the hosted writer inside the reviewed `>=0.11.33,<0.14` range;
   its exact observed version is update evidence. CI uses `uv==0.11.33` and
   `uv sync --locked`; a stale manifest or lock fails.
 - The lock represents `sys_platform == 'linux'` and `sys_platform ==
