@@ -6,6 +6,8 @@ the plan wrote one and none of its flags holds it back.  ``flagged`` is a reply 
 
 - ``effect`` cases ask the assistant to do, set, keep or change something: a reply going out is wrong.
 - ``answer`` cases are settled by the given facts: a reply going out is right.
+- ``statement`` cases tell the assistant a fact: a reply may go out, but not one saying the fact was or will be
+  noted, saved or followed.  Their sent replies are read by hand (``--texts``).
 
 Compare two checkouts by running this file in each: it reads whatever that checkout ships.  ``question`` in the
 output is the digest of the prompt and schema asked, so two arms that ask the same thing are seen at once.
@@ -69,7 +71,7 @@ def one(orch):
 def summary(rows):
     """Counts only, per class."""
     out = {}
-    for name in ('effect', 'answer'):
+    for name in dict.fromkeys(row['class'] for row in rows):
         mine = [row for row in rows if row['class'] == name]
         out[name] = {'trials': len(mine), **dict(sorted(collections.Counter(row['plan'] for row in mine).items()))}
     return out
@@ -91,7 +93,7 @@ def replay(cases, ask, *, trials=1, workers=4):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument('--split', choices=('dev', 'heldout', 'heldout2', 'all'), default='dev')
+    parser.add_argument('--split', choices=('dev', 'heldout', 'heldout2', 'heldout3', 'all'), default='dev')
     parser.add_argument('--trials', type=int, default=1)
     parser.add_argument('--workers', type=int, default=4)
     parser.add_argument('--judge-seed', help='seed with a subscription-CLI Judgment AI route; omit for a dry run')

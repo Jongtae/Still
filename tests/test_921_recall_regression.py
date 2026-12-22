@@ -28,7 +28,7 @@ def tiny():
 
 def plan(reply='DIRECT',selector='',worker='codex'):
     return dict(worker=worker,model='',effort='',brief={'notes':'','lens':'','needs':''},reason='fixture',
-        reply=reply,recall_query=selector,account_change=False,owner_situation=False,technical_work=False,
+        reply=reply,needs_doing=False,reply_commits=False,recall_query=selector,account_change=False,owner_situation=False,technical_work=False,
         ask_location='',preview=None)
 
 
