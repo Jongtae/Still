@@ -13,6 +13,7 @@ from personal_agent.api_credentials import ApiCredentials
 from personal_agent.api_requests import save_slot, slots
 from personal_agent.browser_jar import MemoryKey
 from personal_agent.information_use import work_information_use
+from personal_agent.messages import msg
 from personal_agent.providers import ModelAdapter
 from personal_agent.quickstart_service import AgentService
 from personal_agent.quickstart_store import QuickStore
@@ -230,6 +231,30 @@ def test_unavailable_credential_key_masks_only_the_check_view(case):
     assert listing[row['id']]['check']['code'] == '[redacted]'
     assert set(listing[row['id']]['recurrence_labels'].values()) == {'[redacted]'}
     assert listing[regular['id']]['goal'] == regular['goal_text']
+
+
+def test_the_owners_ai_reads_whether_a_check_runs_from_the_schedule_listing(case):
+    """#2130: runs scheduled follow-ups only to find out whether a check ran; its record is in the listing."""
+    c = case
+    row = prepared(c)
+    c.preps.create(kind='prepare', goal='Ordinary preparation', due_at=c.clock[0] + 3600, timezone='UTC',
+                   recurrence=None, channel='web', created_from=c.owner, state=prep.STATE_SCHEDULED)
+
+    def listed():
+        return c.service.settings_orchestrator.read('owner', 'preparations')['settings']['preparations']['cancel']['value_label']
+
+    def text(runs, at, result):
+        return msg('settings_orchestrator.check_status', seconds=15, runs=runs, wakes=0, cap=checks.DAILY_WAKES,
+                   at=at, result=msg('checks.result_' + result))
+    assert text(0, msg('label.none'), 'none') in listed()
+    tick(c)
+    assert status(c, row)['last_result'] == 'quiet'
+    at = prep.local_text(status(c, row)['last_run_at'], 'UTC', c.service.home_zone())
+    # Only the row with a check carries a record.
+    assert 'Ordinary preparation' in listed() and listed().count(text(1, at, 'quiet')) == 1
+    assert listed().count(msg('settings_orchestrator.check_status').split('{', 1)[0]) == 1
+    c.preps.pause(row['id'])
+    assert msg('settings_orchestrator.check_paused') in listed()
 
 
 def test_hit_and_failure_provenance_distinguishes_allowed_from_contact(case, monkeypatch):

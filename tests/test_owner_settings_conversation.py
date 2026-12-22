@@ -1343,6 +1343,34 @@ class PreparationManagementConversation(_Case):
         self.assertEqual([row['terminal'] for row in audit], ['drafted', 'superseded'])
         self.assertEqual(audit[-1]['error_class'], 'stale')
 
+    def test_a_sweep_over_many_waiting_drafts_reads_each_category_once(self):
+        """#2130: the staleness sweep grew with the waiting drafts; each one rebuilt the whole snapshot."""
+        def report(goal):
+            return self.service.preparations.create(kind='prepare', goal=goal, due_at=self.clock[0] + 3600, timezone='Asia/Seoul',
+                                                     recurrence='daily', channel='web', created_from=None, state=prep.STATE_SCHEDULED)
+        rows = [report(f'Example report {number}') for number in range(4)]
+        drafts = [self.settings.propose('owner', 'http', 'preparations', 'cancel', row['id']) for row in rows]
+        zone = self.settings.propose('owner', 'http', 'current_context', 'timezone', 'Europe/Paris')
+        gone, kept = drafts[0], drafts[1]
+        self.service.preparations.cancel(rows[0]['id'])
+        real, seen = self.settings._snapshot, []
+
+        def snapshot(category):
+            seen.append(category)
+            return real(category)
+        with mock.patch.object(self.settings, '_snapshot', side_effect=snapshot):
+            offered = {row['id'] for row in self.settings.pending_drafts()}
+        self.assertEqual(sorted(seen), ['current_context', 'preparations'])
+        self.assertEqual(offered, {draft['draft_id'] for draft in drafts[1:]} | {zone['draft_id']})
+        self.assertNotIn(gone['draft_id'], offered)
+        # The next sweep and an apply read the state of their own moment.
+        self.service.preparations.cancel(rows[1]['id'])
+        self.assertNotIn(kept['draft_id'], {row['id'] for row in self.settings.pending_drafts()})
+        self.service.set_current_context({'timezone': 'America/New_York'})
+        with self.assertRaises(SettingsError):
+            self.settings.confirm('owner', 'http', zone['draft_id'], zone['digest'])
+        self.assertEqual(self.context()['timezone'], 'America/New_York')
+
     def test_pending_read_checks_normalized_changes_and_explicit_stale_without_reviving_terminals(self):
         draft = self.settings.propose('owner', 'http', 'current_context', 'enabled', 'on')
         with mock.patch.object(self.settings, '_normalized', return_value=('off', {})):

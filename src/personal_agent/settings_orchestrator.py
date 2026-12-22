@@ -754,6 +754,8 @@ class SettingsOrchestrator:
         if full and row.get('state') in prep.ACTIVE_STATES and row.get('kind') == prep.KIND_PREPARE:
             # #1262: whether its runs may pay, by the same rule the payment gate applies.
             label += ' ' + self.service.row_payment_text(row)
+        if full and brief and row.get('check_spec'):
+            label += ' ' + self._check_status_text(row, home_zone)
         if full and (row.get('root_id') or row.get('line_id')):
             from . import owner_roots
             with self.store.db() as db:
@@ -770,6 +772,21 @@ class SettingsOrchestrator:
                             earlier_name = owner_roots.label(db, earlier_root, redact=lambda value: redact_known_secrets(self.store, value))
                             label += ' ' + msg('owner_roots.display_revised', earlier=earlier_name or msg('preparations.root_unnamed_' + earlier_root['kind']))
         return label
+
+    def _check_status_text(self, row, home_zone):
+        """#2130: a condition check's recorded runs, so the owner's AI reads whether it runs instead of asking later."""
+        from . import condition_checks as checks
+        from .api_credentials import CredentialError
+        preparations = self.service.preparations
+        try:
+            view = checks.owner_view(self.store, row, preparations.budget_day(preparations.clock()), home_zone)
+        except CredentialError:
+            return ''
+        status = view['status']
+        text = msg('settings_orchestrator.check_status', seconds=view['every_seconds'], runs=status['runs'],
+                   wakes=status['wakes'], cap=view['daily_wakes'], at=status['last_run_local'] or msg('label.none'),
+                   result=msg('checks.result_' + (status['last_result'] or 'none')))
+        return text + (' ' + msg('settings_orchestrator.check_paused') if status['paused'] else '')
 
     def _preparation_named(self, value, allowed):
         """#1097: a reservation the owner names as its notice does, resolved to the one id it fits.
@@ -973,8 +990,12 @@ class SettingsOrchestrator:
         line = msg(_CATEGORY_LINE_IDS[category], details=' · '.join(parts))
         return msg(_CATEGORY_LINE_IDS[category] + '_effective', details=' · '.join(parts), effective=row['effective']) if row.get('effective') else line
 
-    def _normalized(self, category, setting, value, *, work_id=None):
-        """The canonical allowed value, or a fail-closed ``SettingsError`` (#814)."""
+    def _normalized(self, category, setting, value, *, work_id=None, snapshots=None):
+        """The canonical allowed value, or a fail-closed ``SettingsError`` (#814).
+
+        ``snapshots`` is one read-only sweep's category snapshots, so a sweep over many drafts reads each
+        category once (#2130); without it the current state is read.
+        """
         if not isinstance(category, str) or not isinstance(setting, str):
             raise SettingsError(UNKNOWN_SETTING_MESSAGE)
         if category == "connections" and setting not in ("disconnect", "connect_chat"):
@@ -1000,7 +1021,11 @@ class SettingsOrchestrator:
         if redact_known_secrets(self.store, value, public=public) != value:
             raise SettingsError(msg('api_input.public_only') if (category, setting) == ('api_connections', 'connect')
                                 else CREDENTIAL_VALUE_MESSAGE)
-        row = self._snapshot(category)
+        row = snapshots.get(category) if snapshots is not None else None
+        if row is None:
+            row = self._snapshot(category)
+            if snapshots is not None:
+                snapshots[category] = row
         if row.get("unavailable"):
             raise SettingsError(row["unavailable"])
         if category == 'standing_delegations':
@@ -2070,19 +2095,20 @@ class SettingsOrchestrator:
         return (row.get('category') != 'standing_delegations' or row.get('setting') not in STANDING_SCOPE_SETTINGS
                 or self._digest(row) == row.get('digest'))
 
-    def _current_before(self, row):
+    def _current_before(self, row, snapshots=None):
         """The target's ``before`` now when it still covers ``row``, else None; read-only (#675)."""
         if not self._current_standing_preview(row):
             raise ChoiceUnavailable(STALE_MESSAGE)
-        after, current = self._normalized(row["category"], row["setting"], row["after"], work_id=row.get('work_id'))
+        after, current = self._normalized(row["category"], row["setting"], row["after"], work_id=row.get('work_id'),
+                                          snapshots=snapshots)
         if after != row["after"]:
             return None
         before = self._before(row["category"], row["setting"], after, current)
         return before if self._before_covered(row, before) else None
 
-    def _check_current(self, row):
+    def _check_current(self, row, snapshots=None):
         """The same read-only binding check for admission and pending-card withdrawal (#675)."""
-        if self._current_before(row) is None:
+        if self._current_before(row, snapshots) is None:
             raise SettingsError(STALE_MESSAGE)
 
     def _supersede(self, row, reason):
@@ -2100,6 +2126,9 @@ class SettingsOrchestrator:
         confirmation would admit them (``_admit``), before anything is applied.
         """
         unavailable = set()
+        # #2130: this sweep applies nothing, so its drafts share one snapshot per category; a confirmation
+        # and an apply read the current state themselves.
+        snapshots = {}
         with self._confirming:
             if self.service is None or getattr(self, '_checking_stale', False):
                 return unavailable
@@ -2112,7 +2141,7 @@ class SettingsOrchestrator:
                             or 'setup_guard' in row):
                         continue
                     try:
-                        self._check_current(row)
+                        self._check_current(row, snapshots)
                     except ChoiceUnavailable:
                         # #1240: the target was read and no longer offers this value (its own option
                         # list, the same check an apply makes), so the change can no longer be made;

@@ -5123,6 +5123,18 @@
   "ja": "{label} は次から選んでください: {listed}。何も変更していません。",
   "zh": "{label}只能选择以下值之一：{listed}。未作任何更改。"
  },
+ "settings_orchestrator.check_status": {
+  "ko": "[조건 검사 기록: {seconds}초마다 · 오늘 검사 {runs}회, AI 깨움 {wakes}/{cap}회 · 마지막 검사 {at}, 결과 {result}]",
+  "en": "[Condition check record: every {seconds} seconds · {runs} checks and {wakes}/{cap} AI wakes today · last check {at}, result {result}]",
+  "ja": "[条件チェックの記録: {seconds}秒ごと · 今日のチェック {runs}回、AI起動 {wakes}/{cap}回 · 前回のチェック {at}、結果 {result}]",
+  "zh": "[条件检查记录：每 {seconds} 秒 · 今天检查 {runs} 次，唤醒 AI {wakes}/{cap} 次 · 上次检查 {at}，结果 {result}]"
+ },
+ "settings_orchestrator.check_paused": {
+  "ko": "[조건 검사가 지금 멈춰 있어요]",
+  "en": "[The condition check is paused now]",
+  "ja": "[条件チェックは現在停止中です]",
+  "zh": "[条件检查目前已暂停]"
+ },
  "settings_orchestrator.preparation_name_ambiguous": {
   "ko": "그 이름의 준비가 여럿이에요: {listed}. 어느 것인지 id로 고르거나 주인에게 물어보세요. 아무것도 바꾸지 않았어요.",
   "en": "Several preparations have that name: {listed}. Choose one by its id, or ask the owner which one. Nothing was changed.",
