@@ -7,7 +7,6 @@ through ``api_request``'s google-calendar slot (#432), which spends the
 
 from __future__ import annotations
 
-from contextlib import nullcontext
 from datetime import datetime, timedelta
 import hashlib
 import json
@@ -107,59 +106,37 @@ def _canonical(value: dict) -> str:
 class CalendarConnector:
     """Calendar read authority and recovery boundary."""
 
-    def __init__(self, store, provider: GoogleCalendar, *, registry: ConnectorRegistry | None = None, authority=None):
-        if registry is None and authority is None:
-            raise ValueError("connector registry or explicit authority callback is required")
+    def __init__(self, store, provider: GoogleCalendar, *, registry: ConnectorRegistry):
+        if not isinstance(registry, ConnectorRegistry):
+            raise ValueError("connector registry is required")
         self.store = store
         self.provider = provider
         self.registry = registry
-        self.authority = authority
         self.token_owner = lambda owner: owner
-        if self.registry is not None:
-            self.registry.register(CALENDAR_SPEC)
-            self.registry.register(CALENDAR_WRITE_SPEC)
+        self.registry.register(CALENDAR_SPEC)
+        self.registry.register(CALENDAR_WRITE_SPEC)
 
-    def _authorize(self, owner: str) -> tuple[tuple[str, str], ...] | None:
+    def _authorize(self, owner: str) -> str:
+        """The connected read grant's revision; the write grant is never this read's authority (#2139)."""
         _owner_key(owner)
         try:
-            if self.registry is not None:
-                self.registry.require_connected(self.token_owner(owner), CALENDAR_CONNECTOR_ID, (CALENDAR_READ_SCOPE,))
-                # Both records describe authority backed by this connector's
-                # one injected Google credential. Capture each currently
-                # connected revision so a provider 401 can revoke the shared
-                # credential lifecycle without revoking a later reconnect.
-                snapshot = []
-                for candidate in (CALENDAR_CONNECTOR_ID, CALENDAR_WRITE_CONNECTOR_ID):
-                    status = self.registry.status(self.token_owner(owner), candidate)
-                    if status.state is ConnectorState.CONNECTED:
-                        snapshot.append((candidate, status.connection_revision))
-                return tuple(snapshot)
-            elif not self.authority(owner, CALENDAR_READ_SCOPE):
-                raise CalendarError("scope-denied", recovery="reconnect")
+            return self.registry.require_connected(
+                self.token_owner(owner), CALENDAR_CONNECTOR_ID, (CALENDAR_READ_SCOPE,)).connection_revision
         except ConnectorContractError as error:
             reason = "scope-expired" if error.reason in {"reauth_required", "scope_mismatch"} else "scope-denied"
             raise CalendarError(reason, recovery="reconnect") from None
-        return None
 
-    def _mark_scope_expired(
-        self,
-        owner: str,
-        authority_snapshot: tuple[tuple[str, str], ...] | None,
-    ) -> None:
-        if self.registry is None or authority_snapshot is None:
-            return
-        for connector_id, expected_revision in authority_snapshot:
-            # Keep the same dispatch -> authority lock order used by provider
-            # operations and lifecycle transitions. This is reentrant for the
-            # query that observed a 401 and cannot deadlock a concurrent read.
-            with self.registry._dispatch_guard(self.token_owner(owner), (connector_id,)):
-                with self.registry._authority_guard():
-                    current = self.registry.status(self.token_owner(owner), connector_id)
-                    if (
-                        current.state is ConnectorState.CONNECTED
-                        and current.connection_revision == expected_revision
-                    ):
-                        self.registry.transition(self.token_owner(owner), connector_id, ConnectorState.REAUTH_REQUIRED)
+    def _mark_scope_expired(self, owner: str, expected_revision: str) -> None:
+        """Mark the read grant this read used as needing reconnection; a later reconnect is left alone."""
+        # Keep the same dispatch -> authority lock order used by provider
+        # operations and lifecycle transitions. This is reentrant for the
+        # query that observed a 401 and cannot deadlock a concurrent read.
+        with self.registry._dispatch_guard(self.token_owner(owner), (CALENDAR_CONNECTOR_ID,)):
+            with self.registry._authority_guard():
+                current = self.registry.status(self.token_owner(owner), CALENDAR_CONNECTOR_ID)
+                if current.state is ConnectorState.CONNECTED and current.connection_revision == expected_revision:
+                    self.registry.transition(self.token_owner(owner), CALENDAR_CONNECTOR_ID,
+                                             ConnectorState.REAUTH_REQUIRED)
 
     def _prepare_provider(self) -> None:
         """Let a credential-owning transport fetch its local key before a dispatch lock (#8).
@@ -198,34 +175,19 @@ class CalendarConnector:
         if isinstance(max_results, bool) or not isinstance(max_results, int) or not 1 <= max_results <= MAX_EVENTS:
             raise CalendarError("invalid-limit")
         self._prepare_provider()
-        if self.registry is not None:
-            dispatch_guard = self.registry._dispatch_guard(
-                self.token_owner(owner),
-                (CALENDAR_CONNECTOR_ID,),
-            )
-        else:
-            dispatch_guard = nullcontext()
-        with dispatch_guard:
-            if self.registry is not None:
-                with self.registry._authority_guard():
-                    authority_snapshot = self._authorize(owner)
-            else:
-                authority_snapshot = self._authorize(owner)
+        with self.registry._dispatch_guard(self.token_owner(owner), (CALENDAR_CONNECTOR_ID,)):
+            with self.registry._authority_guard():
+                expected_revision = self._authorize(owner)
             try:
                 events = self.provider.query(start, end, timezone, max_results)
             except GoogleCalendarError as error:
                 if error.reason == "scope-expired":
-                    self._mark_scope_expired(owner, authority_snapshot)
+                    self._mark_scope_expired(owner, expected_revision)
                 raise self._provider_error(error) from None
-            if self.registry is not None:
-                with self.registry._authority_guard():
-                    expected_revision = dict(authority_snapshot or ()).get(CALENDAR_CONNECTOR_ID)
-                    current = self.registry.status(self.token_owner(owner), CALENDAR_CONNECTOR_ID)
-                    if (expected_revision is None or current.state is not ConnectorState.CONNECTED or
-                            current.connection_revision != expected_revision):
-                        raise CalendarError("scope-denied", recovery="reconnect")
-            else:
-                self._authorize(owner)
+            with self.registry._authority_guard():
+                current = self.registry.status(self.token_owner(owner), CALENDAR_CONNECTOR_ID)
+                if current.state is not ConnectorState.CONNECTED or current.connection_revision != expected_revision:
+                    raise CalendarError("scope-denied", recovery="reconnect")
         skipped = list(getattr(self.provider, "skipped_calendars", ()) or ())
         incomplete = ("캘린더 목록을 읽지 못해 기본 캘린더만 확인했습니다." if getattr(self.provider, "calendar_list_failed", False)
                       else f"다음 캘린더는 읽지 못했습니다: {', '.join(skipped)}." if skipped else "")
