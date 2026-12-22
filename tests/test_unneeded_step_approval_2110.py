@@ -18,7 +18,7 @@ from personal_agent.orchestrator import Orchestration
 from personal_agent.self_set_writes import scoped_binding
 
 from test_decision_engine import fixture_confidence
-from test_orchestrator import FixtureDecisionEngine, GoalDecidesOutcome, Harness, OrchestrationUnit, decided, plan
+from test_orchestrator import FixtureDecisionEngine, Harness, decided, goal_step, plan, unit_catalogue
 from test_press_effect_1063 import presses, work  # noqa: F401  (the marked owner Work and its page)
 
 def held(work_id, source='browser_click'):
@@ -34,10 +34,10 @@ class UnneededStep2110(Harness):
 
         def before(tools):
             job = self.store.job(tools.capabilities.job_id)
-            GoalDecidesOutcome.step(tools, 'browser_read', 'succeeded', evidence={})
+            goal_step(tools, 'browser_read', 'succeeded', evidence={})
             self.service._request_browser_step(job, held(job['id'], source),
                                                'Press "Item one 6:00"', **({'declared_effect': declared} if declared else {}))
-            GoalDecidesOutcome.step(tools, 'browser_click', 'failed', code='approval_required', effect='none', ran=False,
+            goal_step(tools, 'browser_click', 'failed', code='approval_required', effect='none', ran=False,
                                     declared_effect='navigate')
             offered.update(self.service._browser_request(job['id']))
 
@@ -138,7 +138,7 @@ def test_the_direct_route_withdraws_only_after_a_judged_answer(work, outcome, ju
         return BinaryDecision(*((OUTCOME_DECIDED, True) if asked_goal == 'yes' else (OUTCOME_UNAVAILABLE, None)),
                               fixture_confidence())
     engine = FixtureDecisionEngine(structured=lambda *_: decided(plan('a', 'Answer.')), judge=judge)
-    orchestration = Orchestration(ConversationJudgments(engine), OrchestrationUnit.catalogue(None),
+    orchestration = Orchestration(ConversationJudgments(engine), unit_catalogue(),
                                   request='When is item one?', record=lambda *_: None)
     attempt = orchestration.first()
     result = SimpleNamespace(outcome=outcome, judgment=judgment, goal_judgment=judgment, report={}, reply_source='worker')

@@ -37,7 +37,7 @@ from test_memory_candidate_confirm import CHAT, GENERATION, KEY, OTHER, VALUE, T
 SECOND_KEY, SECOND_VALUE = 'profile.routine.commute', '지하철'
 
 
-class SaveDirectly(TelegramHarness):
+class _SaveCase(TelegramHarness):
     """The owner's own worker saves at once; no notice follows the reply (#955, #962); the undo is exact.
 
     The undo is the one ``memory_prompts.retract_saved`` that asking (``forget_record revert``) and the
@@ -73,6 +73,8 @@ class SaveDirectly(TelegramHarness):
         with self.store.db() as db:
             return [(row['content'], row['state']) for row in db.execute('SELECT content,state FROM memories ORDER BY created,id')]
 
+
+class SaveDirectly(_SaveCase):
     def test_calibrated_voice_saves_and_its_undo_brings_back_the_previous_one(self):
         from personal_agent.memory_service import VOICE_PREFERENCE_KEY
         previous = '짧게 말해 줘'

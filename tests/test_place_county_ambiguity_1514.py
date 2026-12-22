@@ -13,7 +13,7 @@ from personal_agent.quickstart_store import QuickStore
 from personal_agent.context_observations import ContextObservations
 from personal_agent.local_tools import PLACE_RESOLVER_REVISION
 
-from test_saved_place_geocode_1186 import SavedPlaceResolutionTests, place, tools_with
+from test_saved_place_geocode_1186 import _SavedPlaceCase, place, tools_with
 
 
 class CountyAmbiguityTests(unittest.TestCase):
@@ -42,7 +42,7 @@ class CountyAmbiguityTests(unittest.TestCase):
         self.assertEqual(forecasts, [(1.0, 1.0)])
 
 
-class OldKeptGeocodeTests(SavedPlaceResolutionTests):
+class OldKeptGeocodeTests(_SavedPlaceCase):
     def test_a_geocode_kept_by_the_old_rule_is_resolved_again_and_replaced(self):
         memory_id = self.resolve()['memory_id']
         with self.store.db() as db:

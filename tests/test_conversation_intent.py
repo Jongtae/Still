@@ -11,7 +11,6 @@ import itertools
 import tempfile
 import unittest
 
-from personal_agent.capabilities import CapabilityRegistry
 from personal_agent.conversation_handoff import (AUTHORITY_DEFAULT, AUTHORITY_OWNER, AUTHORITY_RULE,
                                                  CONSEQUENTIAL_INTENTS, INTENT_AMBIGUOUS,
                                                  INTENT_CALENDAR_CREATE,
@@ -24,6 +23,7 @@ from personal_agent.conversation_handoff import (AUTHORITY_DEFAULT, AUTHORITY_OW
                                                  ConversationJudgments, IntentClassifier)
 from personal_agent.providers import ModelAdapter
 from personal_agent.quickstart_service import AgentService
+from legacy_capability_registry import store_legacy_registry
 from personal_agent.quickstart_store import QuickStore
 from scripted_capability_need import capability_need_engine
 
@@ -386,7 +386,6 @@ class ServiceRoutingTests(unittest.TestCase):
             raise AssertionError('no model or Telegram call is expected here: ' + url)
 
         self.service = AgentService(self.store, ModelAdapter(transport), transport)
-        self.registry = CapabilityRegistry(self.store)
 
     def run_one(self, message, channel='web', chat_id=None):
         job = self.store.enqueue(message, f'intent-{next(self.keys)}', channel=channel, chat_id=chat_id)
@@ -408,7 +407,7 @@ class ServiceRoutingTests(unittest.TestCase):
 
     def test_the_explicit_settings_command_reads_and_drafts_no_retired_change(self):
         # #173: the command's free text is never re-read for a phrase; it reads.
-        self.registry.transition('google-drive-read', 'enabled', ('read',))
+        store_legacy_registry(self.store)
         before = self.store.config('capability_registry')
         self.assertIn('Telegram · 연결 안 됨', self.run_one('/settings Drive pause')['response'])
         self.assertIn('Telegram · 연결 안 됨', self.run_one('/settings')['response'])
@@ -419,7 +418,7 @@ class ServiceRoutingTests(unittest.TestCase):
     def test_former_rule_paraphrases_reach_the_worker_and_no_rule_answers(self):
         # No AI route is configured here, so the worker route fails with its own
         # setup reason: no rule ran a search, wrote a note or read the settings.
-        self.registry.transition('google-drive-read', 'enabled', ('read',))
+        store_legacy_registry(self.store)
         before = self.store.config('capability_registry')
         for text in (*WORKER_PARAPHRASES, *RETIRED_NATURAL_COMMANDS):
             with self.subTest(text=text):

@@ -12,7 +12,7 @@ from personal_agent.conversation_handoff import ConversationJudgments
 from personal_agent.decision import FixtureDecisionEngine
 from personal_agent.orchestrator import MAX_CORRECTION_CHARS, MAX_CORRECTIONS, Orchestration
 
-from test_orchestrator import Harness, OrchestrationUnit, decided, plan
+from test_orchestrator import Harness, decided, plan, unit_catalogue
 
 CORRECTION = '아니 해운대 말고 광안리로 찾아줘'
 
@@ -26,7 +26,7 @@ class CorrectionsUnit(unittest.TestCase):
             asked.append(context)
             return decided(answers.pop(0)) if answers else None
         orchestration = Orchestration(ConversationJudgments(FixtureDecisionEngine(structured=structured)),
-                                      OrchestrationUnit.catalogue(self), request='부산 숙소 찾아줘')
+                                      unit_catalogue(), request='부산 숙소 찾아줘')
         return orchestration, asked
 
     def test_an_uncorrected_plan_asks_exactly_as_before(self):

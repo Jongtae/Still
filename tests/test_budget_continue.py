@@ -13,7 +13,9 @@ from personal_agent.work_execution import WorkRun
 from personal_agent.conversation_surface import notice_binding, notice_text
 
 
-class BudgetContinueTests(unittest.TestCase):
+class _BudgetCase(unittest.TestCase):
+    """The stopped-Work helpers, with no tests of their own (#2141: an importer reran them)."""
+
     def service(self, script=None):
         service,store=loop.OwnerEntryPointTests.service(self,script or loop.Script(),loop.Network())
         original=service.work_budget
@@ -45,6 +47,8 @@ class BudgetContinueTests(unittest.TestCase):
     def press(self,service,job):
         return service.budget_continue_decision({'work_id':job,'nonce':service.budget_continue_offer(job)['nonce']})
 
+
+class BudgetContinueTests(_BudgetCase):
     def test_budget_codes_offer_observed_done_left_and_missing_usage(self):
         for code in ('attempt_budget','turn_budget','deadline','deadline_exceeded'):
             with self.subTest(code=code):

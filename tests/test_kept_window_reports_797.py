@@ -8,7 +8,14 @@ from personal_agent.quickstart_store import QuickStore
 from test_preparations import _WatchCase, call, watch_engine
 
 
-class KeptWindowTests(_WatchCase):
+class _KeptWindowCase(_WatchCase):
+    """Helpers with no tests of their own (#2141: an importer reran every test of the class that held them)."""
+
+    def notifications(self):
+        return [text for text in self.texts() if '\n\n지켜보던 일: ' in text]
+
+
+class KeptWindowTests(_KeptWindowCase):
     def setUp(self):
         super().setUp()
         self.judge = watch_engine([False] * 12)
@@ -29,8 +36,6 @@ class KeptWindowTests(_WatchCase):
         self.watched = self.service.preparations.get(result['preparation_id'])
         return result
 
-    def notifications(self):
-        return [text for text in self.texts() if '\n\n지켜보던 일: ' in text]
 
     def test_due_report_and_closing_are_sent_even_with_an_unchanged_result(self):
         zone = ZoneInfo('Asia/Seoul')

@@ -499,7 +499,7 @@ from personal_agent.context_observations import CONTINUATION_KEY_PREFIX
 import test_connect_effects as connector_fixture
 from test_browser_session import ORIGIN
 from test_owner_settings_conversation import _Case
-from test_payment_autonomy_662 import Mode, Settings as _PaymentSettings
+from test_payment_autonomy_662 import Mode
 
 
 class _Delegating(Mode):
@@ -578,8 +578,6 @@ class ConnectorCaller(_Delegating, unittest.TestCase):
 
 class BrowserCaller(_Delegating, _Case):
     """``browser_session._guard``: the page's site origin."""
-
-    browser = _PaymentSettings.browser
 
     def press(self):
         job = self.rootless_job()

@@ -112,9 +112,8 @@ def executing_programs(plan):
 LEGACY_CLOSED_PROGRAMS = frozenset({"FILE-WORKSPACE-01"})
 
 #: Iterations recorded complete whose records still read ``goal-ready`` and
-#: cannot be corrected: ``tests/fixtures/governance/plan-before-gov-use.json``
-#: freezes them byte-for-byte, and
-#: ``test_old_delivery_contracts_are_semantically_unchanged`` enforces that.
+#: cannot be corrected: the archived predecessor plan froze them byte-for-byte
+#: (the freeze check itself was removed with the archive, #2141).
 #: Editing them to the accurate value is the obvious fix and the repository
 #: deliberately forbids it, so the refusal lives in ``DeliveryPlan.select``
 #: instead -- which is why every name here is still asserted unselectable

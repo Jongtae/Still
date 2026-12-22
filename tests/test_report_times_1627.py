@@ -3,17 +3,16 @@ from datetime import datetime
 from zoneinfo import ZoneInfo
 
 from personal_agent import preparations as prep
-from test_kept_window_reports_797 import KeptWindowTests
-from test_preparations import _WatchCase, watch_engine
+from test_kept_window_reports_797 import _KeptWindowCase
+from test_preparations import watch_engine
 
 
-class ReportTimes(_WatchCase):
+class ReportTimes(_KeptWindowCase):
     def setUp(self):
         super().setUp()
         self.judge = watch_engine([False] * 12)
         self.service.use_decision_engine(self.judge)
 
-    notifications = KeptWindowTests.notifications
 
     def schedule_with_times(self, due, until, times):
         import json
