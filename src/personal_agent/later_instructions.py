@@ -6,20 +6,22 @@ have said something newer by then.  The rows they are bound to cannot show that:
 Work has often not changed anything yet.
 
 The owner's AI judges it from the owner's words (``ConversationJudgments.later_words_replace``), once per
-item and message, and only when such a message exists:
+item and set of messages, and only when such a message exists:
 
 - **before a notice is sent** (``held``): off the delivery loop, while other notices go out.  A replaced
   memory proposal is withdrawn and replaced terms are not offered.  A replaced rule change waits until the
   newer message's Work ended and then tells only what is still in force, so a change is never left untold.
   Without a verdict the notice goes out as prepared: it is a notice, and its press is checked again.
 - **before a yes is applied** (``state``): replaced content is never stored or confirmed by it, and content
-  no verdict covers yet is not applied; the ask stays open.
+  no verdict covers yet is not applied; the ask stays open.  The records page is not checked: there the
+  owner reads the exact text and approves it in two steps, which is their newest word.
 
 No, undo and stop never need a verdict: none of them brings an instruction back.
 """
-import hmac
 import json
+import threading
 import time
+from contextlib import contextmanager
 
 from . import entrusted_lines as el
 from . import work_status as ws
@@ -33,8 +35,6 @@ CLEAR, REPLACED, UNCHECKED = 'clear', 'replaced', 'unchecked'
 WORDS_CHARS = 12000
 #: How long one notice may wait for its judgment before it goes out as prepared.
 HOLD_SECONDS = 45
-#: How far back a records-page proposal looks for the Work that made it.
-ORIGIN_SECONDS = 86400
 
 
 def memory_item(row):
@@ -46,13 +46,23 @@ class LaterInstructions:
         self.service = service
         #: Notices being judged, and those judged without a verdict: ``(notification id, item, messages)``.
         self.flight, self.tried = {}, set()
+        self.answer = threading.local()
+
+    @contextmanager
+    def answering(self, work_id):
+        """While this thread applies one answer, its own message is no later instruction."""
+        self.answer.work_id = work_id
+        try:
+            yield
+        finally:
+            self.answer.work_id = None
 
     # -- the owner's words since ----------------------------------------------------------------------------
-    def messages(self, job, at, *, exclude=None):
+    def messages(self, job, at):
         """The owner's own messages since ``job`` began that it had not read when it wrote something at ``at``.
 
-        Any conversation counts, since there is one owner.  ``exclude`` is the Work of the message that is
-        itself the answer being applied.
+        Any conversation counts, since there is one owner.  The message that is itself
+        the answer being applied (``answering``) is left out.
         """
         service = self.service
         with service.store.db() as db:
@@ -61,71 +71,66 @@ class LaterInstructions:
             read = {row['source_job_id'] for row in db.execute(
                 'SELECT source_job_id FROM work_steers WHERE job_id=? AND delivered_at IS NOT NULL AND delivered_at<=?',
                 (job['id'], at))}
-        return [row for row in rows if row['id'] not in read and row['id'] != exclude and service.owner_typed_work(row)
+        return [row for row in rows if row['id'] not in read and row['id'] != getattr(self.answer, 'work_id', None) and service.owner_typed_work(row)
                 and not service.store.work_request_forgotten(row['id'])]
 
-    def _recorded(self, job, key):
-        """``(replacing messages, judged messages)`` recorded for one item."""
+    def _recorded(self, job, key, messages):
+        """The verdict recorded for one item and exactly these ``messages``, or None."""
         with self.service.store.db() as db:
-            rows = db.execute("SELECT status,detail FROM tool_events WHERE job_id=? AND tool=? AND json_extract(detail,'$.item')=?",
-                              (job['id'], EVENT, key)).fetchall()
-        replacing, judged = set(), set()
-        for row in rows:
-            messages = json.loads(row['detail'])['messages']
-            judged.update(messages)
-            if row['status'] == REPLACED:
-                replacing.update(messages)
-        return replacing, judged
+            rows = db.execute("SELECT status,detail FROM tool_events WHERE job_id=? AND tool=? AND json_extract(detail,'$.item')=? "
+                              "ORDER BY id DESC", (job['id'], EVENT, key)).fetchall()
+        ids = {row['id'] for row in messages}
+        return next((row['status'] for row in rows if set(json.loads(row['detail'])['messages']) == ids), None)
 
-    def state(self, job, item, *, exclude=None):
+    def state(self, job, item):
         """``clear``, ``replaced`` or ``unchecked`` from what is recorded; asks no model."""
-        replacing, judged = self._recorded(job, item['key'])
-        if replacing:
-            return REPLACED
-        return CLEAR if all(row['id'] in judged for row in self.messages(job, item['at'], exclude=exclude)) else UNCHECKED
+        messages = self.messages(job, item['at'])
+        return (self._recorded(job, item['key'], messages) or UNCHECKED) if messages else CLEAR
 
-    def judge(self, job, item, *, exclude=None):
-        """``state`` after asking the owner's AI about the messages no verdict covers.  Never under ``service.lock``."""
+    def judge(self, job, item):
+        """``state`` after asking the owner's AI when no verdict covers these messages.  Never under ``service.lock``.
+
+        A newer message is judged together with the earlier ones, so words that take a change back count too.
+        """
         service = self.service
-        replacing, judged = self._recorded(job, item['key'])
-        if replacing:
-            return REPLACED
+        messages = self.messages(job, item['at'])
+        found = self._recorded(job, item['key'], messages) if messages else CLEAR
+        if found:
+            return found
         pages = [[]]
-        for row in self.messages(job, item['at'], exclude=exclude):
-            if row['id'] in judged:
-                continue
+        for row in messages:
             if pages[-1] and sum(len(other['message']) for other in pages[-1]) + len(row['message']) > WORDS_CHARS:
                 pages.append([])
             pages[-1].append(row)
-        asked = service.owner_request_words(job) if service.owner_typed_work(job) else ''
-        for page in filter(None, pages):
+        asked, status = service.owner_request_words(job) if service.owner_typed_work(job) else '', CLEAR
+        for page in pages:
             words = '\n\n'.join(service._redact_known_secrets(row['message']) for row in page)
             try:
                 outcome = service.decision_judge.later_words_replace(item['text'], asked, words, work_id=job['id']).outcome
             except Exception as exc:  # noqa: BLE001 - no verdict; the caller decides what that means
                 LOG.warning('later instruction judgment failed work=%s kind=%s', job['id'], type(exc).__name__)
                 return UNCHECKED
-            if outcome not in (JUDGMENT_YES, JUDGMENT_NO):
+            if outcome == JUDGMENT_YES:
+                status = REPLACED
+                break
+            if outcome != JUDGMENT_NO:
                 return UNCHECKED
-            status = REPLACED if outcome == JUDGMENT_YES else CLEAR
-            with service.store.db() as db:
-                db.execute('INSERT INTO tool_events(job_id,tool,status,detail,created) VALUES (?,?,?,?,?)',
-                           (job['id'], EVENT, status, json.dumps({'item': item['key'], 'messages': [row['id'] for row in page]}),
-                            time.time()))
-            LOG.info('later instruction work=%s item=%s verdict=%s', job['id'], item['key'].split(':')[0], status)
-            if status == REPLACED:
-                return REPLACED
-        return CLEAR
+        with service.store.db() as db:
+            db.execute('INSERT INTO tool_events(job_id,tool,status,detail,created) VALUES (?,?,?,?,?)',
+                       (job['id'], EVENT, status, json.dumps({'item': item['key'], 'messages': [row['id'] for row in messages]}),
+                        time.time()))
+        LOG.info('later instruction work=%s item=%s verdict=%s', job['id'], item['key'].split(':')[0], status)
+        return status
 
     # -- memory proposals -----------------------------------------------------------------------------------
-    def check_memory(self, job, *, exclude=None, only=None):
+    def check_memory(self, job, *, only=None):
         """Judge ``job``'s pending proposals and withdraw the replaced ones; returns the ids still unchecked."""
         unchecked = set()
         for row in self.service.store.memory_candidates(MEMORY_OWNER, job['id'], limit=101):
             if only is not None and row['id'] not in only:
                 continue
             item = memory_item(row)
-            found = self.judge(job, item, exclude=exclude)
+            found = self.judge(job, item)
             if found == REPLACED:
                 self.withdraw(job, row)
             elif found == UNCHECKED:
@@ -139,15 +144,6 @@ class LaterInstructions:
             db.execute('DELETE FROM memory_approvals WHERE subject_id=?', (row['id'],))
             return db.execute("UPDATE memory_candidates SET state='retracted',decided=? WHERE id=? AND state='pending'",
                               (time.time(), row['id'])).rowcount == 1
-
-    def origin(self, candidate):
-        """The Work that made a proposal the owner opened on the records page, or None (an import has none)."""
-        store = self.service.store
-        key = str(candidate.get('work_ref') or '').removeprefix('workref:')
-        with store.db() as db:
-            ids = [row['id'] for row in db.execute('SELECT id FROM jobs WHERE created<=? AND created>=? ORDER BY created DESC',
-                                                   (candidate['created'], candidate['created'] - ORIGIN_SECONDS))]
-        return next((store.job(work_id) for work_id in ids if hmac.compare_digest(store._work_binding(work_id), key)), None)
 
     # -- terms ----------------------------------------------------------------------------------------------
     def terms_item(self, fingerprint):
@@ -224,7 +220,7 @@ class LaterInstructions:
 
     def _replacing_work_active(self, job, item):
         """Whether the Work of a replacing message, or the Work it was handed to, has not ended yet."""
-        ids = sorted(self._recorded(job, item['key'])[0])
+        ids = [row['id'] for row in self.messages(job, item['at'])]
         marks = ','.join('?' * len(ids))
         with self.service.store.db() as db:
             return db.execute(f"SELECT 1 FROM jobs WHERE status IN {ws.sql_in(ws.ACTIVE)} AND id!=? AND (id IN ({marks}) OR id IN "

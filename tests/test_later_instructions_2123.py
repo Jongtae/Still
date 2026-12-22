@@ -19,6 +19,7 @@ from test_rule_change_once_1227 import RULE_A, RULE_B, _OnceCase
 
 NEW = '아까 말한 건 취소하고 앞으로는 다르게 해 줘'
 OTHER = '내일 날씨 어때?'
+AGAIN = '아니야, 원래 말한 대로 해 줘'
 
 
 def script(verdict, seen):
@@ -133,14 +134,23 @@ class MemoryProposalTests(TelegramHarness):
                                       'new_reaction': [{'type': 'emoji', 'emoji': '👍'}]}, GENERATION)
         self.stores_nothing(candidate)
 
-    def test_a_records_page_yes_after_the_owner_replaced_it_stores_nothing(self):
+    def test_an_unsure_replaced_verdict_is_no_verdict(self):
+        row, _candidate = self.replaced_after_sending()
+        unsure = {'prepared_about': 'a', 'later_about': 'b', 'same_subject': True, 'replaced': True}
+        self.engine._structured = lambda context, question, schema: (
+            StructuredDecision(OUTCOME_DECIDED, unsure, fixture_confidence(0.70)) if context.purpose == 'later-words-replace' else None)
+        self.tap(f"p7m:{row['id']}:1:accept", row['message_id'])
+        self.assertEqual(self.store.memories(), [])
+        self.assertEqual(self.answers()[-1], msg('notice.later_words_unchecked'))
+
+    def test_the_records_page_still_saves_what_the_owner_approves_there_without_a_judgment(self):
         _row, candidate = self.replaced_after_sending()
+        self.verdict = lambda later: None
         bound = {'work_ref': candidate['work_ref'], 'id': candidate['id'], 'content_digest': candidate['content_digest']}
         approval = self.service.memory_candidate_request({'operation': 'request-approval', **bound})
-        with self.assertRaises(ValueError) as refused:
-            self.service.memory_candidate_request({'operation': 'accept', 'approval_token': approval['approval_token'], **bound})
-        self.assertEqual(str(refused.exception), msg('notice.later_words_replaced'))
-        self.stores_nothing(candidate)
+        self.service.memory_candidate_request({'operation': 'accept', 'approval_token': approval['approval_token'], **bound})
+        self.assertEqual([memory['content'] for memory in self.store.memories()], [VALUE])
+        self.assertEqual(self.seen, [])
 
     def test_a_no_needs_no_judgment(self):
         job = self.proposed()
@@ -259,10 +269,10 @@ class TermsTests(_TermsCase):
         self.service.queue_notification(self.store.job(terms['written_in']), f"line_terms:{line}:{terms['version']}", fingerprint)
         self.seen = []
         engine = self.service.decision_engine
-        shaped = engine._structured
-        later = script(lambda text: NEW in text, self.seen)
-        engine._structured = lambda context, question, schema: later(context, question, schema) or (
-            shaped(context, question, schema) if shaped else None)
+        shaped = engine.structured
+        later = script(lambda text: NEW in text and AGAIN not in text, self.seen)
+        engine.structured = lambda context, question, schema, valid=None: (
+            later(context, question, schema) or shaped(context, question, schema, valid))
         self.service.steer_spawn = lambda task: task()
         return line, fingerprint, terms['written_in']
 
@@ -289,6 +299,19 @@ class TermsTests(_TermsCase):
         self.assertIsNone(self.status(line)['running'])
         self.assertIsNone(self.service.preparations_service.terms_service.confirm_offered(fingerprint, work, by=lt.BY_REACTION))
 
+    def test_words_that_take_the_change_back_let_the_same_terms_be_confirmed(self):
+        line, _fingerprint, _work = self.offered()
+        self.service.deliver_notification()
+        [offer] = self.confirms()
+        message = 9000 + next(index for index, (_method, item) in enumerate(self.telegram, 1) if item is offer)
+        press = offer['reply_markup']['inline_keyboard'][0][0]['callback_data']
+        self.said(NEW)
+        self.tap(press, message)
+        self.assertIsNone(self.status(line)['running'])
+        self.said(AGAIN)
+        self.tap(press, message)
+        self.assertEqual(self.status(line)['running']['confirmed_by'], lt.BY_BUTTON)
+
     def test_terms_nothing_replaced_are_offered_and_confirmed(self):
         line, _fingerprint, _work = self.offered()
         self.said(OTHER)
@@ -313,4 +336,6 @@ def test_a_message_the_work_already_read_is_not_later(tmp_path):
     job = store.job(work)
     assert [row['id'] for row in later.messages(job, 200.0)] == []
     assert [row['id'] for row in later.messages(job, 50.0)] == [steer]
-    assert later.messages(job, 50.0, exclude=steer) == []
+    with later.answering(steer):
+        assert later.messages(job, 50.0) == []
+    assert [row['id'] for row in later.messages(job, 50.0)] == [steer]

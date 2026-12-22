@@ -293,13 +293,13 @@ class MemoryPrompts:
         if len(open_)>1:rows.append(pair('a',msg('quickstart_service.all_button', label=yes),msg('quickstart_service.all_button', label=no)))
         return {'inline_keyboard':rows}
 
-    def later_words(self, job_id, item, answered_in=None):
+    def later_words(self, job_id, item):
         """Whether the owner's words since ``item`` was proposed replaced it (#2123); no model call."""
         service=self.service
         job,row=service.store.job(job_id),service.store.memory_candidate(item['id'],MEMORY_OWNER,job_id)
-        return service.later_instructions.state(job,memory_item(row),exclude=answered_in) if job and row else CLEAR
+        return service.later_instructions.state(job,memory_item(row)) if job and row else CLEAR
 
-    def decide_memory_item(self, job_id, item, accept, answered_in=None):
+    def decide_memory_item(self, job_id, item, accept):
         """One bound candidate decided: ``accepted``, ``rejected`` or ``outdated`` (#818).
 
         It must still be pending with the shown content and, for a yes, the
@@ -308,10 +308,10 @@ class MemoryPrompts:
         existing owner approval path (exact approval bound to owner, Work,
         candidate and content digest, then accept); a no is the existing reject.
         #2123: a yes the owner's later words may have replaced is ``unchecked`` until judged, and
-        ``outdated`` when they did; ``answered_in`` is the Work of the message that is this answer.
+        ``outdated`` when they did.
         """
         service=self.service
-        later=self.later_words(job_id,item,answered_in) if accept else CLEAR
+        later=self.later_words(job_id,item) if accept else CLEAR
         if later==UNCHECKED:return UNCHECKED
         if later==REPLACED:return 'outdated'
         if not service.memory_candidate_still(job_id,item['id'],item['digest']) or (
@@ -328,7 +328,7 @@ class MemoryPrompts:
             LOG.info('memory candidate %s refused work=%s kind=%s',('accept' if accept else 'reject'),job_id,type(exc).__name__)
             return 'outdated'
 
-    def decide_memory_prompt(self, job_id, binding, targets, accept, answered_in=None):
+    def decide_memory_prompt(self, job_id, binding, targets, accept):
         """Apply one tap to the open ``targets`` (1-based) of a bound prompt; returns the ids it decided (#818).
 
         An ``unchecked`` one stays open (#2123).
@@ -337,7 +337,7 @@ class MemoryPrompts:
         decided=[]
         for index in targets:
             item=binding['candidates'][index-1]
-            status=service.decide_memory_item(job_id,item,accept,answered_in)
+            status=service.decide_memory_item(job_id,item,accept)
             if status==UNCHECKED:continue
             binding['done'][item['id']]=status;decided.append(item['id'])
         return decided
@@ -403,7 +403,7 @@ class MemoryPrompts:
         LOG.info('memory candidates joined the ask work=%s settled_by_answer=%s added=%s edited=%s',
                  job_id,len(settled),len(opened) if edited else 0,edited)
 
-    def answer_memory_prompt(self, notification, binding, targets, accept, by='button', answered_in=None):
+    def answer_memory_prompt(self, notification, binding, targets, accept, by='button'):
         """The owner's yes or no to the open ``targets`` of one sent memory prompt (#818; #172 judged answers).
 
         The button's path, shared with a judged reply or reaction: past its TTL
@@ -415,7 +415,7 @@ class MemoryPrompts:
         if time.time()-float(binding['sent'])>MEMORY_CANDIDATES_TTL_SECONDS:
             service.expire_memory_prompt(notification,binding)
             return {'expired':True,'outdated':False,'unchecked':False,'text':MEMORY_CANDIDATES_EXPIRED_TEXT}
-        decided=service.decide_memory_prompt(notification['job_id'],binding,targets,accept,answered_in)
+        decided=service.decide_memory_prompt(notification['job_id'],binding,targets,accept)
         unchecked=len(decided)<len(targets)
         if unchecked and not decided:
             return {'expired':False,'outdated':False,'unchecked':True,'text':msg('notice.later_words_unchecked')}

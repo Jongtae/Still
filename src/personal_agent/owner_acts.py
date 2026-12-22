@@ -436,19 +436,12 @@ class OwnerActs:
             result['text'] = (service.answer_step_approval(current[0], approve) if current
                               else msg('notice.step_approval_stale'))
         elif kind == KIND_MEMORY_PROPOSAL:
-            if approve:
-                # #2123: what the owner wrote since may have replaced the proposal; judged before the lock.
-                asked_in = service.store.notification(ref['notification_id'])
-                origin = service.store.job(asked_in['job_id']) if asked_in else None
-                if origin:
-                    service.later_instructions.check_memory(origin, exclude=job.get('id'))
             with service.lock:
                 notification = service.store.notification(ref['notification_id'])
                 binding = service.memory_binding(notification) if notification and notification['state'] == 'sent' else None
                 open_ = service.memory_open(binding) if binding and 'sent' in binding else []
                 if open_:
-                    result['text'] = service.answer_memory_prompt(notification, binding, open_, approve, by='answer',
-                                                                  answered_in=job.get('id'))['text']
+                    result['text'] = service.answer_memory_prompt(notification, binding, open_, approve, by='answer')['text']
         elif kind == KIND_PREPARATION:
             with service.lock:
                 notification = service.store.notification(ref['notification_id'])
@@ -502,7 +495,6 @@ class OwnerActs:
         """Confirm the exact versions the reply showed, or leave them unconfirmed (#1913); what the owner is told."""
         from .telegram_locale import owner_language
         from . import line_terms as lt
-        from .later_instructions import UNCHECKED
         service = self.service
         language = owner_language(service.store, ref['work_id'])
         if not self._conversation(job):
@@ -511,21 +503,14 @@ class OwnerActs:
             return msg('notice.reply_terms_left', language)
         terms_service = service.preparations_service.terms_service
         told = []
-        later, origin = service.later_instructions, service.store.job(ref['work_id'])
-        unchecked = False
-        for fingerprint in ref['fingerprints']:
-            item = later.terms_item(fingerprint)
-            if origin and item:
-                unchecked |= later.judge(origin, item, exclude=job.get('id')) == UNCHECKED
         with service.lock:
             for fingerprint in ref['fingerprints']:
                 confirmed = terms_service.confirm_offered(
-                    fingerprint, ref['work_id'], by=lt.BY_REACTION if by == 'reaction' else lt.BY_WORDS,
-                    answered_in=job.get('id'))
+                    fingerprint, ref['work_id'], by=lt.BY_REACTION if by == 'reaction' else lt.BY_WORDS)
                 if confirmed:
                     told.append(msg('notice.reply_terms_confirmed', language,
                                     days=confirmed['review_every_days']) + terms_service.rule_change_text(confirmed, language))
-        return '\n'.join(told) or msg('notice.later_words_unchecked' if unchecked else 'notice.reply_terms_stale', language)
+        return '\n'.join(told) or msg('notice.reply_terms_stale', language)
 
     # -- a reaction ----------------------------------------------------------------
     @staticmethod

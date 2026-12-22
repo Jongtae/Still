@@ -1665,11 +1665,12 @@ class ConversationJudgments:
                                     {'change_about': str, 'message_about': str, 'same_item': bool, 'asks': bool,
                                      'stated_values': str, 'set_values': str, 'values_agree': bool})
 
-    def _about_then_all(self, context, question, fields):
+    def _about_then_all(self, context, question, fields, unsure=JUDGMENT_NO):
         """Yes only when every ``bool`` of ``fields`` is true; the ``str`` ones are written out on the way (#1959, #2001).
 
         ``fields`` keeps the order the model answers in.  Naming what each side is about, and the values each
         states, before deciding keeps a request about one thing from being read as a request about another.
+        ``unsure`` is the outcome of a yes below the confidence a yes needs.
         """
         from .decision import STRUCTURED_UNSUPPORTED
         kinds = {str: 'string', bool: 'boolean'}
@@ -1688,8 +1689,9 @@ class ConversationJudgments:
         source = decision.confidence.provider or decision.outcome
         if data is None:
             return Judgment(JUDGMENT_UNAVAILABLE, source=source)
-        yes = all(data[flag] for flag in flags) and self.policy.confident_binary(decision)
-        return Judgment(JUDGMENT_YES if yes else JUDGMENT_NO, source=source)
+        if not all(data[flag] for flag in flags):
+            return Judgment(JUDGMENT_NO, source=source)
+        return Judgment(JUDGMENT_YES if self.policy.confident_binary(decision) else unsure, source=source)
 
     def watch_notification_needed(self, goal, result, last_notified, work_id=None, offer=None, report_promise=None):
         """Should this watch run's ``result`` reach the owner now (#719)?
@@ -1754,12 +1756,14 @@ class ConversationJudgments:
         """Did the owner's ``later`` words replace something ``prepared`` states as current (#2123)?
 
         The caller holds that ``later`` was written after ``instruction``, which ``prepared`` was made from.
+        An unsure yes is no verdict: a no here lets the older content through.
         """
         context = self._context('later-words-replace', {'earlier_instruction': instruction or 'none',
                                                         'prepared_text': prepared, 'later_messages': later},
                                 uncut=('earlier_instruction', 'prepared_text', 'later_messages'), work_id=work_id, host=True)
         return self._about_then_all(context, LATER_WORDS_QUESTION,
-                                    {'prepared_about': str, 'later_about': str, 'same_subject': bool, 'replaced': bool})
+                                    {'prepared_about': str, 'later_about': str, 'same_subject': bool, 'replaced': bool},
+                                    unsure=JUDGMENT_UNAVAILABLE)
 
     def watch_window_closed(self, goal, result, work_id=None, offer=None, window=None):
         """Can the observed result end this accepted window early (#797)?

@@ -14588,10 +14588,10 @@
   "zh": "还没能核对这是否与您之后说的一致，所以没有应用。请稍后再试。"
  },
  "notice.later_words_replaced": {
-  "ko": "그 뒤에 바꾸신 내용이라 기억하지 않았어요.",
-  "en": "You changed this afterwards, so I didn't save it.",
-  "ja": "その後に変更された内容なので、記憶しませんでした。",
-  "zh": "您之后更改了这项内容，所以没有记住它。"
+  "ko": "그 뒤에 바꾸신 내용이라 적용하지 않았어요.",
+  "en": "You changed this afterwards, so I didn't apply it.",
+  "ja": "その後に変更された内容なので、適用しませんでした。",
+  "zh": "您之后更改了这项内容，所以没有应用。"
  },
  "lines.terms_stale_button": {
   "ko": "이 메시지 뒤에 조건이 바뀌었거나 일이 끝나서 확정하지 않았어요.",
