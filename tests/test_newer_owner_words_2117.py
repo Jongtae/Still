@@ -20,6 +20,9 @@ from personal_agent.agent_runtime import (NEWER_WORDS_LEAD, NEWER_WORDS_UNREADAB
                                           claim_newer_owner_words, newer_words_before_effect)
 from personal_agent.api_requests import ApiError, ApiRequests, save_slot
 from personal_agent.bounded_execution import AgentOSMcpTools
+from personal_agent.information_use import work_information_use
+from personal_agent.messages import msg
+from personal_agent.providers import ModelAdapter
 from personal_agent.quickstart_store import QuickStore
 from test_condition_check_orders_1194 import receipts, run_due, setup_check, switch
 from test_condition_checks_972 import case  # noqa: F401 - fixture
@@ -145,21 +148,49 @@ def test_the_bridge_returns_the_words_in_place_of_the_change(store, monkeypatch,
             return host.call(name, args)
 
     typed(store)
-    requests = [{'jsonrpc': '2.0', 'id': 0, 'method': 'initialize', 'params': {}}] + [
-        {'jsonrpc': '2.0', 'id': index, 'method': 'tools/call',
-         'params': {'name': 'save_memory', 'arguments': {'memory_key': 'profile.cart', 'content': 'belt'}}} for index in (1, 2)]
-    output = io.StringIO()
+
+    def serve(calls):
+        requests = [{'jsonrpc': '2.0', 'id': 0, 'method': 'initialize', 'params': {}}] + [
+            {'jsonrpc': '2.0', 'id': index, 'method': 'tools/call', 'params': {'name': 'save_memory', 'arguments': {
+                'memory_key': 'profile.cart', 'content': 'belt'}}} for index in calls]
+        output = io.StringIO()
+        monkeypatch.setattr(sys, 'stdin', io.StringIO(''.join(json.dumps(row) + '\n' for row in requests)))
+        monkeypatch.setattr(sys, 'stdout', output)
+        mcp_bridge.serve(str(store.root), run, browser_relay='fixture', relay_browser=False, session_steers=session_steers)
+        replies = {row['id']: row['result'] for row in map(json.loads, output.getvalue().splitlines())}
+        return [replies[index] for index in calls]
+
     monkeypatch.setattr(mcp_bridge, 'RelayClient', Relay)
     monkeypatch.setattr(mcp_bridge, 'bridge_secret_redactor', lambda *args: lambda text: text)
-    monkeypatch.setattr(sys, 'stdin', io.StringIO(''.join(json.dumps(row) + '\n' for row in requests)))
-    monkeypatch.setattr(sys, 'stdout', output)
-    mcp_bridge.serve(str(store.root), run, browser_relay='fixture', relay_browser=False, session_steers=session_steers)
-    replies = {row['id']: row['result'] for row in map(json.loads, output.getvalue().splitlines())}
-    first = replies[1]['content']
-    assert replies[1]['isError'] and json.loads(first[0]['text'])['code'] == STEER_FIRST_CODE
-    assert first[1]['text'].startswith(NEWER_WORDS_LEAD) and STOP in first[1]['text']
-    # The run's AI decides: the same call made again runs.
-    assert STEER_FIRST_CODE not in replies[2]['content'][0]['text'] and executed == ['save_memory']
+    # Two changes sent together: the second was decided without the words too, so it does not run either.
+    for reply in serve((1, 2)):
+        content = reply['content']
+        assert reply['isError'] and json.loads(content[0]['text'])['code'] == STEER_FIRST_CODE
+        assert content[1]['text'].startswith(NEWER_WORDS_LEAD) and STOP in content[1]['text']
+    assert executed == []
+    # The run's AI decides: the same call, made after it could read the words, runs.
+    time.sleep(store.NEWER_WORDS_TURN_SECONDS + 0.05)
+    reply, = serve((3,))
+    assert STEER_FIRST_CODE not in reply['content'][0]['text'] and executed == ['save_memory']
+
+
+def test_a_change_queued_behind_a_read_that_carried_the_words_waits_too(store):
+    run = scheduled(store)
+    typed(store)
+    sent = time.time()
+    assert claim_newer_owner_words(store, run)  # on the earlier read's result
+    change = ('save_memory', {'memory_key': 'k', 'content': 'v'})
+    assert STOP in newer_words_before_effect(store, run, *change, planned_at=sent)
+    assert newer_words_before_effect(store, run, *change, planned_at=time.time() + store.NEWER_WORDS_TURN_SECONDS) is None
+
+
+def test_the_information_use_record_counts_what_the_run_was_handed(store):
+    run = scheduled(store)
+    typed(store)
+    typed(store, 'And tell me the balance', 'more')
+    assert claim_newer_owner_words(store, run)
+    used = json.dumps(work_information_use(store, run)['used'], ensure_ascii=False)
+    assert msg('information_use.newer_owner_messages', count=2) in used and STOP not in used
 
 
 class DirectRoute(_SteerCase):
@@ -183,6 +214,25 @@ class DirectRoute(_SteerCase):
         words = [m for m in self.seen[0] if m.get('role') == 'user' and str(m.get('content')).startswith(NEWER_WORDS_LEAD)]
         self.assertEqual(len(words), 1)
         self.assertIn(STOP, words[0]['content'])
+
+
+def test_a_specialist_never_reads_the_words_in_place_of_the_run(store):
+    """A delegated specialist shares the run's Work id; its report would not carry the words back."""
+    run, bodies = scheduled(store), []
+
+    def transport(url, body, headers):
+        bodies.append(json.dumps(body, ensure_ascii=False))
+        if len(bodies) == 1:
+            typed(store)
+            return {'choices': [{'message': {'tool_calls': [
+                {'id': '1', 'function': {'name': 'list_notes', 'arguments': '{}'}}]}}]}
+        return {'choices': [{'message': {'content': 'The report'}}]}
+
+    config = {'provider': 'compatible', 'model': 'test', 'endpoint': 'http://localhost/v1'}
+    capabilities = Capabilities(store, ModelAdapter(transport), config, '', run, lambda *args: None)
+    capabilities.execute('delegate_agent', {'agent_id': 'reviewer', 'task': 'Review the notes'})
+    assert len(bodies) > 1 and not any(STOP in body for body in bodies)
+    assert STOP in claim_newer_owner_words(store, run)
 
 
 # --- an order already in flight --------------------------------------------------------------------------------
@@ -225,6 +275,8 @@ class ConnectorInFlight(Mode, effects.EffectBoundary):
         denied = self.call()
         self.assertEqual(denied['behavior'], 'deny')
         self.assertIn(STOP, denied['message'])
+        self.assertEqual(self.call()['behavior'], 'deny', 'sent together with the first')
+        time.sleep(self.store.NEWER_WORDS_TURN_SECONDS + 0.05)
         self.assertEqual(self.call()['behavior'], 'allow')
 
 

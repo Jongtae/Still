@@ -1149,7 +1149,10 @@ class QuickStore:
                 db.execute('UPDATE work_steers SET delivered_at=? WHERE job_id=? AND delivered_at IS NULL',(time.time(),job_id))
         return [row['content'] for row in rows]
 
-    def newer_owner_messages(self, job_id, db=None, *, since_start=False):
+    #: Seconds under which a call cannot be a worker's answer to words it was just handed (a model turn takes longer).
+    NEWER_WORDS_TURN_SECONDS=0.25
+
+    def newer_owner_messages(self, job_id, db=None, *, since_start=False, planned_at=None):
         """``[(source Work, text)]``: what the owner typed that scheduled run ``job_id``'s worker has not read (#2117).
 
         A scheduled run is outside the owner's conversation, so no message there is judged to steer it
@@ -1157,10 +1160,11 @@ class QuickStore:
         earlier ones a Work is still handling, whose changes the run's own instructions may not carry yet.
         A message is unread until it is handed to the run's current attempt (``claim_newer_owner_messages``);
         a withdrawn or forgotten one is left out.  Empty for a Work the owner's own message started.
-        ``since_start`` keeps only those typed since the run was set going.
+        ``since_start`` keeps only those typed since the run was set going.  ``planned_at`` is when a call reached
+        Still: words handed over after it are unread for that call, since the worker sent it without them.
         """
         if db is None:
-            with self.db() as conn:return self.newer_owner_messages(job_id,db=conn,since_start=since_start)
+            with self.db() as conn:return self.newer_owner_messages(job_id,db=conn,since_start=since_start,planned_at=planned_at)
         from .preparations import preparation_of
         run=db.execute('SELECT request_key,created FROM jobs WHERE id=?',(job_id,)).fetchone()
         if run is None or preparation_of(run['request_key']) is None:return []
@@ -1177,20 +1181,24 @@ class QuickStore:
         attempt=db.execute("SELECT max(id) FROM tool_events WHERE job_id=? AND tool='orchestrator' AND status='planned'",
                            (job_id,)).fetchone()[0] or 0
         read=set()
-        for event in db.execute("SELECT detail FROM tool_events WHERE job_id=? AND tool='owner_steer' AND status='relayed' AND id>?",
-                                (job_id,attempt)):
+        known=math.inf if planned_at is None else planned_at-self.NEWER_WORDS_TURN_SECONDS
+        for event in db.execute("SELECT detail FROM tool_events WHERE job_id=? AND tool='owner_steer' AND status='relayed' "
+                                'AND id>? AND created<=?',(job_id,attempt,known)):
             read.update(json.loads(event['detail'])['source_work_ids'])
         return [(row['id'],row['message']) for row in rows if row['id'] not in read]
 
-    def claim_newer_owner_messages(self, job_id, *, ledger=None):
-        """``newer_owner_messages``' texts, recorded as handed to the run's worker; each reaches an attempt once."""
+    def claim_newer_owner_messages(self, job_id, *, ledger=None, planned_at=None):
+        """``newer_owner_messages``' texts, recorded as handed to the run's worker; each reaches an attempt once.
+
+        A call sent before the handover (``planned_at``) gets them again in its place.
+        """
         # Read first, so a call with nothing waiting takes no write lock.
-        if not self.newer_owner_messages(job_id):return []
+        if not self.newer_owner_messages(job_id,planned_at=planned_at):return []
         with self.db() as db:
             db.execute('BEGIN IMMEDIATE')
             if not db.execute("SELECT 1 FROM jobs WHERE id=? AND status='running'",(job_id,)).fetchone():return []
             if ledger is not None and ledger.lapse(db=db) in ('superseded','unavailable'):return []
-            found=self.newer_owner_messages(job_id,db=db)
+            found=self.newer_owner_messages(job_id,db=db,planned_at=planned_at)
             if found:
                 db.execute('INSERT INTO tool_events(job_id,tool,status,detail,created) VALUES (?,?,?,?,?)',
                            (job_id,'owner_steer','relayed',json.dumps({'source_work_ids':[source for source,_text in found]}),time.time()))

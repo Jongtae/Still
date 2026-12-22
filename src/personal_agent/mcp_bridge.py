@@ -13,6 +13,7 @@ import sys
 import threading
 import time
 import uuid
+from contextvars import ContextVar
 
 from mcp_types.version import HANDSHAKE_PROTOCOL_VERSIONS, LATEST_HANDSHAKE_VERSION
 
@@ -202,6 +203,10 @@ class _NotingAnswers:
             await self._order.settle(key)
 
 
+#: #2117: when the ``tools/call`` being answered was read off the wire; a queued call runs later than it was sent.
+CALL_ARRIVED = ContextVar('still_bridge_call_arrived', default=None)
+
+
 def _serve_stdio(handle, concurrent=None):
     """Adapt the exact-pinned SDK's public dispatcher to Still callbacks.
 
@@ -235,6 +240,7 @@ def _serve_stdio(handle, concurrent=None):
             # Inline, so the read loop waits: a later request never overtakes a call before it.
             await order[0].all_answered()
             return answer(method, params)
+        CALL_ARRIVED.set(time.time())
         try:
             kind = concurrent(params) if callable(concurrent) else None
         except Exception:
@@ -645,7 +651,8 @@ def serve(data, job_id, provenance=(), native_search=False, profile=BOUNDED_PROF
                 if not steer and action and current_run():
                     steer = newer_words_before_effect(store, job_id, action, arguments,
                                                       ledger=getattr(capabilities.budget, 'ledger', None),
-                                                      redact=capabilities.secret_redactor)
+                                                      redact=capabilities.secret_redactor,
+                                                      planned_at=CALL_ARRIVED.get())
                 if steer:
                     record(STEER_EVENT, 'call_not_run', json.dumps({'scope':'subscription-mcp-bridge','call_id':call_id}))
                     return _with_remaining({'content':[{'type':'text','text':json.dumps(steer_first_result(), ensure_ascii=False)},

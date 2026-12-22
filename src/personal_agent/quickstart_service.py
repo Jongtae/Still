@@ -6054,6 +6054,7 @@ class AgentService:
         The decision and the operation name are recorded for the Work's
         information-use audit; the call's input is never recorded.
         """
+        asked_at=time.time()
         tool=arguments.get('tool_name') if isinstance(arguments,dict) else None
         found=owner_mcp.tool_server(tool)
         # #1296: a claude.ai connector, or a server the owner confirmed for Works; nothing else.
@@ -6150,7 +6151,7 @@ class AgentService:
                 if line_rehearsal(db,job['id']):return refused(msg('lines.rehearsal_not_sent'),rehearsal=True)
             from .agent_runtime import STEER_FIRST_TEXT, claim_newer_owner_words
             # #2117: a scheduled run reads what the owner typed since before it changes anything.
-            newer=claim_newer_owner_words(self.store,job['id'],redact=self._redact_known_secrets)
+            newer=claim_newer_owner_words(self.store,job['id'],redact=self._redact_known_secrets,planned_at=asked_at)
             if newer:return refused(f'{STEER_FIRST_TEXT}\n{newer}')
             from .code_run import APPROVAL_EXACT_LABEL, APPROVAL_NOTE_REQUIRED, CONNECTOR_APPROVAL_NOTE_SUFFIX
             note=self._connector_approval_note(job['id'],input_digest)

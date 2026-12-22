@@ -1199,6 +1199,12 @@
   "ja": "- 会話チャンネル: {route}",
   "zh": "- 对话渠道：{route}"
  },
+ "information_use.newer_owner_messages": {
+  "ko": "실행 중 대화에서 새로 전달받은 메시지 {count}개",
+  "en": "New messages from the conversation read while running: {count}",
+  "ja": "実行中に会話から新しく受け取ったメッセージ {count}件",
+  "zh": "运行期间从对话中收到的新消息：{count} 条"
+ },
  "information_use.browser_destinations": {
   "ko": "- 브라우저로 연 곳: {hosts}",
   "en": "- Opened in the browser: {hosts}",

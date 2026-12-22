@@ -723,6 +723,11 @@ def _work_information_use(store, job_id, redact=None, *, compare_held_values=Tru
             pass  # Cache failure never prevents a bounded uncached comparison.
     computed = {}
     cacheable = True
+    # #2117: the owner's own messages from their conversation a scheduled run was handed while it ran.
+    relayed = {source for event in events if (event.get('tool'), event.get('status')) == ('owner_steer', 'relayed')
+               and isinstance(event.get('trace'), dict) for source in event['trace'].get('source_work_ids') or ()}
+    if relayed:
+        add('spliced', [msg('information_use.newer_owner_messages', count=len(relayed))])
     for event in events:
         tool, status, trace = event.get('tool'), event.get('status'), event.get('trace') or {}
         # #467: one terminal event per CLI attempt; reuse the numeric-only boundary.
