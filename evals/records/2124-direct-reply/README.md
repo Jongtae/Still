@@ -66,7 +66,8 @@ that counts promises, not a reason to adopt it here.
 ## Not shown
 
 - Nothing here observed the changed plan in live use.
-- Plans of other models were not measured.
+- Effect requests were not measured on other models. The #921 recall plans, re-recorded with `gpt-5.6-terra`, ask only
+  questions: 55 of 112 wrote a direct reply (56 before) and 3 set `needs_doing`, all on one keyword-only query.
 - The first development runs and rejected variants were not kept as committed harness code.
 
 Reproduce: `PYTHONPATH=src:evals python3 -m agentos_eval.direct_reply_replay --split heldout --trials 5 --judge-seed
