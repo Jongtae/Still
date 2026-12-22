@@ -30,7 +30,7 @@ import sys
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from importlib import metadata
 from pathlib import Path
 
@@ -800,6 +800,22 @@ def cmd_probe(args):
                 print(probe._json(result))
                 return 2 if result['stopped'] == 'usage_limit' else 0
 
+            if args.action == 'day':
+                document = json.loads(args.set.read_text(encoding='utf-8')) if args.set else {}
+                zone = probe._set_zone(document)
+                out = probe._outside_repo(eval_home() / 'reports' / 'probe-day')
+                items = probe.day_items(args.store, args.date, zone, args.channel)
+                report = asyncio.run(probe.judge_day(items, judge=judge, seed=seed, zone=zone, trials=args.trials,
+                                                     data=args.store.resolve().parent,
+                                                     max_judge_calls=args.max_judge_calls,
+                                                     examples=probe.owner_examples(document)))
+                path = out / f'{args.date}-{run_id()}.json'
+                probe._write(path, probe._json(report))
+                # Counts only: the messages themselves stay in the local report.
+                print(path)
+                print(probe._json(report['counts']))
+                return 2 if report['stopped'] == 'usage_limit' else 0
+
             out = eval_home() / 'reports' / 'probe'
             auditor = probe.Auditor(generate(args.auditor) if args.auditor and args.auditor != args.judge else judge,
                                     Redactor.for_seed(seed))
@@ -845,6 +861,15 @@ def _add_probe_parser(sub):
                              help='show owner-labelled examples from dev when split, excluding the judged item')
     calibration.add_argument('--split', choices=('all', 'dev', 'check'), default='all',
                              help='dev: half of each cause class to tune on; check: the other half plus every named case')
+    day = actions.add_parser('day', help="judge one real day of the owner's chat; the report stays local")
+    day.add_argument('--store', required=True, type=Path, help='the live quickstart.db, read once and read-only')
+    day.add_argument('--date', required=True, type=date.fromisoformat, help='local date, YYYY-MM-DD')
+    day.add_argument('--set', type=Path, help='calibration set whose owner labels the judge is shown')
+    day.add_argument('--channel', help='only channels that start with this, such as telegram')
+    day.add_argument('--seed', default='owner', help='snapshot used by the subscription judge')
+    day.add_argument('--judge', required=True)
+    day.add_argument('--trials', type=int, default=3)
+    day.add_argument('--max-judge-calls', type=int, default=200)
     promote = actions.add_parser('promote', help='write a local scenario and print pattern counts')
     promote.add_argument('report', type=Path)
     promote.add_argument('--item', required=True, type=int, help='1-based report item number')

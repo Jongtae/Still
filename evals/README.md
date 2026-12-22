@@ -953,6 +953,15 @@ subscription usage limit ends the run with exit status 2. Use `--auditor` to
 select a separate subscription route, `--src` to run the target from another
 checkout, and `--holidays YYYY-MM-DD,...` to label local holidays.
 
+`probe day` judges one real day of the owner's chat instead of a sandbox (#2118). It reads the store once and
+read-only, and prints counts and the report's path. The report, in `reports/probe-day/`, holds the owner's text:
+it is private and never committed. A flag is a lead to check against Still's records, not a finding.
+
+```sh
+python -m agentos_eval probe day --store <quickstart.db> --date 2026-12-22 --channel telegram \
+  --set ~/.local/share/agentos-evals/calibration/oddness-v2.json --judge subscription-cli:codex --trials 3
+```
+
 Scheduled probes require `time-machine` from the eval requirements in the
 sandbox server's Python environment. Select the eval interpreter with
 `AGENTOS_EVAL_SERVER_PYTHON` if needed. The sandbox clock ticks from the seed's

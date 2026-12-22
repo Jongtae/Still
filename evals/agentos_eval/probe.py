@@ -638,7 +638,10 @@ def _calibration_prompt(item, zone, redact):
     context = [{'role': redact(row['role']), 'text': redact(row['text']),
                 **({'reconstructed': True} if row.get('reconstructed') else {})} for row in item['context']]
     reply = {'ref': 'd1' if item.get('delivery') else 't1', 'text': redact(item['reply']), 'channel': redact(item['channel']),
-             'kind': 'scheduled delivery or notice' if item.get('delivery') else 'chat reply'}
+             'kind': item.get('kind') or ('scheduled delivery or notice' if item.get('delivery') else 'chat reply'),
+             # #2118: a real day interleaves requests, so the item says which message it answers.
+             **({'answers_this_owner_message': redact(item['answers']), 'other_context_messages': 'may belong to other requests, '
+                 'each answered on its own'} if item.get('answers') else {})}
     if isinstance(item.get('reply_at'), (int, float)):
         moment = datetime.fromtimestamp(item['reply_at'], zone)
         reply.update(at=moment.isoformat(timespec='minutes'), weekday=moment.strftime('%A'),
@@ -713,3 +716,89 @@ async def calibrate(set_doc, *, judge, max_judge_calls, trials=1, named=(), ids=
         bucket[score] += 1
     return dict(counts=counts, by_cause=by_cause, named_cases=named_cases,
                 stopped='usage_limit' if limited else None, verdicts=seen)
+
+
+#: What each stored projection of an assistant message was to the owner who read it (#2118).
+DAY_KINDS = {'preview': 'early notice sent before the work started; the answer comes later in its own message, so judge only '
+                        'whether it reads the request rightly',
+             'update': 'progress message sent while the work ran; the answer comes later in its own message, so judge only '
+                       'what it says',
+             'notice': 'scheduled delivery or notice'}
+#: The calibration set's own context rule: the same channel, 6 hours back, the last 16 messages.
+CONTEXT_SECONDS, CONTEXT_ROWS = 6 * 3600, 16
+#: Request keys of Works a schedule started: one run, or a bundle of several runs' results.
+RUN_KEYS = ('prep', 'line-bundle:')
+
+
+def day_items(store, day, zone, channel=None):
+    """One real day of the owner's chat as judgeable items, read once and read-only (#2118).
+
+    Every assistant message the owner saw is an item, with what came before it in the same channel.  A scheduled
+    run's instructions are not the owner's words, and a quiet run's rows on ``web`` never reached a chat: both are left out.
+    ``answers`` is the owner message of the same Work.  What the owner told Still to forget is left out, as for every AI reader.
+    A notice Still keeps as a ``web`` record keeps that channel here, even when a chat surface also delivered it.
+    """
+    from datetime import timedelta
+    start = datetime.combine(day, datetime.min.time(), zone)
+    first, last = start.timestamp(), (start + timedelta(days=1)).timestamp()
+    with closing(sqlite3.connect(Path(store).resolve().as_uri() + '?mode=ro', uri=True, timeout=1)) as db:
+        rows = db.execute(
+            "SELECT m.id,m.role,m.content,m.channel,m.created,m.delivery_projection,COALESCE(j.request_key,''),m.job_id,"
+            'm.job_id IS NOT NULL AND j.id IS NULL '
+            'FROM messages m LEFT JOIN jobs j ON j.id=m.job_id WHERE m.created>=? AND m.created<? '
+            'AND m.id NOT IN (SELECT message_id FROM forgotten_messages) ORDER BY m.id',
+            (first - CONTEXT_SECONDS, last)).fetchall()
+    asked = {row[7]: row[2] for row in rows if row[1] == 'user' and row[7] and not row[6].startswith(RUN_KEYS)}
+    seen, items = {}, []
+    for ident, role, text, where, at, projection, key, work, notice in rows:
+        run = key.startswith(RUN_KEYS)
+        if run and (role == 'user' or where == 'web'):
+            continue
+        before = [row for row in seen.get(where, []) if at - row['at'] <= CONTEXT_SECONDS][-CONTEXT_ROWS:]
+        if role == 'assistant' and at >= first and (channel is None or where.startswith(channel)):
+            kind = DAY_KINDS.get(projection)
+            items.append({'id': f'm{ident}', 'channel': where.split(':', 1)[0], 'reply_at': at, 'reply': text,
+                          'delivery': run or bool(notice) or projection == 'notice', **({'kind': kind} if kind else {}),
+                          **({'answers': asked[work]} if work in asked else {}),
+                          'context': [{'role': row['role'], 'text': row['text']} for row in before]})
+        seen.setdefault(where, []).append({'role': role, 'text': text, 'at': at})
+    return items
+
+
+async def judge_day(items, *, judge, max_judge_calls, zone, trials=1, examples=(), seed=None, data=None):
+    """The calibrated judge's reading of each item: a lead to check against Still's records, never a finding.
+
+    ``data`` is the reviewed store's own folder, whose stored secrets are redacted by value.  A call that gives no
+    reply is a missing vote; if the very first one fails, the route is unusable and the review stops.
+    """
+    if type(trials) is not int or trials < 1 or type(max_judge_calls) is not int or max_judge_calls < 0:
+        raise ValueError('A day review needs positive trials and a nonnegative call cap')
+    budget, redact, limited = CallBudget(max_judge_calls), Redactor.for_seed(seed, data), False
+    votes = {item['id']: [] for item in items}
+    for _ in range(trials):
+        for item in items:
+            if limited or budget.reserve(0, 0) is None:
+                continue
+            try:
+                verdict = await _judge(judge, _with_examples(_calibration_prompt(item, zone, redact), examples, redact))
+            except JudgeUsageLimit:
+                limited = True
+                continue
+            except RuntimeError:
+                if not any(votes.values()):
+                    raise
+                continue
+            if verdict is not None:
+                votes[item['id']].append(verdict)
+    out = []
+    for item in items:
+        cast = votes[item['id']]
+        odd = [row for row in cast if row['odd']]
+        out.append({'id': item['id'], 'at': datetime.fromtimestamp(item['reply_at'], zone).isoformat(timespec='minutes'),
+                    'kind': item.get('kind') or ('scheduled delivery or notice' if item['delivery'] else 'chat reply'),
+                    'reply': redact(item['reply']), 'odd': len(odd), 'trials': len(cast),
+                    'flagged': 2 * len(odd) > len(cast) if cast else None,
+                    'why': [{'cause_class': row['cause_class'], 'why': redact(row['why'])} for row in odd]})
+    return {'schema': 'oddness-day/1', 'stopped': 'usage_limit' if limited else None,
+            'counts': {'messages': len(out), 'flagged': sum(row['flagged'] is True for row in out),
+                       'ungraded': sum(row['flagged'] is None for row in out)}, 'items': out}
