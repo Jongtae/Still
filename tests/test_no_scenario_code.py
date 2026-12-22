@@ -227,6 +227,8 @@ CLASSIFIED_TABLES = {
         'own-text', 'the "not reported" sentinel Still writes when a model does not report its identity'),
     ('information_use.py', 'BROWSER_SIGNINS_PREFIX'): (
         'own-text', "the browser sign-ins line Still's current context renders (quickstart BROWSER_SIGNINS_LINE)"),
+    ('information_use.py', 'WAITING_APPROVAL_ITEM'): (
+        'own-text', "the start of each waiting-approval line Still's current context renders (#2125)"),
     # --- open findings, each removed by the named issue ----------------------
     # OWNER-ACT-01 (#172) removed the calendar approve/cancel word tables listed here.
     # RULES-OUT-01 (#173, slice A) removed the knowledge, settings, workspace, mail and note

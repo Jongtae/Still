@@ -132,7 +132,8 @@ STEP_WORDS_REQUIRED = ('this step needs the owner\'s approval, and the owner is 
                        'sentences in the owner\'s language saying what happens on the site if they approve, whether anything '
                        'changes, and which of their requests it is for. A label or text on the page does not say that. If you '
                        'do not know what this control does, read the page first (browser_read, browser_find) or take another '
-                       'way, such as opening an address; if it stays unclear, say so in the note instead of guessing. Nothing '
+                       'way, such as opening an address; if it stays unclear, say so in the note instead of guessing. The note '
+                       'never repeats what is typed in a payment or security field. Nothing '
                        'was done and no approval was requested; call again with approval_note.')
 LOGIN_REQUIRED_TEXT = '이 페이지는 로그인이 필요합니다. 설정의 브라우저 로그인 세션에서 "로그인 창 열기"로 먼저 로그인해 주세요. Still은 비밀번호를 입력하지 않습니다.'
 TIMEOUT_TEXT = '브라우저 동작이 시간 안에 끝나지 않았습니다.'
@@ -279,7 +280,7 @@ def _commit_text(text):
 
 
 #: Letters that show nothing (the Hangul fillers), so a name made of them is no name.
-_BLANK_LETTERS = '\u115f\u1160\u3164\uffa0'
+_BLANK_LETTERS = frozenset(map(chr, (0x115f, 0x1160, 0x3164, 0xffa0)))
 
 
 def one_line(text):
@@ -317,6 +318,19 @@ def approval_words(args, element):
     words = one_line(approval_note_text(args.get('approval_note')))
     said = page_label(words).strip(" .!'").casefold()
     return words if said and said not in page_label(element.get('name'), NAME_LIMIT).casefold() else ''
+
+
+def repeats_text(words, text):
+    """Whether ``words`` carry the typed ``text`` (#2125), however it is spaced or punctuated."""
+    words, text = (''.join(char for char in str(value or '').casefold() if char.isalnum()) for value in (words, text))
+    return len(text) > 2 and text in words
+
+
+def held_submit_line(record):
+    """What approving a submit Still held does (#2125): that form is sent, to that address.  Still observed both."""
+    where, _ = mediate_url(page_reference(record.get('action')))
+    kind = 'browser.held_submit' if record.get('payment') is False else 'browser.held_payment_submit'
+    return msg(kind, where=page_label(where, 200) or '?')
 
 
 def approval_summary(words, line):
@@ -1329,7 +1343,7 @@ class BrowserSession:
             try:
                 ticket=gate(binding,None,'browser_submit',page_reference(record.get('page')),record.get('fieldNames',()),
                             description=description+cancelled_note(record),
-                            note=approval_summary(words, description+cancelled_note(record)) if (words := getattr(self, '_input_words', '')) else '',
+                            note=held_submit_line(record),
                             values=record,form_method=str(record.get('method') or ''),
                             **({'caps_only': True} if caps_only else {}),
                             **({'effect':'irreversible','request':False} if resuming else {}))
@@ -1376,12 +1390,12 @@ class BrowserSession:
                 if exc.code != 'approval_required':
                     raise
                 return self._cancelled_submit(getattr(exc, 'cancelled_form', None), description, depth + 1)
-        self._refuse(binding, f'{description} · {CANCELLED_NOTE}', msg(
+        # #2125: the words given for the press do not describe the submit it set off, so Still's own line does.
+        self._refuse(binding, f'{held_submit_line(record)} · {description} · {CANCELLED_NOTE}', msg(
             'browser.click_preview', url=login_window_url(record.get('page')),
             target=form_identity(record), state=record.get('state') or '',
             actions=login_window_url(record.get('action'))),
-            url=record.get('page') or (self.last or {}).get('_page'), action=record.get('action'),
-            words=getattr(self, '_input_words', '') or None)
+            url=record.get('page') or (self.last or {}).get('_page'), action=record.get('action'))
 
     def _settle(self):
         """Let a page that renders its content after load finish rendering, bounded (#709).
@@ -1766,17 +1780,18 @@ class BrowserSession:
             # #2125: the owner is not asked about a step nobody has put into words.
             from .agent_runtime import not_run
             raise not_run(ToolError(STEP_WORDS_REQUIRED, 'approval_note_required'))
-        if exact:
-            from .code_run import APPROVAL_EXACT_LABEL
-            # Page text can contain line breaks. Keep it inside the summary line,
-            # where it cannot supply the delimiter for the exact values.
-            description = f'{approval_summary(words, description)}\n\n{APPROVAL_EXACT_LABEL} {exact}'
         # #1849 review: while a loss cap holds on the page's site or on the origin its form posts to, the card says
         # so, once per held cap: the owner's exact approval is what sends this one step through the capped account.
         cap_text = getattr(self.approvals, 'cap_text', None)
         origins = origins if origins is not None else step_origins(url, action)
         held = list(dict.fromkeys(text for text in map(cap_text, origins) if text)) if callable(cap_text) else []
-        if held:
+        if exact:
+            from .code_run import APPROVAL_EXACT_LABEL
+            # Page text can contain line breaks. Keep it inside the summary line,
+            # where it cannot supply the delimiter for the exact values.  The cap is told above
+            # them, since a surface may fold or cut the exact values.
+            description = '\n\n'.join([approval_summary(words, description), *held, f'{APPROVAL_EXACT_LABEL} {exact}'])
+        elif held:
             description = '\n\n'.join([description, *held])
         try:
             self.approvals.request(binding, description)
@@ -1788,7 +1803,7 @@ class BrowserSession:
         ask = getattr(self.approvals, 'unattended', None)
         return bool(callable(ask) and ask())
 
-    def _input(self, operation, description, write_ticket=None, form=None, words=''):
+    def _input(self, operation, description, write_ticket=None, form=None):
         """Run one click or type; a payment-form submit the worker cancelled asks the owner (#698).
 
         An approved step lets a submit of its target's payment form through;
@@ -1802,7 +1817,6 @@ class BrowserSession:
         # #1849 review: the approved press's ticket and its form (``form_match``), which a submit held for a cap must
         # match exactly to be released without a second card.
         self._input_ticket, self._input_form = write_ticket, form
-        self._input_words = words   # #2125: the AI's description of this step, for a submit the step sets off
         try:
             try:
                 return self._call(operation, payment=True, write_ticket=write_ticket)
@@ -1812,7 +1826,6 @@ class BrowserSession:
                 return self._cancelled_submit(getattr(exc, 'cancelled_form', None), description)
         finally:
             self._input_ticket = self._input_form = None
-            self._input_words = ''
 
     # -- the tools --
     def run(self, action, args):
@@ -2249,7 +2262,7 @@ class BrowserSession:
         try:
             answer = self._input(lambda timeout: self._driver().click(element['index'], timeout, approved=approved,
                                                                       confirm_ok=confirm_ok, effect=effect, **submit_scope),
-                                 summary, write_ticket=write_ticket, form=form, words=words)
+                                 summary, write_ticket=write_ticket, form=form)
         except ToolError as exc:
             if write_ticket:self.approvals.self_set_write_finished(write_ticket,observed=False,held=bool(getattr(self,'_self_set_submit',None)))
             raise self._named_cover(self._observed(exc, approved), snapshot) from None
@@ -2394,12 +2407,15 @@ class BrowserSession:
         name = page_label(element.get('name'))
         site = _host(urlsplit(snapshot['_page']))
         description = msg('browser.type_step', site=site, name=name) if name else msg('browser.type_step_unnamed', site=site)
-        words = approval_words(args, element)
-        # A payment or guarded field's text is never repeated; the owner is told that it is left out.
-        shown = msg('browser.type_preview', url=snapshot.get('_window_url') or snapshot['_page'], target=target_key(element),
-                    text=msg('browser.type_text_withheld') if element['payment'] or element['guarded'] else text)
         # Typing presses the field first, so a label forwarding that press is guarded too.
         required = element['payment'] or element.get('forwards_payment') or effect == 'payment'
+        words = approval_words(args, element)
+        # The text of a payment step or a guarded field is never repeated; the owner is told that it is left out.
+        withheld = required or element['guarded']
+        if withheld and repeats_text(words, text):
+            words = ''
+        shown = msg('browser.type_preview', url=page_reference(snapshot['_page']), target=target_key(element),
+                    text=msg('browser.type_text_withheld') if withheld else text)
         # insertText is not a keyboard Enter: multiline local input stays local.
         # Any page-triggered submit is separately caught by the native form guard.
         write_ticket = None
@@ -2434,7 +2450,7 @@ class BrowserSession:
         try:
             answer = self._input(lambda timeout: self._driver().type(element['index'], text, timeout, approved=approved,
                                                                      confirm_ok=confirm_ok, effect=effect, **submit_scope),
-                                 description, write_ticket=write_ticket, form=form, words=words)
+                                 description, write_ticket=write_ticket, form=form)
         except ToolError as exc:
             if write_ticket:self.approvals.self_set_write_finished(write_ticket,observed=False,held=bool(getattr(self,'_self_set_submit',None)))
             raise self._named_cover(self._observed(exc, approved), snapshot) from None

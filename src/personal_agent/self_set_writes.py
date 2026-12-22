@@ -425,8 +425,9 @@ def authorize(service, job, binding, connection, operation, target, names=(), *,
     owner_steers = len(steers) if requested and not cap_code else None
     scoped = scoped_binding(binding)
     digest = service._browser_step_keys(scoped)['digest']
-    # #2125: a press or typing step's own preview already carries its address and target.
-    label = service._redact_known_secrets(description if browser_press and description else
+    # #2125: a press or typing step's own preview already carries its address and target; a held submit's does not.
+    shown = f'{target}\n{description}' if operation == 'browser_submit' else description
+    label = service._redact_known_secrets(shown if browser_press and description else
                                           f'{connection or "browser"} / {operation} / {target}' +
                                           ('\n' + description if description else ''))
     if note:

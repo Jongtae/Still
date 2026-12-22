@@ -7302,6 +7302,18 @@
   "ja": "支払いまたはセキュリティの欄のため、ここには表示しません",
   "zh": "这是付款或安全栏，因此不在此显示"
  },
+ "browser.held_payment_submit": {
+  "ko": "승인하면 이 화면의 결제 양식을 “{where}”로 보내요",
+  "en": "If you approve, the payment form on this page is sent to “{where}”",
+  "ja": "承認すると、この画面の支払いフォームを“{where}”に送信します",
+  "zh": "批准后，此页面上的付款表单会发送到“{where}”"
+ },
+ "browser.held_submit": {
+  "ko": "승인하면 이 화면에 입력된 양식을 “{where}”로 보내요",
+  "en": "If you approve, the form on this page is sent to “{where}”",
+  "ja": "承認すると、この画面のフォームを“{where}”に送信します",
+  "zh": "批准后，此页面上的表单会发送到“{where}”"
+ },
  "browser.click_preview": {
   "ko": "주소: {url}\n대상: {target}\n상태 및 매개변수:\n{state}\n폼 전송 주소:\n{actions}",
   "en": "Address: {url}\nTarget: {target}\nState and parameters:\n{state}\nForm destinations:\n{actions}",

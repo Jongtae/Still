@@ -9,10 +9,11 @@ from unittest import mock
 
 import pytest
 
-from personal_agent.agent_runtime import DEFINITIONS, Capabilities, ToolError
+from personal_agent.agent_runtime import (CURRENT_CONTEXT_FACT_CHARS, DEFINITIONS, WAITING_APPROVALS_FACT_CHARS, Capabilities,
+                                          ToolError, current_context_fact, path_key, recorded_arguments)
 from personal_agent.browser_session import page_label
 from personal_agent.code_run import APPROVAL_EXACT_LABEL
-from personal_agent.information_use import WAITING_APPROVALS_LEAD, context_claims
+from personal_agent.information_use import WAITING_APPROVAL_ITEM, WAITING_APPROVALS_LEAD, context_claims
 from personal_agent.quickstart_service import AgentService, split_approval_preview
 from personal_agent.quickstart_store import QuickStore
 from test_browser_session import FakeDriver
@@ -242,3 +243,97 @@ def test_only_what_waits_in_this_conversation_is_told(work, case):
         service._put_browser_request(work.job['id'], {**row, 'generation': 'older'})
     text = service.current_context_text(work.job if case == 'own' else asked, **({'approvals': False} if case == 'another-agent' else {}))
     assert WAITING_APPROVALS_LEAD not in (text or '') and WORDS not in (text or '')
+
+
+# -- what the blind review found -------------------------------------------------------------------
+
+def held_submit(work, payment=True):
+    """The press ran, and its script submitted a form the worker held (#698): the record of that form."""
+    return {'page': ORIGIN + '/list', 'action': ORIGIN + '/pay', 'method': 'post', 'form': 1, 'state': 'total=1',
+            'fieldNames': ['total'], 'payment': payment}
+
+
+def press_that_submits(work, words, payment=True):
+    held = ToolError('held', 'approval_required')
+    held.cancelled_form = held_submit(work, payment)
+    with mock.patch.object(work.driver, 'click', side_effect=held), \
+         mock.patch.object(work.service.decision_judge, 'connector_effect', side_effect=['navigate', None]), \
+         mock.patch.object(work.service.decision_judge, 'press_requested', return_value=SimpleNamespace(outcome='no')), \
+         pytest.raises(ToolError) as error:
+        work.caps.execute('browser_click', {'target': target(work, 'More'), 'effect': 'navigate', 'approval_note': words})
+    assert error.value.code == 'approval_required'
+    return work.service._browser_request(work.job['id'])
+
+
+def test_the_words_for_a_press_never_describe_the_submit_it_set_off(work):
+    row = press_that_submits(work, WORDS)
+    assert row['action'] == 'browser_submit' and WORDS not in row['label']
+    assert row['label'].startswith('승인하면 이 화면의 결제 양식을 “https://desk.test/pay”로 보내요')
+    for surface, text in surfaces(work).items():
+        assert WORDS not in text and '/pay' in text, surface
+    told = work.service.current_context_text(question(work))
+    assert WORDS not in told and '결제 양식을 “https://desk.test/pay”로 보내요' in told and 'exact request: ' in told
+
+
+def approve(work, row):
+    with work.store.db() as db:
+        db.execute("UPDATE jobs SET status='partial' WHERE id=?", (work.job['id'],))
+    assert work.service.browser_step_decision({'work_id': work.job['id'], 'decision': 'approve',
+                                               'digest': row['offer_digest']})['approved']
+    with work.store.db() as db:
+        db.execute("UPDATE jobs SET status='running' WHERE id=?", (work.job['id'],))
+
+
+@pytest.mark.parametrize('again', [{}, {'approval_note': 'Other words for the same step.'}])
+def test_the_approved_step_runs_once_with_or_without_words(work, again):
+    _error, row = step(work, CARD, WORDS)
+    approve(work, row)
+    work.caps.execute('browser_click', {'target': target(work, CARD), 'effect': 'navigate', **again})
+    assert len([entry for entry in work.driver.log if entry[0] == 'click']) == 1
+    work.driver.log.clear()
+    assert step(work, CARD, WORDS)[0].code == 'effect_replayed', 'one approval, one press'
+
+
+@pytest.mark.parametrize('query', ['session=abcdefgh12345678', 'token=abcdefgh12345678', 'access_token=abcdefgh12345678'])
+def test_typing_that_needs_no_approval_still_runs_on_an_address_with_a_token(tmp_path, query):
+    with mock.patch.dict(PAGES, {'/list?' + query: PAGES['/list']}):
+        work = setup(tmp_path)
+        page = work.caps.execute('browser_open', {'url': f'{ORIGIN}/list?{query}', 'effect': 'read'})
+        memo = next(row['n'] for row in page['elements'] if row['name'] == 'Memo')
+        with mock.patch.object(work.service.decision_judge, 'connector_effect', return_value='reversible'):
+            work.caps.execute('browser_type', {'target': str(memo), 'text': 'milk', 'effect': 'mutate'})
+    assert [entry for entry in work.driver.log if entry[0] == 'type']
+
+
+@pytest.mark.parametrize('text,said', [('482913', '482913'), ('4111 1111 1111 1111', '4111-1111-1111-1111')])
+def test_what_is_typed_in_a_payment_step_reaches_no_request_or_context(work, text, said):
+    # The field carries no card or one-time-code markup; only the declared effect says what it is.
+    error, row = step(work, 'Memo', f'It enters {said} for you.', 'payment', 'browser_type', text=text)
+    assert (error.code, row) == ('approval_note_required', None)
+    _error, row = step(work, 'Memo', 'It fills in the code for this payment.', 'payment', 'browser_type', text=text)
+    told = '\n'.join([row['label'], *surfaces(work).values(), work.service.current_context_text(question(work))])
+    assert text not in told and said not in told and '여기에 적지 않아요' in row['label']
+
+
+def test_the_record_of_a_call_does_not_keep_typed_text_through_the_note():
+    kept = recorded_arguments('browser_type', {'text': '482913', 'approval_note': 'Enters the code 482 913 for you.'})
+    assert '482' not in str(kept)
+    plain = recorded_arguments('browser_type', {'text': '482913', 'approval_note': 'Enters the code you were sent.'})
+    assert plain['approval_note'] == 'Enters the code you were sent.'
+
+
+@pytest.mark.parametrize('action', ['browser_click', 'browser_type'])
+def test_rewording_the_note_is_the_same_step_to_the_repeat_guard(action):
+    call = {'target': '1', 'effect': 'mutate', 'text': 'a'}
+    first = path_key(action, {**call, 'approval_note': 'One way to say it.'}, 'page')
+    assert first and first == path_key(action, {**call, 'approval_note': 'Another way.'}, 'page') == path_key(action, call, 'page')
+    assert first != path_key(action, {**call, 'target': '2'}, 'page')
+
+
+def test_waiting_approvals_and_the_snapshot_do_not_cut_each_other():
+    items = [f'{WAITING_APPROVAL_ITEM}{n} minutes before this message | ' + 'x' * 1200 for n in range(3)]
+    snapshot = 'Current context\n{"local_time": "2026-12-22T09:00"}'
+    fact = current_context_fact('\n'.join([snapshot, WAITING_APPROVALS_LEAD, *items, 'z' * 9000]))
+    assert WAITING_APPROVALS_LEAD in fact and all(item in fact for item in items) and '"local_time"' in fact
+    assert len(fact) <= WAITING_APPROVALS_FACT_CHARS + CURRENT_CONTEXT_FACT_CHARS + 1
+    assert current_context_fact(snapshot) == snapshot and current_context_fact('') == 'none'

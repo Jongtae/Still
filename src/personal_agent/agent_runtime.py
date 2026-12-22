@@ -496,6 +496,10 @@ def recorded_arguments(action,args,redact=None):
   except (ValueError,TypeError,RecursionError):edit=None
   # Match schedule_preparation: keep the source out of call records, including refused checks.
   if isinstance(edit,dict) and 'check' in edit:hidden=(*hidden,'value')
+ if action=='browser_type' and args.get('approval_note'):
+  # #2125: the note may repeat what is typed, which is never recorded.
+  from .browser_session import repeats_text
+  if repeats_text(args['approval_note'],args.get('text')):hidden=(*hidden,'approval_note')
  for field in (*hidden,*scrubbed):
   if field not in args:continue
   text=args.get(field)
@@ -673,7 +677,7 @@ BROWSER_SIGN_IN_DESCRIPTION=('When the request needs the owner\'s own account on
 BROWSER_EFFECT_NOTE='Declare effect: read (only looking), navigate (moving between pages), mutate (changes account state such as a cart or a form), payment (pays; needs exact owner approval by default, or current owner-enabled payment autonomy). Still refuses card/one-time-code/password fields and their form buttons without the owner\'s approval whatever the label says. A confirmation question the page asks during the step is answered yes only when the step is declared mutate and the question is not about paying; otherwise it is declined and returned in dialogs.'
 BROWSER_EFFECT={**EFFECT,'description':BROWSER_EFFECT_NOTE}
 #: #2125: the words the owner reads first when a press or typing step waits for their approval.
-STEP_NOTE={**STRING,'description':'Give it whenever the step might change something: in the owner\'s language, one or two short sentences saying what happens if it runs, whether anything changes, and which request it is for. The owner reads it when Still asks their approval. Say what the step does, not what the page calls it; when unsure, read the page first.'}
+STEP_NOTE={**STRING,'description':'Give it whenever the step might change something: in the owner\'s language, one or two short sentences saying what happens if it runs, whether anything changes, and which request it is for. The owner reads it when Still asks their approval. Say what the step does, not what the page calls it; when unsure, read the page first. Never repeat a password, card number or code in it.'}
 #: #629: browser_open's argument guidance; the session note is about what an effect leaves in the session.
 BROWSER_OPEN_ARGUMENTS={'url':'The page address.'+BROWSER_SIGN_IN_NOTE,
                         'effect':BROWSER_EFFECT_NOTE+BROWSER_SESSION_NOTE,
@@ -5205,6 +5209,17 @@ PROFILE_FACT_CHARS=PROFILE_SECTION_CHARS
 #: #1582: the snapshot's fixed preamble and the day's running note used most of 1200, so a saved place
 #: (anchor) the plan needs to judge 'answer on an assumption or ask first' was cut away.
 CURRENT_CONTEXT_FACT_CHARS=2400
+#: #2125: what the waiting approvals would do has its own bound: at most three records and their lead.
+WAITING_APPROVALS_FACT_CHARS=5000
+
+def current_context_fact(text):
+ """The current-context section cut to its fact bound, the waiting-approval lines first under their own bound
+ (#2125), so neither they nor the snapshot cut the other."""
+ from .information_use import WAITING_APPROVAL_ITEM,WAITING_APPROVALS_LEAD
+ lines=str(text or '').split('\n')
+ waiting=[line for line in lines if line.startswith((WAITING_APPROVALS_LEAD,WAITING_APPROVAL_ITEM))]
+ rest='\n'.join(line for line in lines if line not in waiting)[:CURRENT_CONTEXT_FACT_CHARS]
+ return '\n'.join(part for part in ('\n'.join(waiting)[:WAITING_APPROVALS_FACT_CHARS],rest) if part) or 'none'
 REPORT_ITEM_CHARS=200
 REPORT_ITEMS=3
 
@@ -5234,7 +5249,8 @@ def path_key(action,args,page=None):
 
  A search is the same path when every argument matches after whitespace and
  case normalisation (query, provider, locale, mode); a page step is the same
- when action, target, input digests and the declared ``effect`` match on the
+ when action, target, input digests and the declared ``effect`` match (never the
+ ``approval_note``, which only describes the step, #2125) on the
  same page digest (#620: a step re-declared ``payment`` after a refusal is
  another call).  Other actions keep the exact-argument ``duplicate_call`` guard.
  """
@@ -5244,7 +5260,7 @@ def path_key(action,args,page=None):
   # Digests only: typed text (possibly a password or card number, #656) is
   # never held, even in memory, as part of a key.
   return json.dumps([action,sorted((key,hashlib.sha256(_normalized(value).encode()).hexdigest())
-                                   for key,value in args.items()),page])
+                                   for key,value in args.items() if key!='approval_note'),page])
  return None
 
 #: #620 (OpenHands StuckDetector): failures that say nothing about the call's own input - a
@@ -5444,7 +5460,7 @@ def owner_context_fact(sections,clean):
  # #937: the entrusted-work line is its own fact, so a long snapshot never cuts it off.
  current,entrusted=split_entrusted(str(clean(sections.get('current_context') or '') or ''))
  return (f"owner_profile: {fact('profile',PROFILE_FACT_CHARS)}\n"
-         f"current_context: {current[:CURRENT_CONTEXT_FACT_CHARS] or 'none'}\n"
+         f"current_context: {current_context_fact(current)}\n"
          f"entrusted_work: {entrusted or 'none'}")
 
 def split_entrusted(text):

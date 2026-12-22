@@ -377,6 +377,7 @@ class BrowserSignin:
                     or (work.get('channel'),work.get('chat_id'))!=(job.get('channel'),job.get('chat_id'))):continue
             summary,exact=split_approval_preview(row.get('label') or '')
             if not exact:summary,exact='',row.get('label') or ''
+            held_submit='browser_submit' in (row.get('action'),row.get('source_action'))
             minutes=max(0,int((at-float(row.get('requested_at') or 0))//60)) if at else 0
             asked=service._redact_known_secrets(part(work.get('message'))) if service.owner_typed_work(work) else ''
             lines.append(' | '.join(item for item in (
@@ -384,7 +385,7 @@ class BrowserSignin:
                 f'while working on the owner request: {asked}' if asked else '',
                 f'description the owner was shown: {part(summary)}' if summary else 'no description was given',
                 # A page's own text and markup say less than the description, so they stand in only without one.
-                f'exact request: {part(exact)}' if not (summary and page_step(row)) else '',
+                f'exact request: {part(exact)}' if not summary or not page_step(row) or held_submit else '',
                 'declared as only looking or moving between pages' if row.get('declared_effect') else '',
                 ) if item))
             if len(lines)==WAITING_APPROVALS:break
