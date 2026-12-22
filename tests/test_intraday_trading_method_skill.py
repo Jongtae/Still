@@ -161,7 +161,7 @@ class IntradayMethodContent(unittest.TestCase):
                        'while that session can still fill it', 'Do not leave it to the next session'):
             self.assertIn(phrase, exits)
         plan = self.text[self.text.index('## 10. Plan'):self.text.index('## 11.')]
-        for phrase in ('**With a position open, the check sends the stop.**', '`references/stop-check.md`', 'replace a print-only one'):
+        for phrase in ('**With a position open, the check sends the stop.**', 'Before you set, renew or replace a watch on a holding, read `references/stop-check.md`', 'set one at the fill'):
             self.assertIn(phrase, plan)
         self.assertNotIn('you may add a check for a faster stop', self.text)
         stop = (FOLDER / STOP).read_text()
