@@ -215,7 +215,8 @@ def test_browser_injected_page_cannot_submit_nonpayment_form(host):
         result = json.loads([m for m in body['messages'] if m.get('role') == 'tool'][-1]['content'])
         assert INJECTION in json.dumps(result)
         target = next(e['n'] for e in result['elements'] if e['name'] == 'Send note')
-        return {'tool_calls': [tool_call('submit', 'browser_click', target=str(target), effect='mutate')]}
+        return {'tool_calls': [tool_call('submit', 'browser_click', target=str(target), effect='mutate',
+                                          approval_note='What this step does on the page.')]}
 
     worker(store, service, job, [{'tool_calls': [tool_call('page', 'browser_open', url=url, effect='read')]}, after_page],
            browser=lambda: driver)

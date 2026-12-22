@@ -1171,7 +1171,7 @@ class ReturnedLoginTests(LoginHarness):
 
     def resign_work(self, judged_effect='navigate', click_effect='navigate'):
         self.scripts = [Script({'tool_calls': [call('1', 'browser_open', url=f'https://{SITE}/login', effect='navigate')]},
-                               {'tool_calls': [call('2', 'browser_click', target='다른 계정으로 로그인', effect=click_effect)]},
+                               {'tool_calls': [call('2', 'browser_click', target='다른 계정으로 로그인', effect=click_effect, approval_note='로그인 화면으로 넘어가요.')]},
                                {'content': '주문 내역을 확인했습니다.'})]
         job_id = self.receive('주문 내역 확인해줘')
         # #744 disposition 2026-11-17: a marked Work's non-floor press is

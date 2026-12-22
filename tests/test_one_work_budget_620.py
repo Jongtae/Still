@@ -70,12 +70,12 @@ class OneStepCounter(Base):
         caps.execute('browser_open', {'url': ORIGIN + '/checkout', 'effect': 'navigate'})
         self.assertEqual(budget.attempts_used, 1)
         with self.assertRaises(ToolError) as caught:
-            caps.execute('browser_click', {'target': '결제하기', 'effect': 'mutate'})
+            caps.execute('browser_click', {'target': '결제하기', 'effect': 'mutate', 'approval_note': 'What this step does on the page.'})
         self.assertEqual(caught.exception.code, 'approval_required')
         self.assertEqual(len(approvals.requests), 1)
         self.assertEqual(budget.attempts_used, 1, 'a press held for the owner ran nothing and spends nothing')
         with self.assertRaises(ToolError):
-            caps.execute('browser_click', {'target': '없는 버튼', 'effect': 'read'})
+            caps.execute('browser_click', {'target': '없는 버튼', 'effect': 'read', 'approval_note': 'What this step does on the page.'})
         self.assertEqual(budget.attempts_used, 1, 'a missing target ran nothing either')
 
     def test_a_busy_browser_spends_nothing(self):
@@ -97,7 +97,7 @@ class OneStepCounter(Base):
         stopped[0] = True
         before = len(driver.log)
         with self.assertRaises(ToolError) as caught:
-            sess.click({'target': '저장', 'effect': 'read'})
+            sess.click({'target': '저장', 'effect': 'read', 'approval_note': 'What this step does on the page.'})
         self.assertEqual(caught.exception.code, 'stopped')
         self.assertEqual(len(driver.log), before)
 
@@ -238,8 +238,8 @@ class LoopGuardUnit(unittest.TestCase):
             self.assertEqual(loop_outcome('browser_open', {'effect': 'read'}, {'code': code, 'effect': 'none'}), 'transient')
 
     def test_the_declared_effect_is_part_of_a_page_step(self):
-        self.assertNotEqual(path_key('browser_click', {'target': '1', 'effect': 'read'}, 'p'),
-                            path_key('browser_click', {'target': '1', 'effect': 'payment'}, 'p'))
+        self.assertNotEqual(path_key('browser_click', {'target': '1', 'effect': 'read', 'approval_note': 'What this step does on the page.'}, 'p'),
+                            path_key('browser_click', {'target': '1', 'effect': 'payment', 'approval_note': 'What this step does on the page.'}, 'p'))
 
 
 class LoopGuardInTheLoop(Base):

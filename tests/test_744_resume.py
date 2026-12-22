@@ -83,7 +83,7 @@ def test_existing_cart_bridge_journey_resumes_after_complete_cli_turn(bridge):
 def requests_for(case, action):
     if action == 'browser':
         return (cli._call(3, 'browser_open', url=cli.ORIGIN + '/product', effect='navigate'),
-                cli._call(4, 'browser_click', target='장바구니', effect='mutate'))
+                cli._call(4, 'browser_click', target='장바구니', effect='mutate', approval_note='What this step does on the page.'))
     if action == 'api':
         save_slot(case.store, 'notes', ['notes.test'], 'fixture-secret-notes-123456789', money=False)
         return (cli._call(3, 'api_request', **READ), cli._call(4, 'api_request', **WRITE))

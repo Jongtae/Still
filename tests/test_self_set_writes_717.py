@@ -221,7 +221,7 @@ class Writes(_Runs):
                 mock.patch.object(self.service.decision_judge, 'connector_effect') as judge:
             for body in self.encoded_bodies('secret-notes-123456789'):
                 with self.assertRaises(ToolError) as raised:
-                    browser.type({'target': 'Note', 'text': body, 'effect': 'mutate'})
+                    browser.type({'target': 'Note', 'text': body, 'effect': 'mutate', 'approval_note': 'What this step does on the page.'})
                 self.assertEqual(raised.exception.code, 'api_approval_unrepresentable')
                 self.assertIs(raised.exception.ran, False)
                 self.assert_no_write_approval(job)
@@ -443,7 +443,7 @@ class Writes(_Runs):
         browser=bs.BrowserSession(lambda:driver,work_id=job['id'],approvals=self.service.browser_approvals_for(job))
         browser.open({'url':ORIGIN+'/one-press','effect':'navigate'})
         with mock.patch.object(self.service.decision_judge,'connector_effect',return_value=None):
-            with self.assertRaises(ToolError):browser.click({'target':'메모 저장','effect':'mutate'})
+            with self.assertRaises(ToolError):browser.click({'target':'메모 저장','effect':'mutate', 'approval_note': 'What this step does on the page.'})
         self.assertEqual(driver.approved,[])
         record={'page':ORIGIN+'/form','action':ORIGIN+'/submit','method':'POST','dom':0,
                 'state':'digest-of-exact-values','payment':False,'fieldNames':['note']}
@@ -486,7 +486,7 @@ class Writes(_Runs):
         driver=FakeDriver()
         browser=bs.BrowserSession(lambda:driver,work_id=job['id'],approvals=self.service.browser_approvals_for(job))
         browser.open({'url':ORIGIN+'/one-press','effect':'navigate'})
-        args={'target':'메모 저장','effect':'mutate'}
+        args={'target':'메모 저장','effect':'mutate','approval_note':'메모를 저장해요'}
         with mock.patch.object(self.service.decision_judge,'connector_effect',return_value='irreversible'):
             with self.assertRaises(ToolError):browser.click(args)
             self.ended_waiting(job)
@@ -707,7 +707,7 @@ class VerifierRegressions(_Runs):
             browser=bs.BrowserSession(lambda:driver,work_id=job['id'],approvals=self.service.browser_approvals_for(job))
             browser.open({'url':ORIGIN+'/one-press','effect':'navigate'})
             with mock.patch.object(self.service.decision_judge,'connector_effect',return_value='irreversible') as judge:
-                with self.assertRaises(ToolError):browser.click({'target':'메모 저장','effect':label})
+                with self.assertRaises(ToolError):browser.click({'target':'메모 저장','effect':label, 'approval_note': 'What this step does on the page.'})
                 self.assertEqual(judge.call_count,1)
                 self.assertEqual(driver.approved,[])
         raw={'url':ORIGIN+'/private-path?private=query','text':'private page text',
@@ -724,7 +724,7 @@ class VerifierRegressions(_Runs):
             browser=bs.BrowserSession(lambda:driver,work_id=job['id'],approvals=self.service.browser_approvals_for(job))
             browser.open({'url':ORIGIN+'/one-press','effect':'navigate'})
             with mock.patch.object(self.service.decision_judge,'connector_effect',return_value=effect) as judge:
-                browser.click({'target':'메모 저장','effect':'mutate'})
+                browser.click({'target':'메모 저장','effect':'mutate', 'approval_note': 'What this step does on the page.'})
             self.assertEqual(judge.call_count,1)
             self.assertEqual(len(driver.approved),1)
         self.assertEqual(self.events(),[])
@@ -746,7 +746,7 @@ class VerifierRegressions(_Runs):
                     self.assertNotIn('old secret value',str(judge.call_args))
                     self.assertEqual(judge.call_args.args[1],['Note','note','textbox'])
             with mock.patch.object(self.service.decision_judge,'connector_effect',side_effect=AssertionError('local')):
-                browser.type({'target':'Note','text':'private text\nsecond line','effect':'read'})
+                browser.type({'target':'Note','text':'private text\nsecond line','effect':'read', 'approval_note': 'What this step does on the page.'})
         self.assertEqual(len(driver.approved),1)
 
     def test_api_preflight_refusal_restores_exact_approval(self):
@@ -953,7 +953,7 @@ class VerifierRegressions(_Runs):
             before=browser._snapshot()
             before_element=bs.resolve_target(before,'Intended field')
             with mock.patch.object(self.service.decision_judge,'connector_effect',side_effect=reorder):
-                browser.type({'target':'Intended field','text':'approved text','effect':'mutate'})
+                browser.type({'target':'Intended field','text':'approved text','effect':'mutate', 'approval_note': 'What this step does on the page.'})
             after=bs.mediate_snapshot(fixture.snapshot())
             after_element=bs.resolve_target(after,'Intended field')
             self.assertNotEqual(before_element['index'],after_element['index'])
@@ -1033,7 +1033,7 @@ class VerifierRegressions(_Runs):
         def stop():
             with self.store.db() as db:db.execute("UPDATE jobs SET status='cancelled' WHERE id=?",(job['id'],))
         with mock.patch.object(self.service.decision_judge,'connector_effect',return_value='reversible'), mock.patch.object(browser,'_spend_step',side_effect=stop):
-            with self.assertRaises(ToolError):browser.click({'target':'메모 저장','effect':'mutate'})
+            with self.assertRaises(ToolError):browser.click({'target':'메모 저장','effect':'mutate', 'approval_note': 'What this step does on the page.'})
         self.assertEqual(driver.approved,[])
         self.assertEqual([r['status'] for r in self.events()],['not_run'])
 

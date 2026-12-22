@@ -55,7 +55,7 @@ from . import trust_record
 from .prompt_files import prompt
 from .conversation_projection import earlier_turn_line, earlier_turns_in
 from .agent_runtime import (BUDGET_CODES, BUDGET_TEXTS, CURRENT_CONTEXT_FACT_CHARS, PROFILE_FACT_CHARS, GOAL_CONVERSATION_CHARS, MAX_PLAN_READING_CHARS,
-                            budget_stop_code, owner_context_fact, second_judgment_allowed, split_entrusted, utf8_prefix)
+                            budget_stop_code, current_context_fact, owner_context_fact, second_judgment_allowed, split_entrusted, utf8_prefix)
 from .current_context import without_moving_clock
 from .api_requests import CONTEXT_LINE_PREFIXES as API_SLOTS_LINES
 from .information_use import BROWSER_SIGNINS_PREFIX, ORDER_AUTHORITY_LINE
@@ -1500,8 +1500,7 @@ class Orchestration:
         # #937: the entrusted-work line is read as its own fact (``_entrusted_fact``).
         lines = split_entrusted(self._redact(self.sections.get('current_context') or ''))[0].split('\n')
         routes = [line for line in lines if line.startswith(ROUTE_LINE_PREFIXES)]
-        rest = '\n'.join(line for line in lines if not line.startswith(ROUTE_LINE_PREFIXES))
-        return (rest[:CURRENT_CONTEXT_FACT_CHARS] or 'none',
+        return (current_context_fact('\n'.join(line for line in lines if not line.startswith(ROUTE_LINE_PREFIXES))),
                 '\n'.join(routes)[:CONNECTIONS_FACT_CHARS] or 'none')
 
     def _entrusted_fact(self):

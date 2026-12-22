@@ -101,7 +101,7 @@ def test_marked_browser_write_resumes_once_on_fresh_capabilities(host):
     with mock.patch.object(service.decision_judge, 'connector_effect', return_value='irreversible'):
         caps, first = open_product()
         with pytest.raises(ToolError) as held:
-            caps.execute('browser_click', {'target': '장바구니', 'effect': 'mutate'})
+            caps.execute('browser_click', {'target': '장바구니', 'effect': 'mutate', 'approval_note': 'What this step does on the page.'})
         assert held.value.code == 'approval_required'
         assert first.posts == []
         offered = service._browser_request(job['id'])
@@ -110,11 +110,11 @@ def test_marked_browser_write_resumes_once_on_fresh_capabilities(host):
         assert service.browser_step_decision({'work_id': job['id'], 'decision': 'approve',
             'digest': offered['offer_digest']})['approved']
         resumed, second = open_product()
-        assert resumed.execute('browser_click', {'target': '장바구니', 'effect': 'mutate'})['title'] == '장바구니'
+        assert resumed.execute('browser_click', {'target': '장바구니', 'effect': 'mutate', 'approval_note': 'What this step does on the page.'})['title'] == '장바구니'
         assert second.posts == [('post', '/cart')]
         retried, third = open_product()
         with pytest.raises(ToolError) as replayed:
-            retried.execute('browser_click', {'target': '장바구니', 'effect': 'mutate'})
+            retried.execute('browser_click', {'target': '장바구니', 'effect': 'mutate', 'approval_note': 'What this step does on the page.'})
         assert replayed.value.code == 'effect_replayed'
         assert third.posts == []
         assert service._browser_request(job['id']) is None
@@ -384,7 +384,7 @@ class TestMarkedScheduled(scheduled._Runs):
         target=next(e['n'] for e in page['elements'] if e['name']=='More')
         with mock.patch.object(self.service.decision_judge,'connector_effect',return_value='payment') as decide:
             with pytest.raises(ToolError) as refused:
-                caps.execute('browser_click',{'target':str(target),'effect':'navigate'})
+                caps.execute('browser_click',{'target':str(target),'effect':'navigate', 'approval_note': 'What this step does on the page.'})
         decide.assert_called_once_with('browser_click @ https://notes.test',['More','button'],'',job['id'],target=('button','More'),form_method='')
         assert (refused.value.code,str(refused.value))==('unattended_run',msg('write_allowances.payment'))
         assert refused.value.ran is False

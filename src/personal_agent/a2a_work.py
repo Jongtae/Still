@@ -56,7 +56,7 @@ def answer_peer(peers, turn):
     if 'profile' in scope['sections']:
         sections['profile'] = service.owner_profile_snapshot(turn['question'], notes=False, recall=False)
     if 'current_context' in scope['sections']:
-        sections['current_context'] = service.current_context_text(store.job(work_id))
+        sections['current_context'] = service.current_context_text(store.job(work_id), approvals=False)
     outcomes = peers.owner_outcomes(peer_id)
     allowed = set(scope['tools']) | {'save_memory', 'tell_owner'}
     catalogue = worker_catalogue(service)

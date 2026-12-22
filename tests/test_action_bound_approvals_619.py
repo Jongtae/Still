@@ -46,7 +46,7 @@ class OnePaymentGate(unittest.TestCase):
         self.assertFalse(hasattr(ConversationJudgments, 'press_commits_payment'))
         approvals = Approvals()
         browser, driver = opened(approvals)
-        browser.click({'target': '예약하기', 'effect': 'mutate'})
+        browser.click({'target': '예약하기', 'effect': 'mutate', 'approval_note': 'What this step does on the page.'})
         self.assertEqual(driver.approved, [False])
         self.assertEqual(approvals.requests, [])
 
@@ -56,23 +56,23 @@ class OnePaymentGate(unittest.TestCase):
                 approvals = Approvals()
                 browser, driver = opened(approvals)
                 with self.assertRaises(ToolError) as caught:
-                    browser.click({'target': target, 'effect': effect})
+                    browser.click({'target': target, 'effect': effect, 'approval_note': 'What this step does on the page.'})
                 self.assertEqual(caught.exception.code, 'approval_required')
                 self.assertFalse([entry for entry in driver.log if entry[0] == 'click'], 'nothing was pressed')
                 self.assertEqual(len(approvals.requests), 1)
                 # The owner's approval of exactly that press lets it through, once.
                 approvals.issue(approvals.requests[0][0])
-                browser.click({'target': target, 'effect': effect})
+                browser.click({'target': target, 'effect': effect, 'approval_note': 'What this step does on the page.'})
                 self.assertEqual(driver.approved, [True])
 
     def test_an_approval_of_one_press_is_not_spent_on_another(self):
         approvals = Approvals()
         browser, driver = opened(approvals)
         with self.assertRaises(ToolError):
-            browser.click({'target': 'Buy now', 'effect': 'mutate'})
+            browser.click({'target': 'Buy now', 'effect': 'mutate', 'approval_note': 'What this step does on the page.'})
         approvals.issue(approvals.requests[0][0])
         with self.assertRaises(ToolError):
-            browser.click({'target': '메모 저장', 'effect': 'payment'})
+            browser.click({'target': '메모 저장', 'effect': 'payment', 'approval_note': 'What this step does on the page.'})
         self.assertFalse([entry for entry in driver.log if entry[0] == 'click'])
 
 

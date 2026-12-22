@@ -425,8 +425,11 @@ def authorize(service, job, binding, connection, operation, target, names=(), *,
     owner_steers = len(steers) if requested and not cap_code else None
     scoped = scoped_binding(binding)
     digest = service._browser_step_keys(scoped)['digest']
-    label = service._redact_known_secrets(f'{connection or "browser"} / {operation} / {target}' +
-                                        ('\n' + description if description else ''))
+    # #2125: a press or typing step's own preview already carries its address and target; a held submit's does not.
+    shown = f'{target}\n{description}' if operation == 'browser_submit' else description
+    label = service._redact_known_secrets(shown if cap_press and description else
+                                          f'{connection or "browser"} / {operation} / {target}' +
+                                          ('\n' + description if description else ''))
     if note:
         # #953: the AI's plain words first; the exact request below them is what is approved.
         from .code_run import APPROVAL_EXACT_LABEL
@@ -443,8 +446,9 @@ def authorize(service, job, binding, connection, operation, target, names=(), *,
         asks = not service.unattended_work(job) or service.self_set_write_wait(job)
         if require_note and not note and asks:
             # #953 (owner choice 2026-11-17): no approval request without the AI's plain words.
+            from .browser_session import STEP_WORDS_REQUIRED
             from .code_run import APPROVAL_NOTE_REQUIRED
-            raise not_run(ToolError(APPROVAL_NOTE_REQUIRED, 'approval_note_required'))
+            raise not_run(ToolError(STEP_WORDS_REQUIRED if browser_press else APPROVAL_NOTE_REQUIRED, 'approval_note_required'))
         looks = declared if effect is None and not cap_code and operation == 'browser_click' else None
         if request:service._request_browser_step(job, scoped, label, **({'declared_effect': looks} if looks else {}))
         raise not_run(ToolError(msg('write_allowances.wait'), 'approval_required'))

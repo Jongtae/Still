@@ -61,6 +61,17 @@ from .quickstart_service import (BROWSER_APPROVAL_PROMPT,
                                  split_approval_preview)
 
 
+#: #2125: how many waiting approvals a turn is told about, and how much of each part.
+WAITING_APPROVALS=3
+WAITING_PART_CHARS=400
+
+
+def page_step(row):
+    """Whether an approval request is a press, typing or submit on a page (#2125)."""
+    from .self_set_writes import BROWSER_PRESSES
+    return row.get('source_action') in BROWSER_PRESSES or row.get('action') in BROWSER_PRESSES
+
+
 class BrowserSignin:
     """Sign-in and approval operations over one owning service's existing state."""
 
@@ -75,7 +86,9 @@ class BrowserSignin:
         status['pending_steps']=[]
         for row in service.browser_step_requests():
             label = row.get('label', '')
-            summary, exact = ((label, '') if row['action'] in REQUEST_APPROVAL_ACTIONS else split_approval_preview(label))
+            summary, exact = ((label, '') if row['action'] in REQUEST_APPROVAL_ACTIONS and not page_step(row)
+                              else split_approval_preview(label))
+            if page_step(row):summary=' · '.join(summary.split('\n\n'))
             status['pending_steps'].append({
                 'work_id':row['work_id'],'action':row['action'],'label':summary,'exact_values':exact,
                 'host':row.get('host',''),'state':row.get('state'),'requested_at':row.get('requested_at'),
@@ -344,6 +357,40 @@ class BrowserSignin:
                     service.store.telegram.queue_notification(job['id'],owner,generation,'browser_approval_needed',
                                                               row['offer_digest'],surface)
 
+    def waiting_approvals_text(self, job):
+        """What each approval waiting in ``job``'s conversation would do, from that request's own record (#2125); '' for none.
+
+        Facts for the plan and the worker, so a question about an approval is not answered from what the
+        conversation happens to mention.  It settles nothing and grants nothing.
+        """
+        from .information_use import WAITING_APPROVAL_ITEM,WAITING_APPROVALS_LEAD
+        service=self.service
+        def part(text):
+            text=' '.join(str(text or '').split())
+            return text if len(text)<=WAITING_PART_CHARS else text[:WAITING_PART_CHARS-1]+'…'
+        owner,at=service.issuer_owner_id(job),float(job.get('created') or 0)
+        lines=[]
+        for row in reversed(self.browser_step_requests()):
+            work=service.store.job(row['work_id'])
+            if (not work or work['id']==job['id'] or not self.step_approval_pending(work['id'])
+                    or service.issuer_owner_id(work)!=owner or row.get('generation')!=service._owner_generation(owner)
+                    or (work.get('channel'),work.get('chat_id'))!=(job.get('channel'),job.get('chat_id'))):continue
+            summary,exact=split_approval_preview(row.get('label') or '')
+            if not exact:summary,exact='',row.get('label') or ''
+            held_submit='browser_submit' in (row.get('action'),row.get('source_action'))
+            minutes=max(0,int((at-float(row.get('requested_at') or 0))//60)) if at else 0
+            asked=part(service._redact_known_secrets(work.get('message') or '')) if service.owner_typed_work(work) else ''
+            lines.append(' | '.join(item for item in (
+                f'{WAITING_APPROVAL_ITEM}{minutes} minutes before this message',
+                f'while working on the owner request: {asked}' if asked else '',
+                f'description the owner was shown: {part(summary)}' if summary else 'no description was given',
+                # A page's own text and markup say less than the description, so they stand in only without one.
+                f'exact request: {part(exact)}' if not summary or not page_step(row) or held_submit else '',
+                'declared as only looking or moving between pages' if row.get('declared_effect') else '',
+                ) if item))
+            if len(lines)==WAITING_APPROVALS:break
+        return '\n'.join([WAITING_APPROVALS_LEAD,*lines]) if lines else ''
+
     def step_approval_pending(self, job_id):
         """Whether this Work waits for the owner's decision on a step it asked to approve (#1468)."""
         service=self.service
@@ -381,7 +428,7 @@ class BrowserSignin:
         from .quickstart_store import REQUEST_APPROVAL_ACTIONS
         if row.get('action') in REQUEST_APPROVAL_ACTIONS:
             # #1470: a request is shown as written (the AI's description first, when given).
-            title,summary,rest,check,exact=request_prompt_parts(label)
+            title,summary,rest,check,exact=request_prompt_parts(label,numbers_checked=not page_step(row))
             lines=[title]+([summary+('\n'+'\n'.join(rest) if rest else '')] if summary else [])+([check] if check else [])
             text='\n\n'.join(lines)
             if exact:text+='\n\n'+approval_exact_text(exact, 'notice.request_raw')
@@ -404,7 +451,7 @@ class BrowserSignin:
         row=service._browser_request(work_id) or {}
         label=row.get('label') or ''
         if label and row.get('action') in REQUEST_APPROVAL_ACTIONS:
-            title,summary,rest,check,exact=request_prompt_parts(label)
+            title,summary,rest,check,exact=request_prompt_parts(label,numbers_checked=not page_step(row))
             title,check=translate(title,lang),translate(check,lang)
             details=''.join('\n'+line for line in rest)
             parts=[(title,f'<b>{escape(title)}</b>')]

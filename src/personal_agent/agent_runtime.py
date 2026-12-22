@@ -446,6 +446,8 @@ REDACTED_ARGUMENTS={name:tool.recorded_by_length for name,tool in HOST_TOOLS.ite
 #: preparation goal is owner text the owner reads back, not a secret.
 #: Without a redactor it falls back to the length placeholder.
 SCRUBBED_ARGUMENTS={'schedule_preparation':('goal','title','offer'),
+                    # #2125: the AI's words for a step the owner may be asked to approve.
+                    'browser_click':('approval_note',),'browser_type':('approval_note',),
                     'update_check_state':('preparation_id','check_digest'),
                     # #798: a line's brief is the owner's own words, kept like a preparation goal.
                     'entrusted_line':('title','task','report_promise','rules','rule','open_matters',
@@ -496,6 +498,10 @@ def recorded_arguments(action,args,redact=None):
   except (ValueError,TypeError,RecursionError):edit=None
   # Match schedule_preparation: keep the source out of call records, including refused checks.
   if isinstance(edit,dict) and 'check' in edit:hidden=(*hidden,'value')
+ if action=='browser_type' and args.get('approval_note'):
+  # #2125: the note may repeat what is typed, which is never recorded.
+  from .browser_session import repeats_text
+  if repeats_text(args['approval_note'],args.get('text')):hidden=(*hidden,'approval_note')
  for field in (*hidden,*scrubbed):
   if field not in args:continue
   text=args.get(field)
@@ -672,6 +678,8 @@ BROWSER_SIGN_IN_DESCRIPTION=('When the request needs the owner\'s own account on
                              'site where you are already signed in. Before calling it, follow the route rule under url.')
 BROWSER_EFFECT_NOTE='Declare effect: read (only looking), navigate (moving between pages), mutate (changes account state such as a cart or a form), payment (pays; needs exact owner approval by default, or current owner-enabled payment autonomy). Still refuses card/one-time-code/password fields and their form buttons without the owner\'s approval whatever the label says. A confirmation question the page asks during the step is answered yes only when the step is declared mutate and the question is not about paying; otherwise it is declined and returned in dialogs.'
 BROWSER_EFFECT={**EFFECT,'description':BROWSER_EFFECT_NOTE}
+#: #2125: the words the owner reads first when a press or typing step waits for their approval.
+STEP_NOTE={**STRING,'description':'Give it whenever the step might change something: in the owner\'s language, one or two short sentences saying what happens if it runs, whether anything changes, and which request it is for. The owner reads it when Still asks their approval. Say what the step does, not what the page calls it; when unsure, read the page first. Never repeat a password, card number or code in it.'}
 #: #629: browser_open's argument guidance; the session note is about what an effect leaves in the session.
 BROWSER_OPEN_ARGUMENTS={'url':'The page address.'+BROWSER_SIGN_IN_NOTE,
                         'effect':BROWSER_EFFECT_NOTE+BROWSER_SESSION_NOTE,
@@ -1118,9 +1126,9 @@ DEFINITIONS=[
  schema('browser_open','Open a URL in the owner\'s own logged-in browser profile and return the page state: bounded visible text and a numbered list of interactive elements. Use for sites where the owner is signed in (shopping carts, account pages); public_page_read is enough for anonymous pages. A login_required state means the owner must log in first; never enter credentials. An element marked offscreen sits in a closed menu or panel and cannot be pressed yet: press the control that opens it first, or open its href with browser_open.',described({'url':STRING,'effect':BROWSER_EFFECT,'layout':{'type':'string','enum':['mobile','desktop']},'locale':STRING,'timezone':STRING},BROWSER_OPEN_ARGUMENTS),['url','effect']),
  schema('browser_read','Return the current page state of the owner\'s browser session again (visible text and numbered interactive elements), for example after the page changed. load_more (optional, 1-5): first scroll the page to its end up to that many times, for a list that adds rows only when scrolled; it stops early when nothing new appears and is bounded in time. The result then has loaded: rounds, why it stopped, new_content and the text that appeared (use browser_find to reach controls in the added rows). Scrolling never presses a control.',{'load_more':STRING}),
  schema('browser_find','Find visible text on the current browser page. Returns the matching lines and interactive elements, each element with its number for browser_click and its nearby text (near). It searches the first 300 interactive elements of the page, including those beyond the listed ones (more_elements counts them), by name or nearby text; when the page state says elements_capped, later controls are not searched, so scroll or narrow the page (for example a search or filter) instead of concluding a control is absent. Use it to reach the right control and to confirm the right item or price before acting.',{'text':STRING},['text']),
- schema('browser_click','Click one interactive element of the current browser page. target is the element number from the page state or its exact visible name. Returns the resulting page state.',{'target':STRING,'effect':BROWSER_EFFECT},['target','effect']),
+ schema('browser_click','Click one interactive element of the current browser page. target is the element number from the page state or its exact visible name. Returns the resulting page state.',{'target':STRING,'effect':BROWSER_EFFECT,'approval_note':STEP_NOTE},['target','effect']),
  schema('browser_sign_in',BROWSER_SIGN_IN_DESCRIPTION,described({'url':STRING},{'url':BROWSER_SIGN_IN_URL_TEXT}),['url']),
- schema('browser_type','Type text into one field of the current browser page (replacing its content). target is the element number or its visible name. Returns the resulting page state. Never type passwords, card numbers or one-time codes.',{'target':STRING,'text':STRING,'effect':BROWSER_EFFECT},['target','text','effect']),
+ schema('browser_type','Type text into one field of the current browser page (replacing its content). target is the element number or its visible name. Returns the resulting page state. Never type passwords, card numbers or one-time codes.',{'target':STRING,'text':STRING,'effect':BROWSER_EFFECT,'approval_note':STEP_NOTE},['target','text','effect']),
  schema('delegate_agent','Give a bounded task to a registered specialist. Pass relevant context explicitly. Separate model execution returns a report; specialists cannot recursively delegate or write notes.',{'agent_id':STRING,'task':STRING},['agent_id','task']),
 ]
 
@@ -5237,6 +5245,17 @@ PROFILE_FACT_CHARS=PROFILE_SECTION_CHARS
 #: #1582: the snapshot's fixed preamble and the day's running note used most of 1200, so a saved place
 #: (anchor) the plan needs to judge 'answer on an assumption or ask first' was cut away.
 CURRENT_CONTEXT_FACT_CHARS=2400
+#: #2125: what the waiting approvals would do has its own bound: at most three records and their lead.
+WAITING_APPROVALS_FACT_CHARS=5000
+
+def current_context_fact(text):
+ """The current-context section cut to its fact bound, the waiting-approval lines first under their own bound
+ (#2125), so neither they nor the snapshot cut the other."""
+ from .information_use import WAITING_APPROVAL_ITEM,WAITING_APPROVALS_LEAD
+ lines=str(text or '').split('\n')
+ waiting=[line for line in lines if line.startswith((WAITING_APPROVALS_LEAD,WAITING_APPROVAL_ITEM))]
+ rest='\n'.join(line for line in lines if line not in waiting)[:CURRENT_CONTEXT_FACT_CHARS]
+ return '\n'.join(part for part in ('\n'.join(waiting)[:WAITING_APPROVALS_FACT_CHARS],rest) if part) or 'none'
 REPORT_ITEM_CHARS=200
 REPORT_ITEMS=3
 
@@ -5266,7 +5285,8 @@ def path_key(action,args,page=None):
 
  A search is the same path when every argument matches after whitespace and
  case normalisation (query, provider, locale, mode); a page step is the same
- when action, target, input digests and the declared ``effect`` match on the
+ when action, target, input digests and the declared ``effect`` match (never the
+ ``approval_note``, which only describes the step, #2125) on the
  same page digest (#620: a step re-declared ``payment`` after a refusal is
  another call).  Other actions keep the exact-argument ``duplicate_call`` guard.
  """
@@ -5276,7 +5296,7 @@ def path_key(action,args,page=None):
   # Digests only: typed text (possibly a password or card number, #656) is
   # never held, even in memory, as part of a key.
   return json.dumps([action,sorted((key,hashlib.sha256(_normalized(value).encode()).hexdigest())
-                                   for key,value in args.items()),page])
+                                   for key,value in args.items() if key!='approval_note'),page])
  return None
 
 #: #620 (OpenHands StuckDetector): failures that say nothing about the call's own input - a
@@ -5476,7 +5496,7 @@ def owner_context_fact(sections,clean):
  # #937: the entrusted-work line is its own fact, so a long snapshot never cuts it off.
  current,entrusted=split_entrusted(str(clean(sections.get('current_context') or '') or ''))
  return (f"owner_profile: {fact('profile',PROFILE_FACT_CHARS)}\n"
-         f"current_context: {current[:CURRENT_CONTEXT_FACT_CHARS] or 'none'}\n"
+         f"current_context: {current_context_fact(current)}\n"
          f"entrusted_work: {entrusted or 'none'}")
 
 def split_entrusted(text):

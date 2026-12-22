@@ -585,7 +585,7 @@ class BrowserCaller(_Delegating, _Case):
         job = self.rootless_job()
         browser, driver = self.browser(job)
         try:
-            browser.click({'target': 'Buy now', 'effect': 'payment'})
+            browser.click({'target': 'Buy now', 'effect': 'payment', 'approval_note': 'What this step does on the page.'})
         except ToolError:
             pass
         return driver.approved

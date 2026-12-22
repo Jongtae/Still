@@ -190,9 +190,9 @@ CLASSIFIED_TABLES = {
                        'no per-press judgment)')
        for name in ('COMMIT_PHRASES', 'COMMIT_VERBS', 'COMMIT_NOUN_END', 'COMMIT_NOUN_ALONE', 'COMMIT_NOUN_PRICE',
                     'COMMIT_QUESTION')},
-    ('browser_session.py', 'action_input_safe.sensitive_name'): (
+    ('browser_session.py', 'sensitive_name'): (
         'enforcement', 'secret field names (비밀번호, 인증번호, 토큰, 키): a value typed into such a field is never '
-                       'approved silently; a match only refuses'),
+                       'approved silently; a match only refuses, or leaves the typed value out of an approval request (#2125)'),
     ('quickstart_service.py', '_SUBSCRIPTION_SECRET'): (
         'enforcement', 'secret names: a /search query that names a secret is not sent in the subscription CLI '
                        'preflight; a match only withholds'),
@@ -227,6 +227,8 @@ CLASSIFIED_TABLES = {
         'own-text', 'the "not reported" sentinel Still writes when a model does not report its identity'),
     ('information_use.py', 'BROWSER_SIGNINS_PREFIX'): (
         'own-text', "the browser sign-ins line Still's current context renders (quickstart BROWSER_SIGNINS_LINE)"),
+    ('information_use.py', 'WAITING_APPROVAL_ITEM'): (
+        'own-text', "the start of each waiting-approval line Still's current context renders (#2125)"),
     # --- open findings, each removed by the named issue ----------------------
     # OWNER-ACT-01 (#172) removed the calendar approve/cancel word tables listed here.
     # RULES-OUT-01 (#173, slice A) removed the knowledge, settings, workspace, mail and note
