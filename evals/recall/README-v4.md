@@ -11,10 +11,10 @@ model-free tests only, with no models, embeddings or live CLI calls.
 The light-model comparison was dropped by owner decision on 2026-11-17
 (#921 comment 6932582020); this fixture is kept as regression input.
 
-V4 reads v3's JSON. Every v3 row retains its object, flags and relative order;
+V4 was built from v3's JSON, which has since been removed (#2140); v4 is now the committed source. Every v3 row retains its object, flags and relative order;
 every v3 case retains all fields except `split`, which becomes `dev`. Owner
-and fixture date (`2026-03-25`) are unchanged. V1, v2 and v3 JSON files remain
-byte-identical, with their SHA-256 digests pinned in the v4 test. The only
+and fixture date (`2026-03-25`) are unchanged. The v1 JSON file remains
+byte-identical, with its SHA-256 digest pinned in the v4 test. The only
 loader change adds `recall-pairs/4` to `VERSIONS`; unknown versions remain
 invalid. Schema, arms, scorer, gate and product code are unchanged.
 
@@ -126,10 +126,5 @@ performance, or evidence that recalled facts are used correctly in answers.
 From the repository root, with `PYTHON` set to the project's venv interpreter:
 
 ```sh
-python evals/recall/build_v4.py
-python evals/recall/build_v4.py --check
-PYTHONPATH=src:evals:. "$PYTHON" -m pytest -q tests/test_recall_pairs_v4.py tests/test_recall_pairs_v3.py tests/test_recall_pairs_v2.py tests/test_recall_pairs.py -p no:cacheprovider
+PYTHONPATH=src:evals:. "$PYTHON" -m pytest -q tests/test_recall_pairs_v4.py tests/test_recall_pairs.py -p no:cacheprovider
 ```
-
-The builder uses only the standard library and writes deterministic UTF-8
-JSON with a final newline. `--check` compares bytes without writing.

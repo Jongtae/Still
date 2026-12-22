@@ -17,7 +17,7 @@ from agentos_eval.recall_regression_report import facet_report, gate_row, markdo
 from personal_agent.orchestrator import worker_catalogue  # noqa: E402
 from personal_agent.quickstart_store import QuickStore  # noqa: E402
 from agentos_eval.recall_record import PurposeRouter  # noqa: E402
-from test_recall_pairs_v3 import assert_no_needed_overlap, terms, stem, FUNCTION_WORDS  # noqa: E402
+from recall_helpers import assert_no_needed_overlap, terms, stem, FUNCTION_WORDS  # noqa: E402
 from test_921_recall_regression import tiny, plan  # noqa: E402
 
 BASE=ROOT/'evals/recall/recall-pairs-v4.json'

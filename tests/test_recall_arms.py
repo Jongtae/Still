@@ -20,14 +20,14 @@ def dev_data(version):
     return data
 
 
-@pytest.mark.parametrize('version', [2, 3])
+@pytest.mark.parametrize('version', [4])
 def test_prefix_lexical_reuses_product_shortening_on_dev_only(version, tmp_path):
     data = dev_data(version)
     store = QuickStore(tmp_path / 'prefix')
     refs = pairs.seed(store, data)
     retrieve = arms.prefix_lexical(store, data)
     assert rr.resolve_arm('prefix-lexical').factory is arms.prefix_lexical
-    if version == 3:
+    if version == 4:
         case = next(c for c in data['cases'] if '[particle]' in c['note'])
         assert refs[case['needed'][0]] in retrieve(case['query'])
     else:
@@ -240,7 +240,7 @@ def test_runtime_memory_write_fails_digest_guard(monkeypatch, data, seeded):
         pairs.run(arms.runtime(store, data), data['cases'][:1], refs)
 
 
-@pytest.mark.parametrize('version', [1, 2])
+@pytest.mark.parametrize('version', [1, 4])
 def test_runtime_run_arm_and_report_both_fixtures(version):
     # Full-fixture smoke only: no heldout recall/noise targets or printed retrievals.
     data = pairs.load(ROOT / f'evals/recall/recall-pairs-v{version}.json')
@@ -303,7 +303,7 @@ def test_runtime_replay_rejects_fixture_case_or_plan_input_mismatch(data,fault):
 
 
 def test_runtime_resolved_dev_followups_and_lexical_controls(tmp_path):
-    data = dev_data(2)
+    data = pairs.load(ROOT / 'evals/recall/recall-pairs-v1.json')
     wanted = {'d-follow':['r4'],'h-follow':['r18'],'d-lex-instrument':['r1'],
               'd-lex-last-day':['r13'],'d-lex-desk':['r14'],'h-lex-tool':['r15']}
     data['cases'] = [case for case in data['cases'] if case['id'] in wanted]
@@ -321,7 +321,7 @@ def test_runtime_resolved_dev_followups_and_lexical_controls(tmp_path):
 
 def synthetic_data():
     # Four independently authored dev probes from the accepted diagnosis.
-    data = dev_data(2)
+    data = dev_data(1)
     data['rows'] += [dict(ref='s883-a',key='profile.synthetic883.a',content='quartzclang compiler flags'),
                      dict(ref='s883-b',key='profile.synthetic883.b',content='velvostring rehearsal Tuesday'),
                      dict(ref='s883-c',key='profile.synthetic883.c',content='rehearsal notes archived')]
