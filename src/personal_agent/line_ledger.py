@@ -42,7 +42,7 @@ DDL = '''
 CREATE TABLE IF NOT EXISTS line_ledger_reads(
   id INTEGER PRIMARY KEY AUTOINCREMENT, line_id TEXT NOT NULL, source TEXT NOT NULL, work_id TEXT,
   read_at REAL NOT NULL, spec_digest TEXT NOT NULL, content_digest TEXT NOT NULL, host TEXT NOT NULL,
-  path TEXT NOT NULL, figures TEXT NOT NULL, evidence_class TEXT NOT NULL);
+  path TEXT NOT NULL, figures TEXT NOT NULL, evidence_class TEXT NOT NULL, opening INTEGER NOT NULL DEFAULT 0);
 CREATE INDEX IF NOT EXISTS line_ledger_reads_line ON line_ledger_reads(line_id, source, read_at);
 CREATE TABLE IF NOT EXISTS line_ledger_owner_baselines(
   root_id TEXT NOT NULL, window_start REAL NOT NULL, work_id TEXT NOT NULL, value TEXT NOT NULL,
@@ -55,6 +55,16 @@ CREATE TABLE IF NOT EXISTS line_ledger_days(
   unknown TEXT NOT NULL, evidence_class TEXT NOT NULL, settled_at REAL NOT NULL,
   PRIMARY KEY(line_id, source, day));
 '''
+
+
+def migrate(db):
+    """#2138: add ``opening`` to a store created before it.  Only a source whose buffer never filled still holds
+    its first read; a full one may have lost it and stays unmarked, so its cumulative measure stays unknown."""
+    if 'opening' in {row[1] for row in db.execute('PRAGMA table_info(line_ledger_reads)')}:
+        return
+    db.execute('ALTER TABLE line_ledger_reads ADD COLUMN opening INTEGER NOT NULL DEFAULT 0')
+    db.execute('UPDATE line_ledger_reads SET opening=1 WHERE id IN (SELECT min(id) FROM line_ledger_reads '
+               'GROUP BY line_id, source HAVING count(*) < ?)', (MAX_READS_KEPT,))
 
 
 def figure(data, name, path):
@@ -141,6 +151,7 @@ class LineLedger:
         if ensure:
             with store.db() as db:
                 db.executescript(DDL)
+                migrate(db)
 
     # -- the one writer of figures -----------------------------------------------------------------------------
 
@@ -154,13 +165,16 @@ class LineLedger:
                 db.execute('BEGIN IMMEDIATE')
                 return self.record(line_id, source, read, data, provenance, work_id=work_id, read_at=read_at, db=db)
         found = figures(read, data)
+        # #2138: a source's first read opens its cumulative measure, so it outlives the rolling buffer.
+        opening = db.execute('SELECT 1 FROM line_ledger_reads WHERE line_id=? AND source=? LIMIT 1',
+                             (line_id, source)).fetchone() is None
         cursor = db.execute(
             'INSERT INTO line_ledger_reads(line_id,source,work_id,read_at,spec_digest,content_digest,host,path,figures,'
-            'evidence_class) VALUES (?,?,?,?,?,?,?,?,?,?)',
+            'evidence_class,opening) VALUES (?,?,?,?,?,?,?,?,?,?,?)',
             (line_id, source, work_id, self.clock() if read_at is None else read_at, spec_digest(read), provenance.get('content_digest') or '',
-             read['host'], read['path'], json.dumps(found, sort_keys=True), EVIDENCE_CLASS))
-        db.execute('DELETE FROM line_ledger_reads WHERE line_id=? AND source=? AND id NOT IN ('
-                   'SELECT id FROM line_ledger_reads WHERE line_id=? AND source=? ORDER BY id DESC LIMIT ?)',
+             read['host'], read['path'], json.dumps(found, sort_keys=True), EVIDENCE_CLASS, int(opening)))
+        db.execute('DELETE FROM line_ledger_reads WHERE line_id=? AND source=? AND opening=0 AND id NOT IN ('
+                   'SELECT id FROM line_ledger_reads WHERE line_id=? AND source=? ORDER BY opening DESC, id DESC LIMIT ?)',
                    (line_id, source, line_id, source, MAX_READS_KEPT))
         return cursor.lastrowid
 
@@ -262,8 +276,9 @@ class LineLedger:
         out = {}
         for source in sources:
             rows = self.reads(line_id, db, source=source)
-            # A full retention buffer cannot prove that its first remaining read opened an earlier window.
-            earliest = rows[0]['read_at'] if len(rows) == MAX_READS_KEPT else None
+            # A full retention buffer cannot prove that its first remaining read opened an earlier window, unless
+            # that read is the source's kept opening (#2138).
+            earliest = rows[0]['read_at'] if len(rows) >= MAX_READS_KEPT and not rows[0].get('opening') else None
 
             def measure(start, *, day=False):
                 clipped = earliest is not None and (start is None or start <= earliest)

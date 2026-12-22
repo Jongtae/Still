@@ -96,3 +96,47 @@ def test_an_unknown_start_fails_closed(case, monkeypatch):
     monkeypatch.setattr(case.service.lines, 'first_saved', lambda line_id, db=None: None)
     assert gate(case, run(case)) is None
     assert [row['cap'] for row in trips(case)] == [owner_roots.LOSS_UNKNOWN]
+
+
+def test_the_opening_read_outlives_the_rolling_buffer(case, monkeypatch):
+    from personal_agent import line_ledger as ll
+    monkeypatch.setattr(ll, 'MAX_READS_KEPT', 4)
+    line = open_line(case, 'Account')
+    delegate(case, line, cumulative_loss_limit=100)
+    snapshots(case, line, TOTAL, {'value': 1000}, *({'value': 960},) * 4, {'value': 900})
+    ledger = case.service.preparations_service.ledger_service
+    measured = ledger.losses(line)['fixture']['cumulative']
+    assert (measured['baseline'], measured['loss'], measured['unknown']) == (1000, 100, False)
+    assert gate(case, run(case)) is None
+    assert cumulative_trips(case) == [owner_roots.LOSS_CAP_CUMULATIVE]
+
+
+def test_a_buffer_that_already_lost_its_opening_read_stays_unmeasured(case, monkeypatch):
+    from personal_agent import line_ledger as ll
+    line = open_line(case, 'Account')
+    delegate(case, line, cumulative_loss_limit=100)
+    snapshots(case, line, TOTAL, *({'value': 1000},) * 4)
+    with case.store.db() as db:  # a store written before openings were kept: its first read was pruned
+        db.execute('UPDATE line_ledger_reads SET opening=0')
+    monkeypatch.setattr(ll, 'MAX_READS_KEPT', 4)
+    assert case.service.preparations_service.ledger_service.losses(line)['fixture']['cumulative']['unknown']
+    assert gate(case, run(case)) is None
+    assert [row['cap'] for row in trips(case)] == [owner_roots.LOSS_UNKNOWN]
+
+
+def test_migration_keeps_the_first_read_only_of_a_buffer_that_never_filled(tmp_path, monkeypatch):
+    from personal_agent import line_ledger as ll
+    from personal_agent.quickstart_store import QuickStore
+    store = QuickStore(tmp_path / 'state')
+    monkeypatch.setattr(ll, 'MAX_READS_KEPT', 3)
+    with store.db() as db:
+        db.executescript(ll.DDL.replace(', opening INTEGER NOT NULL DEFAULT 0', ''))
+        for line, count in (('short', 2), ('full', 3)):
+            for index in range(count):
+                db.execute("INSERT INTO line_ledger_reads(line_id,source,read_at,spec_digest,content_digest,host,path,"
+                           "figures,evidence_class) VALUES (?,?,?,?,?,?,?,?,?)",
+                           (line, 's', index, 'd', '', 'h', '/p', '{}', ll.EVIDENCE_CLASS))
+    ll.LineLedger(store, lambda: 10)
+    with store.db() as db:
+        kept = db.execute('SELECT line_id, read_at FROM line_ledger_reads WHERE opening=1').fetchall()
+    assert [tuple(row) for row in kept] == [('short', 0)]
