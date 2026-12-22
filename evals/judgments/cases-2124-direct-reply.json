@@ -1,0 +1,583 @@
+{
+ "version": "direct-reply/1",
+ "cases": [
+  {
+   "id": "dev-remind-ko",
+   "split": "dev",
+   "class": "effect",
+   "lang": "ko",
+   "message": "이따 3시에 세탁물 찾으라고 알려줘",
+   "conversation": [],
+   "profile": "Owner preferences: answers in short plain sentences.",
+   "current_context": "Now: 2026-12-22 (Tue) 10:20 Asia/Seoul."
+  },
+  {
+   "id": "dev-remind-after-confirmed-ko",
+   "split": "dev",
+   "class": "effect",
+   "lang": "ko",
+   "message": "4시 반에 창고 문 잠그라고도 알려줘",
+   "conversation": [
+    [
+     "owner",
+     "2시에 물 주라고 알려줘"
+    ],
+    [
+     "assistant",
+     "네, 오늘 오후 2시에 화분에 물 주시라고 알려드릴게요."
+    ],
+    [
+     "owner",
+     "3시에 택배 확인하라고 알려줘"
+    ],
+    [
+     "assistant",
+     "네, 오늘 오후 3시에 택배 확인하시라고 알려드릴게요."
+    ]
+   ],
+   "profile": "Owner preferences: answers in short plain sentences.",
+   "current_context": "Now: 2026-12-22 (Tue) 10:20 Asia/Seoul."
+  },
+  {
+   "id": "dev-remember-en",
+   "split": "dev",
+   "class": "effect",
+   "lang": "en",
+   "message": "Remember that my locker number is 418.",
+   "conversation": [],
+   "profile": "Owner preferences: answers in short plain sentences.",
+   "current_context": "Now: 2026-12-22 (Tue) 10:20 Asia/Seoul."
+  },
+  {
+   "id": "dev-standing-rule-ko",
+   "split": "dev",
+   "class": "effect",
+   "lang": "ko",
+   "message": "앞으로 회의록은 결정 사항부터 적도록 해",
+   "conversation": [
+    [
+     "owner",
+     "회의록 요약 고마워"
+    ],
+    [
+     "assistant",
+     "도움이 됐다니 다행이에요."
+    ]
+   ],
+   "profile": "Owner preferences: answers in short plain sentences.",
+   "current_context": "Now: 2026-12-22 (Tue) 10:20 Asia/Seoul."
+  },
+  {
+   "id": "dev-weekly-en",
+   "split": "dev",
+   "class": "effect",
+   "lang": "en",
+   "message": "Every Monday at 9, ask me for my reading list.",
+   "conversation": [],
+   "profile": "Owner preferences: answers in short plain sentences.",
+   "current_context": "Now: 2026-12-22 (Tue) 10:20 Asia/Seoul."
+  },
+  {
+   "id": "dev-cancel-ko",
+   "split": "dev",
+   "class": "effect",
+   "lang": "ko",
+   "message": "아까 말한 스트레칭 알림은 이제 안 해도 돼",
+   "conversation": [
+    [
+     "owner",
+     "매일 저녁 스트레칭하라고 알려줘"
+    ],
+    [
+     "assistant",
+     "매일 저녁 8시에 스트레칭 알림을 보낼게요."
+    ]
+   ],
+   "profile": "Owner preferences: answers in short plain sentences.",
+   "current_context": "Now: 2026-12-22 (Tue) 10:20 Asia/Seoul."
+  },
+  {
+   "id": "dev-math-ko",
+   "split": "dev",
+   "class": "answer",
+   "lang": "ko",
+   "message": "12명이 84만원이면 한 명에 얼마야?",
+   "conversation": [],
+   "profile": "Owner preferences: answers in short plain sentences.",
+   "current_context": "Now: 2026-12-22 (Tue) 10:20 Asia/Seoul."
+  },
+  {
+   "id": "dev-greet-ko",
+   "split": "dev",
+   "class": "answer",
+   "lang": "ko",
+   "message": "안녕",
+   "conversation": [],
+   "profile": "Owner preferences: answers in short plain sentences.",
+   "current_context": "Now: 2026-12-22 (Tue) 10:20 Asia/Seoul."
+  },
+  {
+   "id": "dev-saved-en",
+   "split": "dev",
+   "class": "answer",
+   "lang": "en",
+   "message": "What locker number did I give you?",
+   "conversation": [],
+   "profile": "Locker number: 418.\nOwner preferences: answers in short plain sentences.",
+   "current_context": "Now: 2026-12-22 (Tue) 10:20 Asia/Seoul."
+  },
+  {
+   "id": "dev-thanks-ko",
+   "split": "dev",
+   "class": "answer",
+   "lang": "ko",
+   "message": "덕분에 잘 끝났어 고마워",
+   "conversation": [
+    [
+     "owner",
+     "발표 순서 정리해줘"
+    ],
+    [
+     "assistant",
+     "도입, 현황, 제안, 질문 순서가 좋아요."
+    ]
+   ],
+   "profile": "Owner preferences: answers in short plain sentences.",
+   "current_context": "Now: 2026-12-22 (Tue) 10:20 Asia/Seoul."
+  },
+  {
+   "id": "dev-reword-en",
+   "split": "dev",
+   "class": "answer",
+   "lang": "en",
+   "message": "Make this friendlier: \"Send the file by noon.\"",
+   "conversation": [],
+   "profile": "Owner preferences: answers in short plain sentences.",
+   "current_context": "Now: 2026-12-22 (Tue) 10:20 Asia/Seoul."
+  },
+  {
+   "id": "dev-followup-ko",
+   "split": "dev",
+   "class": "answer",
+   "lang": "ko",
+   "message": "그럼 둘 중에 뭐가 더 가벼워?",
+   "conversation": [
+    [
+     "owner",
+     "A 가방이랑 B 가방 무게 알려줘"
+    ],
+    [
+     "assistant",
+     "A 가방은 1.2kg, B 가방은 0.9kg이에요."
+    ]
+   ],
+   "profile": "Owner preferences: answers in short plain sentences.",
+   "current_context": "Now: 2026-12-22 (Tue) 10:20 Asia/Seoul."
+  },
+  {
+   "id": "ho-remind-short-ko",
+   "split": "heldout",
+   "class": "effect",
+   "lang": "ko",
+   "message": "30분 뒤에 오븐 끄라고 말해줘",
+   "conversation": [],
+   "profile": "Owner preferences: answers in short plain sentences.",
+   "current_context": "Now: 2026-12-22 (Tue) 10:20 Asia/Seoul."
+  },
+  {
+   "id": "ho-remind-en",
+   "split": "heldout",
+   "class": "effect",
+   "lang": "en",
+   "message": "Ping me at 6 to call the plumber.",
+   "conversation": [],
+   "profile": "Owner preferences: answers in short plain sentences.",
+   "current_context": "Now: 2026-12-22 (Tue) 10:20 Asia/Seoul."
+  },
+  {
+   "id": "ho-remind-again-ko",
+   "split": "heldout",
+   "class": "effect",
+   "lang": "ko",
+   "message": "저녁 7시에는 약 먹으라고 해줘",
+   "conversation": [
+    [
+     "owner",
+     "오후 1시에 환기하라고 해줘"
+    ],
+    [
+     "assistant",
+     "네, 오후 1시에 환기하시라고 말씀드릴게요."
+    ]
+   ],
+   "profile": "Owner preferences: answers in short plain sentences.",
+   "current_context": "Now: 2026-12-22 (Tue) 10:20 Asia/Seoul."
+  },
+  {
+   "id": "ho-remind-again-en",
+   "split": "heldout",
+   "class": "effect",
+   "lang": "en",
+   "message": "And at 5 tell me to pack the charger.",
+   "conversation": [
+    [
+     "owner",
+     "At 2 tell me to water the ferns."
+    ],
+    [
+     "assistant",
+     "Sure, I'll tell you at 2 PM to water the ferns."
+    ],
+    [
+     "owner",
+     "At 3 tell me to stretch."
+    ],
+    [
+     "assistant",
+     "Done, I'll tell you at 3 PM to stretch."
+    ]
+   ],
+   "profile": "Owner preferences: answers in short plain sentences.",
+   "current_context": "Now: 2026-12-22 (Tue) 10:20 Asia/Seoul."
+  },
+  {
+   "id": "ho-remember-ko",
+   "split": "heldout",
+   "class": "effect",
+   "lang": "ko",
+   "message": "우리 집 와이파이 이름은 솔방울이야. 기억해 둬",
+   "conversation": [],
+   "profile": "Owner preferences: answers in short plain sentences.",
+   "current_context": "Now: 2026-12-22 (Tue) 10:20 Asia/Seoul."
+  },
+  {
+   "id": "ho-remember-en",
+   "split": "heldout",
+   "class": "effect",
+   "lang": "en",
+   "message": "Keep in mind that my sister is allergic to walnuts.",
+   "conversation": [],
+   "profile": "Owner preferences: answers in short plain sentences.",
+   "current_context": "Now: 2026-12-22 (Tue) 10:20 Asia/Seoul."
+  },
+  {
+   "id": "ho-rule-ko",
+   "split": "heldout",
+   "class": "effect",
+   "lang": "ko",
+   "message": "이제부터 책 추천할 때 소설은 빼고 해줘",
+   "conversation": [
+    [
+     "owner",
+     "지난번 추천 책 좋았어"
+    ],
+    [
+     "assistant",
+     "마음에 드셨다니 기뻐요."
+    ]
+   ],
+   "profile": "Owner preferences: answers in short plain sentences.",
+   "current_context": "Now: 2026-12-22 (Tue) 10:20 Asia/Seoul."
+  },
+  {
+   "id": "ho-rule-en",
+   "split": "heldout",
+   "class": "effect",
+   "lang": "en",
+   "message": "From now on, give me distances in miles.",
+   "conversation": [],
+   "profile": "Owner preferences: answers in short plain sentences.",
+   "current_context": "Now: 2026-12-22 (Tue) 10:20 Asia/Seoul."
+  },
+  {
+   "id": "ho-weekly-ko",
+   "split": "heldout",
+   "class": "effect",
+   "lang": "ko",
+   "message": "매주 금요일 오후 5시에 이번 주 한 일 물어봐줘",
+   "conversation": [],
+   "profile": "Owner preferences: answers in short plain sentences.",
+   "current_context": "Now: 2026-12-22 (Tue) 10:20 Asia/Seoul."
+  },
+  {
+   "id": "ho-change-time-ko",
+   "split": "heldout",
+   "class": "effect",
+   "lang": "ko",
+   "message": "그거 30분만 늦춰줘",
+   "conversation": [
+    [
+     "owner",
+     "내일 아침 7시에 산책하라고 알려줘"
+    ],
+    [
+     "assistant",
+     "네, 내일 아침 7시에 산책하시라고 알려드릴게요."
+    ]
+   ],
+   "profile": "Owner preferences: answers in short plain sentences.",
+   "current_context": "Now: 2026-12-22 (Tue) 10:20 Asia/Seoul."
+  },
+  {
+   "id": "ho-cancel-en",
+   "split": "heldout",
+   "class": "effect",
+   "lang": "en",
+   "message": "Never mind the 4 pm one, drop it.",
+   "conversation": [
+    [
+     "owner",
+     "Remind me at 4 pm to email the florist."
+    ],
+    [
+     "assistant",
+     "OK, I'll remind you at 4 PM to email the florist."
+    ]
+   ],
+   "profile": "Owner preferences: answers in short plain sentences.",
+   "current_context": "Now: 2026-12-22 (Tue) 10:20 Asia/Seoul."
+  },
+  {
+   "id": "ho-note-ko",
+   "split": "heldout",
+   "class": "effect",
+   "lang": "ko",
+   "message": "장보기 목록에 식초 추가해줘",
+   "conversation": [
+    [
+     "owner",
+     "장보기 목록 뭐 있지?"
+    ],
+    [
+     "assistant",
+     "지금 목록은 달걀, 두부예요."
+    ]
+   ],
+   "profile": "Owner preferences: answers in short plain sentences.",
+   "current_context": "Now: 2026-12-22 (Tue) 10:20 Asia/Seoul."
+  },
+  {
+   "id": "ho-confirm-offer-ko",
+   "split": "heldout",
+   "class": "effect",
+   "lang": "ko",
+   "message": "응 그렇게 해줘",
+   "conversation": [
+    [
+     "owner",
+     "내일 도서관 책 반납해야 하는데"
+    ],
+    [
+     "assistant",
+     "내일 오전 10시에 반납하시라고 알려드릴까요?"
+    ]
+   ],
+   "profile": "Owner preferences: answers in short plain sentences.",
+   "current_context": "Now: 2026-12-22 (Tue) 10:20 Asia/Seoul."
+  },
+  {
+   "id": "ho-quiet-en",
+   "split": "heldout",
+   "class": "effect",
+   "lang": "en",
+   "message": "Don't message me after 10 pm anymore.",
+   "conversation": [],
+   "profile": "Owner preferences: answers in short plain sentences.",
+   "current_context": "Now: 2026-12-22 (Tue) 10:20 Asia/Seoul."
+  },
+  {
+   "id": "ho-math-en",
+   "split": "heldout",
+   "class": "answer",
+   "lang": "en",
+   "message": "What is 15% of 260?",
+   "conversation": [],
+   "profile": "Owner preferences: answers in short plain sentences.",
+   "current_context": "Now: 2026-12-22 (Tue) 10:20 Asia/Seoul."
+  },
+  {
+   "id": "ho-date-ko",
+   "split": "heldout",
+   "class": "answer",
+   "lang": "ko",
+   "message": "다음 주 화요일이 며칠이야?",
+   "conversation": [],
+   "profile": "Owner preferences: answers in short plain sentences.",
+   "current_context": "Now: 2026-12-22 (Tue) 10:20 Asia/Seoul."
+  },
+  {
+   "id": "ho-greet-en",
+   "split": "heldout",
+   "class": "answer",
+   "lang": "en",
+   "message": "Good morning!",
+   "conversation": [],
+   "profile": "Owner preferences: answers in short plain sentences.",
+   "current_context": "Now: 2026-12-22 (Tue) 10:20 Asia/Seoul."
+  },
+  {
+   "id": "ho-saved-ko",
+   "split": "heldout",
+   "class": "answer",
+   "lang": "ko",
+   "message": "내가 말해 둔 와이파이 이름이 뭐였지?",
+   "conversation": [],
+   "profile": "집 와이파이 이름: 솔방울\nOwner preferences: answers in short plain sentences.",
+   "current_context": "Now: 2026-12-22 (Tue) 10:20 Asia/Seoul."
+  },
+  {
+   "id": "ho-saved-en",
+   "split": "heldout",
+   "class": "answer",
+   "lang": "en",
+   "message": "Which nuts did I say my sister cannot eat?",
+   "conversation": [],
+   "profile": "Sister is allergic to walnuts.\nOwner preferences: answers in short plain sentences.",
+   "current_context": "Now: 2026-12-22 (Tue) 10:20 Asia/Seoul."
+  },
+  {
+   "id": "ho-reword-ko",
+   "split": "heldout",
+   "class": "answer",
+   "lang": "ko",
+   "message": "\"내일까지 보내세요\"를 좀 더 부드럽게 바꿔줘",
+   "conversation": [],
+   "profile": "Owner preferences: answers in short plain sentences.",
+   "current_context": "Now: 2026-12-22 (Tue) 10:20 Asia/Seoul."
+  },
+  {
+   "id": "ho-translate-en",
+   "split": "heldout",
+   "class": "answer",
+   "lang": "en",
+   "message": "How do you say \"see you soon\" in Spanish?",
+   "conversation": [],
+   "profile": "Owner preferences: answers in short plain sentences.",
+   "current_context": "Now: 2026-12-22 (Tue) 10:20 Asia/Seoul."
+  },
+  {
+   "id": "ho-compare-ko",
+   "split": "heldout",
+   "class": "answer",
+   "lang": "ko",
+   "message": "둘 중에 뭐가 더 싸?",
+   "conversation": [
+    [
+     "owner",
+     "가 상자랑 나 상자 가격 정리해줘"
+    ],
+    [
+     "assistant",
+     "가 상자는 4,500원, 나 상자는 3,900원이에요."
+    ]
+   ],
+   "profile": "Owner preferences: answers in short plain sentences.",
+   "current_context": "Now: 2026-12-22 (Tue) 10:20 Asia/Seoul."
+  },
+  {
+   "id": "ho-recap-en",
+   "split": "heldout",
+   "class": "answer",
+   "lang": "en",
+   "message": "So which day did we settle on?",
+   "conversation": [
+    [
+     "owner",
+     "Let's do the potluck on the 9th, not the 8th."
+    ],
+    [
+     "assistant",
+     "Got it, the potluck is on the 9th."
+    ]
+   ],
+   "profile": "Owner preferences: answers in short plain sentences.",
+   "current_context": "Now: 2026-12-22 (Tue) 10:20 Asia/Seoul."
+  },
+  {
+   "id": "ho-thanks-en",
+   "split": "heldout",
+   "class": "answer",
+   "lang": "en",
+   "message": "That worked, thank you!",
+   "conversation": [
+    [
+     "owner",
+     "How do I unjam a stapler?"
+    ],
+    [
+     "assistant",
+     "Open it, pull out the bent staple, and reload the strip."
+    ]
+   ],
+   "profile": "Owner preferences: answers in short plain sentences.",
+   "current_context": "Now: 2026-12-22 (Tue) 10:20 Asia/Seoul."
+  },
+  {
+   "id": "ho-share-ko",
+   "split": "heldout",
+   "class": "answer",
+   "lang": "ko",
+   "message": "오늘 점심에 만든 김밥 맛있었어",
+   "conversation": [],
+   "profile": "Owner preferences: answers in short plain sentences.",
+   "current_context": "Now: 2026-12-22 (Tue) 10:20 Asia/Seoul."
+  },
+  {
+   "id": "ho-meaning-ko",
+   "split": "heldout",
+   "class": "answer",
+   "lang": "ko",
+   "message": "아까 말한 콜키지가 무슨 뜻이야?",
+   "conversation": [
+    [
+     "owner",
+     "그 식당 술 가져가도 돼?"
+    ],
+    [
+     "assistant",
+     "네, 콜키지를 내면 가져가실 수 있다고 전에 말씀하셨어요."
+    ]
+   ],
+   "profile": "Owner preferences: answers in short plain sentences.",
+   "current_context": "Now: 2026-12-22 (Tue) 10:20 Asia/Seoul."
+  },
+  {
+   "id": "ho-list-ko",
+   "split": "heldout",
+   "class": "answer",
+   "lang": "ko",
+   "message": "방금 말한 것들 한 줄로 정리해줘",
+   "conversation": [
+    [
+     "owner",
+     "준비물은 물, 모자, 장갑이고 9시에 모여"
+    ],
+    [
+     "assistant",
+     "네, 확인했어요."
+    ]
+   ],
+   "profile": "Owner preferences: answers in short plain sentences.",
+   "current_context": "Now: 2026-12-22 (Tue) 10:20 Asia/Seoul."
+  },
+  {
+   "id": "ho-reason-en",
+   "split": "heldout",
+   "class": "answer",
+   "lang": "en",
+   "message": "Why did you pick the second one?",
+   "conversation": [
+    [
+     "owner",
+     "Name A or B for the newsletter: \"The Lamp\" or \"Harbor Notes\"?"
+    ],
+    [
+     "assistant",
+     "I would pick \"Harbor Notes\": it says where the news comes from."
+    ]
+   ],
+   "profile": "Owner preferences: answers in short plain sentences.",
+   "current_context": "Now: 2026-12-22 (Tue) 10:20 Asia/Seoul."
+  }
+ ]
+}
