@@ -332,8 +332,9 @@ def notice_binding(service, notification):
     from . import entrusted_lines
     if kind.startswith(entrusted_lines.NOTICE_TERMS):
         # #2123: terms the owner's later words replaced are not offered.
-        from .later_instructions import REPLACED
-        if service.preparations_service.terms_service.later_words(notification.get('fingerprint'), notification.get('job_id')) == REPLACED:
+        later = service.later_instructions
+        job, item = service.store.job(notification.get('job_id')), later.terms_item(notification.get('fingerprint') or '')
+        if job and item and later.replaced(job, item):
             return None
     if entrusted_lines.is_notice(kind):
         # #798: told once per line event, while it still applies (a superseded rule is not restated).

@@ -10,6 +10,7 @@ from personal_agent import line_terms as lt
 from personal_agent.decision import OUTCOME_DECIDED, FixtureDecisionEngine, StructuredDecision, fixture_confidence
 from personal_agent.line_terms_service import TermsService
 from personal_agent.messages import msg
+from personal_agent.owner_acts import KIND_MEMORY_PROPOSAL
 
 import test_entrusted_lines_798 as lines798
 from owner_act_script import with_owner_acts
@@ -134,6 +135,14 @@ class MemoryProposalTests(TelegramHarness):
                                       'new_reaction': [{'type': 'emoji', 'emoji': '👍'}]}, GENERATION)
         self.stores_nothing(candidate)
 
+    def test_an_answer_that_takes_the_change_back_stores_the_proposal(self):
+        row, _candidate = self.replaced_after_sending()
+        self.verdict = lambda later: NEW in later and AGAIN not in later
+        work = self.store.enqueue(AGAIN, 'again', channel=f'telegram:{GENERATION}', chat_id=CHAT, owner_typed=True)
+        self.service.owner_acts.settle({'item': {'kind': KIND_MEMORY_PROPOSAL, 'ref': {'notification_id': row['id']}}, 'approve': True},
+                                       self.store.job(work))
+        self.assertEqual([memory['content'] for memory in self.store.memories()], [VALUE])
+
     def test_an_unsure_replaced_verdict_is_no_verdict(self):
         row, _candidate = self.replaced_after_sending()
         unsure = {'prepared_about': 'a', 'later_about': 'b', 'same_subject': True, 'replaced': True}
@@ -234,6 +243,16 @@ class RuleNoticeTests(_OnceCase):
         self.assertIn(RULE_B, notice['text'])
         self.assertNotIn(RULE_A, notice['text'])
         self.assertEqual(len(self.seen), 1)
+
+    def test_a_later_message_no_one_could_judge_does_not_release_replaced_rules(self):
+        self.noticed()
+        self.said(NEW)
+        self.service.deliver_notification()
+        self.service.use_decision_engine(FixtureDecisionEngine(structured=script(lambda later: None, self.seen)))
+        self.said(OTHER)
+        self.service.deliver_notification()
+        self.service.deliver_notification()
+        self.assertEqual(self.rule_notices(), [])
 
     def test_a_change_the_newer_work_left_in_force_is_still_told(self):
         _line, _work = self.noticed()

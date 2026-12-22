@@ -50,7 +50,7 @@ class LaterInstructions:
 
     @contextmanager
     def answering(self, work_id):
-        """While this thread applies one answer, its own message is no later instruction."""
+        """While this thread applies one answer, its own message alone is no later instruction."""
         self.answer.work_id = work_id
         try:
             yield
@@ -62,7 +62,8 @@ class LaterInstructions:
         """The owner's own messages since ``job`` began that it had not read when it wrote something at ``at``.
 
         Any conversation counts, since there is one owner.  The message that is itself
-        the answer being applied (``answering``) is left out.
+        the answer being applied (``answering``) is left out when it is the only one; after others it is the
+        owner's newest word and may take their change back.
         """
         service = self.service
         with service.store.db() as db:
@@ -71,8 +72,9 @@ class LaterInstructions:
             read = {row['source_job_id'] for row in db.execute(
                 'SELECT source_job_id FROM work_steers WHERE job_id=? AND delivered_at IS NOT NULL AND delivered_at<=?',
                 (job['id'], at))}
-        return [row for row in rows if row['id'] not in read and row['id'] != getattr(self.answer, 'work_id', None) and service.owner_typed_work(row)
+        found = [row for row in rows if row['id'] not in read and service.owner_typed_work(row)
                 and not service.store.work_request_forgotten(row['id'])]
+        return [] if [row['id'] for row in found] == [getattr(self.answer, 'work_id', None)] else found
 
     def _recorded(self, job, key, messages):
         """The verdict recorded for one item and exactly these ``messages``, or None."""
@@ -82,6 +84,18 @@ class LaterInstructions:
         ids = {row['id'] for row in messages}
         return next((row['status'] for row in rows if set(json.loads(row['detail'])['messages']) == ids), None)
 
+    def replaced(self, job, item):
+        """Whether the item is not to be sent as current: replaced by the last verdict that exists, even when a
+        message since then could not be judged."""
+        found = self.state(job, item)
+        if found != UNCHECKED:
+            return found == REPLACED
+        ids = {row['id'] for row in self.messages(job, item['at'])}
+        with self.service.store.db() as db:
+            rows = db.execute("SELECT status,detail FROM tool_events WHERE job_id=? AND tool=? AND json_extract(detail,'$.item')=? "
+                              "ORDER BY id DESC", (job['id'], EVENT, item['key'])).fetchall()
+        return next((row['status'] for row in rows if set(json.loads(row['detail'])['messages']) <= ids), None) == REPLACED
+
     def state(self, job, item):
         """``clear``, ``replaced`` or ``unchecked`` from what is recorded; asks no model."""
         messages = self.messages(job, item['at'])
@@ -90,7 +104,8 @@ class LaterInstructions:
     def judge(self, job, item):
         """``state`` after asking the owner's AI when no verdict covers these messages.  Never under ``service.lock``.
 
-        A newer message is judged together with the earlier ones, so words that take a change back count too.
+        A newer message is judged together with the earlier ones, so words that take a change back count too
+        (within one page of ``WORDS_CHARS``; beyond it any replaced page decides).
         """
         service = self.service
         messages = self.messages(job, item['at'])
@@ -181,17 +196,18 @@ class LaterInstructions:
         if not job:
             return False
         since = self.flight.get(notification['id'])
-        if since is not None:
-            return time.monotonic() - since < HOLD_SECONDS
+        if since is not None and time.monotonic() - since < HOLD_SECONDS:
+            return True
         open_items, waiting = [], False
         for item in self.items(notification):
             found = self.state(job, item)
-            if found == UNCHECKED:
+            if found == UNCHECKED and since is None:
                 messages = tuple(row['id'] for row in self.messages(job, item['at']))
                 mark = (notification['id'], item['key'], messages)
                 if mark not in self.tried:
                     open_items.append((item, mark))
-            elif found == REPLACED and kind.startswith(el.NOTICE_RULE):
+                    continue
+            if self.replaced(job, item) and kind.startswith(el.NOTICE_RULE):
                 waiting = waiting or self._replacing_work_active(job, item)
         if not open_items:
             return waiting
