@@ -172,7 +172,7 @@ Set the exits together with the entry, and say who carries them out (section 10)
 
 ## 9. Backtest gate before a rule goes live
 
-Before a new rule or a changed parameter (a threshold, a multiple, a bar length) trades with money, test it on history in `code_run`. Running the same unchanged rules again does not need a new test.
+Before a new rule or a changed parameter (a threshold, a multiple, a bar length) trades with money, test it on history in `code_run`. Unchanged rules need no new test.
 
 - Packages, pinned: `backtesting==0.6.6` (AGPL-3.0) for the backtest and `pandas-ta-classic==0.9.0` (MIT, imported as `pandas_ta_classic`) for indicators, plus `pandas==3.1.1` and `numpy==2.5.5`.
 - Data: the full history is at least 20 recent sessions of the same bar length and instrument, closed bars only, from the owner's broker or data tool and the bars earlier runs saved.
@@ -195,7 +195,7 @@ On a recurring line each run plans and acts. A condition check on the schedule, 
 - **No condition check is not a reason to hold.** This run sends the entry; each later run cancels it when its time is up, or exits at the stop, the target or the time exit. Enter when a later run comes before the time exit, size for what the price can do until that run, and say that the stop is judged at each run. 
 - **With a position open, the check sends the stop.** A check that only prints wakes a run that sells minutes later. In the run that sees the fill, set one that sends the exit itself (`references/stop-check.md`); replace a print-only one.
 - **Finish inside the run's time.** Fetch only the bars you need and compute in one `code_run` call where you can. If time runs short, write a no-new-entry plan rather than none.
-- **Write the plan as conditions the check can evaluate without judgment:** the day judgment and the method (sections 3 and 4) with the time they were set; for each instrument, the regime and since when; either no entry (and why) or the exact limit price, the ceiling, the quantity, the cancel-after time, the stop, the take profit and the time exit; and the daily loss figures used. Every number is concrete and every time is in the exchange timezone.
+- **Write the plan as conditions the check can evaluate without judgment:** the day judgment and the method (sections 3 and 4) with the time they were set; for each instrument, the regime and since when; either no entry (and why) or the exact limit price, the ceiling, the quantity, the cancel-after time, the stop, the take profit and the time exit; and the daily loss figures used. Numbers are concrete and times are in the exchange timezone.
 - The condition check only does what the plan states. It never re-prices (unless the plan states the owner's re-pricing rule), never widens a stop, and never opens a position the plan did not state. Anything else waits for the next run.
 - **A report is not a condition.** Nor is a proposal the owner has not answered. Neither decides an entry: say that it is open and carry on with the plan inside the owner's limits, unless they said to wait.
 - The next run starts by reading what actually happened (fills, cancels, exits, realised profit and loss from the account), not what the plan expected, and continues from there.
