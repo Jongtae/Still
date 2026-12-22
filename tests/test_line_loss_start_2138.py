@@ -116,10 +116,15 @@ def test_a_buffer_that_already_lost_its_opening_read_stays_unmeasured(case, monk
     line = open_line(case, 'Account')
     delegate(case, line, cumulative_loss_limit=100)
     snapshots(case, line, TOTAL, *({'value': 1000},) * 4)
-    with case.store.db() as db:  # a store written before openings were kept: its first read was pruned
-        db.execute('UPDATE line_ledger_reads SET opening=0')
+    with case.store.db() as db:  # a store written before openings were kept, whose first read was pruned
+        db.execute('ALTER TABLE line_ledger_reads DROP COLUMN opening')
     monkeypatch.setattr(ll, 'MAX_READS_KEPT', 4)
-    assert case.service.preparations_service.ledger_service.losses(line)['fixture']['cumulative']['unknown']
+    ledger = case.service.preparations_service.ledger_service
+    ll.LineLedger(case.store, lambda: case.clock[0])  # the migration
+    assert ledger.losses(line)['fixture']['cumulative']['unknown']
+    # Codex P1 on #2154: a later read must not become a new opening and turn the lost start into a known zero.
+    snapshots(case, line, TOTAL, {'value': 1000})
+    assert ledger.losses(line)['fixture']['cumulative']['unknown']
     assert gate(case, run(case)) is None
     assert [row['cap'] for row in trips(case)] == [owner_roots.LOSS_UNKNOWN]
 
@@ -141,6 +146,9 @@ def test_migration_keeps_the_first_read_only_of_a_buffer_that_never_filled(tmp_p
     with store.db() as db:
         kept = db.execute('SELECT line_id, read_at FROM line_ledger_reads WHERE opening=1').fetchall()
     assert [tuple(row) for row in kept] == [('short', 1)]  # the first read that opens a series
+    with store.db() as db:
+        lost = db.execute('SELECT line_id, read_at FROM line_ledger_reads WHERE opening=?', (ll.OPENING_LOST,)).fetchall()
+    assert [tuple(row) for row in lost] == [('full', 0)]
 
 
 def test_a_day_whose_opening_was_pruned_stays_unmeasured(case, monkeypatch):
