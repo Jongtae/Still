@@ -175,8 +175,8 @@ MAX_ACKNOWLEDGEMENT_CHARS = 300
 CONVERSATION_CHARS = GOAL_CONVERSATION_CHARS
 #: #240: the bound of the plan's and the goal judgment's ``awaiting_owner`` fact.
 AWAITING_OWNER_CHARS = 600
-#: #1270: the bound on the schedule fact the outcome judgment reads.
-SCHEDULE_CHARS = 900
+#: #1270: the bound on the schedule fact the outcome judgment reads. #2107: it now holds what each schedule does.
+SCHEDULE_CHARS = 4800
 #: #980: the earlier exchange the follow-up judgment linked this message to.
 CONTINUES_CHARS = 1200
 #: #1084: what the plan is told when a turn of the followed-up topic is sent.

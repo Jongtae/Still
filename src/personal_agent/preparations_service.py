@@ -70,6 +70,9 @@ def frequent_notify_judgment_on(now, environ=None):
     return switch_on(FREQUENT_NOTIFY_JUDGMENT, now, environ)
 
 
+#: #2107: what the schedules a Work set up do, as its outcome judgment reads it; shared by its rows.
+SCHEDULED_WORK_CHARS=3000
+
 class SchedulingAuthority:
     """#1757: the scheduling-authority questions of one schedule call, asked together.
 
@@ -1620,8 +1623,11 @@ class PreparationsService:
         """#1270: Still's record of the schedule ``job`` is a run of, or set up, for its outcome judgment.
 
         One line per schedule: this run (which run, the next start, the end) and each active row this
-        Work created (its state, next start, end), read from the rows at judgment time.  Ids, states
-        and times only, no goal text.  '' when there is none or the rows cannot be read.
+        Work created (its state, what it does, next start, end), read from the rows at judgment time.
+        #2107: what a row does is told only for a Work that is not itself a run.  Without it, the judgment
+        could not tell a right arrangement from an empty one and said the owner's content was missing.
+        A run is judged by its own result: told what it booked next, the judgment missed its shortfalls.
+        '' when there is none or the rows cannot be read.
         """
         service=self.service
         lines=[]
@@ -1650,10 +1656,15 @@ class PreparationsService:
                     (job['id'],*prep.ACTIVE_STATES))]
             for row in own:
                 start=row.get('check_next_at') if row.get('check_spec') else row.get('due_at')
-                lines.append(msg('preparations.schedule_set_up',id=row['id'],state=row['state'],
-                                 next=prep.local_text(start,row['timezone']) if start is not None
-                                 else msg('label.none'),
-                                 end=self.schedule_end_text(row)))
+                told={'id':row['id'],'state':row['state'],'end':self.schedule_end_text(row),
+                      'next':prep.local_text(start,row['timezone']) if start is not None else msg('label.none')}
+                if preparation_id:
+                    lines.append(msg('preparations.schedule_set_up',**told))
+                    continue
+                goal=' '.join(service.redact_judgment_text(row['goal_text']).split())
+                room=SCHEDULED_WORK_CHARS//len(own)
+                if len(goal)>room:goal=goal[:room]+' … (cut here)'
+                lines.append(msg('preparations.schedule_set_up_work',goal=goal,**told))
         except Exception:
             LOG.info('work schedule fact unavailable job=%s',job.get('id'))
             return ''

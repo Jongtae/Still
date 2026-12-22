@@ -65,7 +65,7 @@ def test_the_goal_judgment_reads_the_run_and_the_schedule_a_work_set_up(case):
     row = window_row(c, setup)
     told = c.service.work_schedule_fact(setup)
     assert row['id'] in told and row['state'] in told
-    assert told == msg('preparations.schedule_set_up', id=row['id'], state=row['state'],
+    assert told == msg('preparations.schedule_set_up_work', id=row['id'], state=row['state'], goal=row['goal_text'],
                        next=prep.local_text(row['due_at'], 'UTC'), end=prep.local_text(row['until_at'], 'UTC'))
     run = run_of(c, row)
     fact = c.service.work_schedule_fact(run)
@@ -73,6 +73,32 @@ def test_the_goal_judgment_reads_the_run_and_the_schedule_a_work_set_up(case):
                        next=prep.local_text(row['due_at'] + 300, 'UTC'), end=prep.local_text(row['until_at'], 'UTC'))
     # A Work with no schedule gets no fact.
     assert c.service.work_schedule_fact(c.store.job(c.owner)) == ''
+
+
+def test_the_goal_judgment_is_told_what_a_work_arranged(case):
+    # #2107: with ids and times only, the judgment said the content the owner asked to have later was missing.
+    from personal_agent.preparations_service import SCHEDULED_WORK_CHARS
+    c = case
+    setup = owner(c, 'Every five minutes until the close, plan and order', 'setup')
+    row = window_row(c, setup)
+    def told_with(goal):
+        with c.store.db() as db:
+            db.execute('UPDATE preparations SET goal_text=? WHERE id=?', (goal, row['id']))
+        return c.service.work_schedule_fact(setup)
+    assert 'Write three materials and two questions' in told_with('Write three materials\nand two questions')
+    # A credential shape never reaches the judgment, and a cut goal says that it was cut and keeps the times.
+    key = 'sk-' + 'a1B2c3D4' * 5
+    assert key not in told_with(f'Call the service with {key}')
+    long = told_with('x' * (SCHEDULED_WORK_CHARS * 2))
+    assert '(cut here)' in long and len(long) < SCHEDULED_WORK_CHARS + 400
+    assert prep.local_text(row['until_at'], 'UTC') in long
+    # A run is judged by its own result: neither its own line nor a row it booked next says what is to be done.
+    told_with('Look at the page and tell its state')
+    run = run_of(c, c.preps.get(row['id']))
+    with c.store.db() as db:
+        db.execute('UPDATE preparations SET created_from=? WHERE id=?', (run['id'], row['id']))
+    fact = c.service.work_schedule_fact(run)
+    assert len(fact.splitlines()) == 2 and 'Look at the page' not in fact
 
 
 class _Judgments:
@@ -187,3 +213,21 @@ def test_a_run_that_started_late_is_told_the_next_live_slot(case):
     run = c.store.job(current(c, row)['last_run_job_id'])
     start = c.service.preparation_next_start(run)
     assert start['at'] == row['due_at'] + 600 == prep.next_window_slot(current(c, row), c.clock[0])
+
+
+def test_a_long_schedule_record_does_not_make_the_judgment_too_large():
+    # Codex review on #2114: sharing the fixed allowance, a full record beside other facts was refused unasked.
+    from personal_agent.orchestrator import FAILURE_CHARS
+    from personal_agent.orchestrator import AWAITING_OWNER_CHARS, SCHEDULE_CHARS
+    seen = []
+
+    class Engine:
+        def judge(self, context, _proposition):
+            seen.append(context)
+            raise LookupError
+
+    with pytest.raises(LookupError):
+        ConversationJudgments(Engine()).goal_reached(
+            'Book these', 'none', 'f' * FAILURE_CHARS, answer='Booked.', awaiting_owner='a' * AWAITING_OWNER_CHARS,
+            schedule='s' * SCHEDULE_CHARS, recorded_changes='r' * 2000)
+    assert not seen[0].too_large() and 's' * SCHEDULE_CHARS in seen[0].render()
