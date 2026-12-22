@@ -20,7 +20,7 @@ from personal_agent.gmail import (
     GmailConnector,
     GmailError,
     GmailReauthenticationRequired,
-    _assert_renderable_charset,
+    _mail_text,
     _parsed_mime_header,
 )
 from personal_agent.quickstart_store import QuickStore
@@ -305,14 +305,13 @@ class GmailConnectorTests(unittest.TestCase):
         self.assertEqual(result.subject, "안녕")
         self.assertEqual(result.sender, "안녕 <vendor@example.test>")
 
-    def test_search_bounds_malformed_rfc2047_parser_errors(self):
+    def test_search_keeps_a_row_whose_rfc2047_subject_does_not_parse(self):
         self.connect()
         malformed = self.metadata()
         malformed["payload"]["headers"][0]["value"] = "=?utf-8?b?a?="
         self.responses.extend([{"messages": [{"id": "m_1"}]}, malformed])
-        with self.assertRaises(GmailError) as rejected:
-            self.gmail.search("owner-a", "receipt")
-        self.assertEqual(rejected.exception.reason, "invalid_provider_response")
+        row = self.gmail.search("owner-a", "receipt")[0]
+        self.assertEqual((row.message_id, row.partial), ("m_1", True))
 
     def test_search_rejects_metadata_header_list_overflow(self):
         self.connect()
@@ -728,66 +727,27 @@ class GmailConnectorTests(unittest.TestCase):
         self.assertEqual(message.body, "main body")
         self.assertNotIn("attached", message.body)
 
-    def test_non_text_registered_codec_is_refused_as_an_unsupported_charset(self):
-        """A registered codec that is not a mail charset is refused by name.
-
-        These previously surfaced as ``invalid_provider_response`` only
-        because the narrow utf-7 denylist let them through and the decode
-        happened to fail afterwards. ``undefined`` in particular is a real
-        registered codec. The allowlist now classifies them for what they
-        are, and the rejection no longer depends on a downstream accident.
-        """
+    def test_a_registered_codec_that_is_no_mail_charset_is_never_applied(self):
+        """base64, rot13, quopri and ``undefined`` are transforms: the bytes read as UTF-8 text."""
         self.connect()
-        for charset in ("base64_codec", "undefined", "rot13", "quopri_codec"):
+        for charset in ("base64_codec", "undefined", "rot13", "quopri_codec", "x-no-such-charset"):
             with self.subTest(charset=charset):
                 self.responses.clear()
-                self.responses.append(
-                    {
-                        "id": "m_1",
-                        "threadId": "t_1",
-                        "payload": {
-                            "mimeType": "text/plain",
-                            "headers": [
-                                {"name": "Content-Type", "value": f"text/plain; charset={charset}"}
-                            ],
-                            "body": {"data": base64.urlsafe_b64encode(b"body").decode()},
-                        },
-                    }
-                )
-                with self.assertRaises(GmailError) as refused:
-                    self.read()
-                self.assertEqual(refused.exception.reason, "unsupported_charset")
-
-    def test_charset_lookup_and_decode_failures_are_bounded_provider_errors(self):
-        self.connect()
-        # Both names fail ``codecs.lookup`` outright, which is a malformed
-        # provider response rather than a deliberate charset refusal.
-        for charset in ("x-no-such-charset", "utf-8\x00"):
-            with self.subTest(charset=charset):
-                self.responses.clear()
-                self.responses.append(
-                    {
-                        "id": "m_1",
-                        "threadId": "t_1",
-                        "payload": {
-                            "mimeType": "text/plain",
-                            "headers": [
-                                {"name": "Content-Type", "value": f'text/plain; charset="{charset}"'}
-                            ],
-                            "body": {"data": base64.urlsafe_b64encode(b"body").decode()},
-                        },
-                    }
-                )
-                with self.assertRaises(GmailError) as malformed:
-                    self.read()
-                self.assertEqual(malformed.exception.reason, "invalid_provider_response")
+                self.responses.append({
+                    "id": "m_1",
+                    "threadId": "t_1",
+                    "payload": {
+                        "mimeType": "text/plain",
+                        "headers": [{"name": "Content-Type", "value": f'text/plain; charset="{charset}"'}],
+                        "body": {"data": base64.urlsafe_b64encode(b"body").decode()},
+                    },
+                })
+                self.assertEqual(self.read().body, "body")
 
     def test_present_content_type_must_match_mime_and_have_one_charset(self):
         self.connect()
         for content_type in (
             "application/octet-stream; charset=utf-8",
-            'text/plain; charset=""',
-            "text/plain; charset=   ",
             'text/plain; charset="utf-8',
             "text/plain; charset=utf-8; charset=iso-8859-1",
             "text/plain; charset=utf-8; CHARSET=iso-8859-1",
@@ -853,9 +813,7 @@ class GmailConnectorTests(unittest.TestCase):
                 "body": {"data": base64.urlsafe_b64encode("café".encode()).decode()},
             },
         })
-        with self.assertRaises(GmailError) as non_ascii_default:
-            self.read()
-        self.assertEqual(non_ascii_default.exception.reason, "invalid_provider_response")
+        self.assertEqual(self.read().body, "café")
 
     def test_malformed_header_container_is_rejected(self):
         self.connect()
@@ -872,7 +830,7 @@ class GmailConnectorTests(unittest.TestCase):
             self.read()
         self.assertEqual(malformed.exception.reason, "invalid_provider_response")
 
-    def test_present_valid_charset_requires_strict_body_decoding(self):
+    def test_a_body_that_is_not_valid_in_its_charset_reads_partial(self):
         self.connect()
         self.responses.append({
             "id": "m_1",
@@ -883,9 +841,8 @@ class GmailConnectorTests(unittest.TestCase):
                 "body": {"data": base64.urlsafe_b64encode(b"private \xff body").decode()},
             },
         })
-        with self.assertRaises(GmailError) as malformed:
-            self.read()
-        self.assertEqual(malformed.exception.reason, "invalid_provider_response")
+        message = self.read()
+        self.assertEqual((message.body, message.partial), ("private \ufffd body", True))
 
     def test_mixed_body_combines_serial_parts_but_alternative_chooses_plain(self):
         self.connect()
@@ -1428,13 +1385,8 @@ class GmailConnectorTests(unittest.TestCase):
             self.read()
         self.assertEqual(bounded.exception.reason, "message_too_complex")
 
-    def test_header_encoded_words_use_the_same_charset_gate_as_the_body(self):
-        """Subject/From are owner-rendered text and need the body's gate.
-
-        The charset rule was applied to the body decode only, leaving RFC 2047
-        encoded-words one function away able to smuggle the same ASCII-looking
-        markup into exactly the fields the owner reads.
-        """
+    def test_header_encoded_words_use_the_same_charset_rule_as_the_body(self):
+        """Subject/From never go through a transform codec; the encoded bytes read as UTF-8 text."""
         self.connect()
         markup = "<script>alert(1)</script>"
 
@@ -1461,10 +1413,9 @@ class GmailConnectorTests(unittest.TestCase):
                     self.responses.clear()
                     self.responses.append({"messages": [{"id": "m_1"}]})
                     self.responses.append(metadata)
-                    with self.assertRaises(GmailError) as refused:
-                        self.gmail.search("owner-a", "receipt")
-                    self.assertEqual(refused.exception.reason, "unsupported_charset")
-                    self.assertNotIn("script", str(refused.exception))
+                    row = self.gmail.search("owner-a", "receipt")[0]
+                    raw = base64.b64decode(word.split("?")[3]).decode()
+                    self.assertEqual(row.subject if header == "Subject" else row.sender, raw)
 
         # A legitimate encoded-word in an allowed charset still decodes, so
         # the gate does not break ordinary non-ASCII mail metadata.
@@ -1481,43 +1432,23 @@ class GmailConnectorTests(unittest.TestCase):
         self.assertEqual(result.subject, "Rezervasyon başarılı")
         self.assertEqual(result.sender, "Café <cafe@example.test>")
 
-    def test_ebcdic_codepages_cannot_synthesise_markup_through_the_allowlist(self):
-        """An allowlist is only a control if every entry respects its own threat.
-
-        cp1026/cp1140/cp875 map byte 0x4C to "<", so admitting them would let
-        source bytes containing no 0x3C decode into markup - exactly the
-        property the gate exists to deny. They were transcribed from Python's
-        standard-encodings table rather than curated; no mail declares EBCDIC.
-        """
+    def test_ebcdic_codepages_are_not_mail_charsets(self):
+        """cp1026/cp1140/cp875 map 0x4C to "<"; no mail declares them, so they are never applied."""
         import codecs
 
         for charset in ("cp1026", "cp1140", "cp875"):
             with self.subTest(charset=charset):
                 self.assertEqual(codecs.decode(b"\x4c", charset), "<")
-                with self.assertRaises(GmailError) as caught:
-                    _assert_renderable_charset(charset)
-                self.assertIn("unsupported_charset", str(caught.exception.reason))
+                self.assertEqual(_mail_text(b"\x4c\xff", charset), ("L\ufffd", True))
 
-    def test_allowlist_covers_mail_charsets_omitted_by_transcription(self):
-        """cp950 and the remaining mac-* pages are real mail charsets.
-
-        big5 was allowed while cp950, its Microsoft superset, was not, and
-        eight of ten mac-* pages were listed. Both gaps are the same
-        transcription accident as the EBCDIC entries, in the opposite
-        direction: refusing mail a reader should be able to open.
-        """
-        for charset in ("cp950", "mac-arabic", "mac-farsi"):
+    def test_mail_charsets_omitted_by_transcription_are_used(self):
+        """cp950 and the remaining mac-* pages are real mail charsets."""
+        for charset, text in (("cp950", "你好"), ("mac-arabic", "مرحبا"), ("mac-farsi", "مرحبا")):
             with self.subTest(charset=charset):
-                _assert_renderable_charset(charset)
+                self.assertEqual(_mail_text(text.encode(charset), charset), (text, False))
 
-    def test_charset_gate_is_an_allowlist_rather_than_a_utf7_denylist(self):
-        """Any codec that can synthesise ASCII markup must be refused.
-
-        utf-7 was only the reported example. ``unicode_escape`` turns
-        ``\\u003c`` into ``<`` for the same reason, and ``idna``/``punycode``
-        are transforms rather than mail charsets. A one-entry denylist left a
-        new hole open behind each fix, so the rule is an allowlist.
-        """
+    def test_no_transform_codec_turns_body_bytes_into_markup(self):
+        """unicode_escape, idna, punycode and hex are transforms rather than mail charsets: never applied."""
         self.connect()
         for charset, raw in (
             ("unicode_escape", b"\\u003cscript\\u003ealert(1)\\u003c/script\\u003e"),
@@ -1539,10 +1470,7 @@ class GmailConnectorTests(unittest.TestCase):
                         "body": {"data": base64.urlsafe_b64encode(raw).decode()},
                     },
                 })
-                with self.assertRaises(GmailError) as refused:
-                    self.read()
-                self.assertEqual(refused.exception.reason, "unsupported_charset")
-                self.assertNotIn("script", str(refused.exception))
+                self.assertEqual(self.read().body, raw.decode())
 
     def test_allowlist_still_decodes_the_charsets_real_mail_uses(self):
         """The allowlist must not reject legitimate real-world mail charsets."""
@@ -1596,7 +1524,8 @@ class GmailConnectorTests(unittest.TestCase):
                 })
                 self.assertEqual(self.read().body, text)
 
-    def test_utf7_charset_is_refused_for_body_decoding(self):
+    def test_utf7_is_never_applied_to_a_body(self):
+        """utf-7 is a transform, not a mail charset: its bytes stay the literal text they are."""
         self.connect()
         for charset in ("utf-7", "UTF-7", "utf7", "unicode-1-1-utf-7"):
             with self.subTest(charset=charset):
@@ -1606,53 +1535,30 @@ class GmailConnectorTests(unittest.TestCase):
                     "threadId": "t_1",
                     "payload": {
                         "mimeType": "text/html",
-                        "headers": [
-                            {"name": "Content-Type", "value": f"text/html; charset={charset}"}
-                        ],
+                        "headers": [{"name": "Content-Type", "value": f"text/html; charset={charset}"}],
                         "body": {"data": base64.urlsafe_b64encode(b"+ADw-script+AD4-").decode()},
                     },
                 })
-                with self.assertRaises(GmailError) as refused:
-                    self.read()
-                self.assertEqual(refused.exception.reason, "unsupported_charset")
+                self.assertEqual(self.read().body, "+ADw-script+AD4-")
 
-    def test_absent_content_type_uses_the_same_strict_charset_default(self):
-        """A missing Content-Type must not decode more permissively.
-
-        The two paths previously defaulted to utf-8 and us-ascii, so an
-        undeclared part decoded bytes that an identically declared part
-        rejected, which made the strict-charset guarantee unenforceable.
-        """
+    def test_absent_content_type_reads_like_one_without_a_charset(self):
+        """#2139: no Content-Type and a Content-Type with no charset read UTF-8 the same way."""
         self.connect()
-        non_ascii = base64.urlsafe_b64encode("café".encode()).decode()
         for headers in ([], [{"name": "Content-Type", "value": "text/plain"}]):
-            with self.subTest(content_type_present=bool(headers)):
-                self.responses.clear()
-                self.responses.append({
-                    "id": "m_1",
-                    "threadId": "t_1",
-                    "payload": {
-                        "mimeType": "text/plain",
-                        "headers": headers,
-                        "body": {"data": non_ascii},
-                    },
-                })
-                with self.assertRaises(GmailError) as strict:
-                    self.read()
-                self.assertEqual(strict.exception.reason, "invalid_provider_response")
-        for headers in ([], [{"name": "Content-Type", "value": "text/plain"}]):
-            with self.subTest(ascii_content_type_present=bool(headers)):
-                self.responses.clear()
-                self.responses.append({
-                    "id": "m_1",
-                    "threadId": "t_1",
-                    "payload": {
-                        "mimeType": "text/plain",
-                        "headers": headers,
-                        "body": {"data": base64.urlsafe_b64encode(b"plain ascii").decode()},
-                    },
-                })
-                self.assertEqual(self.read().body, "plain ascii")
+            for text in ("café", "plain ascii"):
+                with self.subTest(content_type_present=bool(headers), text=text):
+                    self.responses.clear()
+                    self.responses.append({
+                        "id": "m_1",
+                        "threadId": "t_1",
+                        "payload": {
+                            "mimeType": "text/plain",
+                            "headers": headers,
+                            "body": {"data": base64.urlsafe_b64encode(text.encode()).decode()},
+                        },
+                    })
+                    message = self.read()
+                    self.assertEqual((message.body, message.partial), (text, False))
 
     def test_admitted_body_candidate_count_is_bounded(self):
         self.connect()
@@ -1781,19 +1687,7 @@ class GmailConnectorTests(unittest.TestCase):
         self.assertGreater(refused_count, 20, "generator produced too few pairs")
 
     def test_mixed_rfc2231_forms_are_judged_on_the_resolved_value(self):
-        """Where these are refused moved, but they are still refused.
-
-        Mixing an RFC 2231 extended parameter with a sectioned continuation
-        (``charset*=utf-8''x; charset*1=y``) was refused at the header gate by
-        the hand-written scanner. The stdlib parser reads it without recording
-        a defect, so the header now parses and the value it resolves to -
-        the sections concatenated - reaches the charset allowlist instead.
-
-        The outcome is unchanged: every form below still fails closed. Pinned
-        because the refusal point moved, which is the kind of change that
-        looks like a widening in a diff and needs to be stated rather than
-        discovered.
-        """
+        """Mixed RFC 2231 forms resolve to one value; one that names no mail charset reads as UTF-8."""
         self.connect()
         encoded = base64.urlsafe_b64encode(b"private body").decode()
         for header_name, value in (
@@ -1814,18 +1708,8 @@ class GmailConnectorTests(unittest.TestCase):
                         "body": {"data": encoded},
                     },
                 })
-                if header_name == "Content-Type":
-                    with self.assertRaises(GmailError) as refused:
-                        self.read()
-                    self.assertIn(
-                        refused.exception.reason,
-                        {"unsupported_charset", "invalid_provider_response"},
-                    )
-                    self.assertNotIn("private body", str(refused.exception))
-                else:
-                    # A disposition parameter is not decoded, so this one is
-                    # simply read as an inline body rather than refused.
-                    self.assertEqual(self.read().body, "private body")
+                # #2139: a resolved charset that is no mail charset reads as UTF-8.
+                self.assertEqual(self.read().body, "private body")
 
     def test_no_defect_and_no_duplicate_is_never_refused(self):
         """The invariant the duplicate check must not violate.
@@ -2024,7 +1908,7 @@ class GmailConnectorTests(unittest.TestCase):
         self.assertEqual(mismatch.exception.reason, "invalid_provider_response")
 
     def test_rfc2231_extended_parameter_cannot_smuggle_a_blocked_charset(self):
-        """An RFC 2231 charset reaches the allowlist like any other.
+        """An RFC 2231 charset is resolved before the mail-charset check, like any other.
 
         ``charset*=us-ascii\'\'utf-7`` parses cleanly - no defect - and the
         stdlib resolves it to ``utf-7``. The defect rule therefore cannot be
@@ -2055,10 +1939,7 @@ class GmailConnectorTests(unittest.TestCase):
                         "body": {"data": base64.urlsafe_b64encode(raw).decode()},
                     },
                 })
-                with self.assertRaises(GmailError) as refused:
-                    self.read()
-                self.assertEqual(refused.exception.reason, "unsupported_charset")
-                self.assertNotIn("script", str(refused.exception))
+                self.assertEqual(self.read().body, raw.decode())
 
         # A sectioned continuation naming an allowed charset still decodes, so
         # the gate reads the reassembled value and does not simply distrust
@@ -2329,3 +2210,92 @@ class GmailCredentialCurrentTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class LenientMailDecoding(unittest.TestCase):
+    """#2139: ordinary mail is read, and a read says when some characters could not be decoded."""
+
+    setUp = GmailConnectorTests.setUp
+    tearDown = GmailConnectorTests.tearDown
+    begin = GmailConnectorTests.begin
+    connect = GmailConnectorTests.connect
+    read = GmailConnectorTests.read
+    metadata = staticmethod(GmailConnectorTests.metadata)
+
+    def body(self, raw, content_type=None):
+        if not getattr(self, "connected", False):
+            self.connect()
+            self.connected = True
+        part = {"mimeType": "text/plain", "body": {"data": base64.urlsafe_b64encode(raw).decode()}}
+        if content_type is not None:
+            part["headers"] = [{"name": "Content-Type", "value": content_type}]
+        self.responses.append({"id": "m_1", "threadId": "t_1", "payload": part})
+        return self.read()
+
+    def test_utf8_korean_with_no_declared_charset_is_read_whole(self):
+        for content_type in (None, "text/plain", 'text/plain; charset=""'):
+            with self.subTest(content_type=content_type):
+                message = self.body("안녕하세요, 예약 확인입니다.".encode(), content_type)
+                self.assertEqual(message.body, "안녕하세요, 예약 확인입니다.")
+                self.assertFalse(message.partial)
+
+    def test_a_korean_legacy_label_reads_the_whole_windows_949_set(self):
+        message = self.body("똠방각하 결제 영수증".encode("cp949"), "text/plain; charset=ks_c_5601-1987")
+        self.assertEqual(message.body, "똠방각하 결제 영수증")
+        self.assertFalse(message.partial)
+
+    def test_one_invalid_byte_is_replaced_and_the_read_says_partial(self):
+        message = self.body("영수증 ".encode() + b"\xff" + "끝".encode(), "text/plain; charset=utf-8")
+        self.assertEqual(message.body, "영수증 �끝")
+        self.assertTrue(message.partial)
+        reader = gmail_module.GmailWorkerReader(self.gmail, "owner-a")
+        self.responses.append({"id": "m_1", "threadId": "t_1", "payload": {
+            "mimeType": "text/plain", "headers": [{"name": "Content-Type", "value": "text/plain; charset=utf-8"}],
+            "body": {"data": base64.urlsafe_b64encode(b"a\xffb").decode()}}})
+        self.responses.append({"emailAddress": "owner@example.test"})
+        self.assertEqual(reader.read("m_1")["decoding"], "partial")
+
+    def test_an_unknown_or_non_mail_charset_is_read_as_utf8_not_refused(self):
+        for charset in ("x-no-such-charset", "rot13", "base64_codec"):
+            with self.subTest(charset=charset):
+                message = self.body("메일 본문".encode(), f"text/plain; charset={charset}")
+                self.assertEqual(message.body, "메일 본문")
+
+    def test_one_undecodable_subject_does_not_fail_the_search(self):
+        self.connect()
+        odd = self.metadata("m_1")
+        odd["payload"]["headers"][0]["value"] = "=?x-unknown-charset?B?%s?=" % base64.b64encode(
+            "회의 안내".encode()).decode()
+        broken = self.metadata("m_2")
+        broken["payload"]["headers"][0]["value"] = "=?utf-8?b?a?="
+        self.responses.extend([{"messages": [{"id": "m_1"}, {"id": "m_2"}, {"id": "m_3"}]},
+                               odd, broken, self.metadata("m_3")])
+        rows = self.gmail.search("owner-a", "receipt")
+        self.assertEqual([row.message_id for row in rows], ["m_1", "m_2", "m_3"])
+        self.assertEqual(rows[0].subject, "회의 안내")
+        self.assertTrue(rows[1].partial)
+        self.assertEqual(rows[2].subject, "Booking receipt")
+        self.assertFalse(rows[2].partial)
+
+
+class MailTextUnderALabel(unittest.TestCase):
+    """#2139 review: a bad byte under a declared charset costs that byte, not the whole text."""
+
+    def test_one_bad_byte_under_a_legacy_label_keeps_the_rest(self):
+        text, partial = _mail_text("안녕하세요 회의".encode("cp949") + b"\xff", "euc-kr")
+        self.assertTrue(partial)
+        self.assertTrue(text.startswith("안녕하세요 회의"))
+        text, partial = _mail_text("日本語".encode("shift_jis") + b"\x81", "shift_jis")
+        self.assertTrue(partial)
+        self.assertTrue(text.startswith("日本語"))
+
+    def test_latin_labels_read_bytes_their_windows_superset_leaves_undefined(self):
+        self.assertEqual(_mail_text("Grüße".encode("latin-1") + b"\x8d", "iso-8859-1"), ("Grüße\x8d", False))
+        self.assertEqual(_mail_text("günaydın".encode("iso-8859-9") + b"\x8e", "iso-8859-9"),
+                         ("günaydın\x8e", False))
+
+    def test_a_truncated_utf16_body_is_partial_not_nul_text(self):
+        text, partial = _mail_text("hello world".encode("utf-16-le") + b"x", "utf-16-le")
+        self.assertTrue(partial)
+        self.assertTrue(text.startswith("hello world"))
+        self.assertNotIn("\x00", text)

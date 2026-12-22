@@ -73,27 +73,13 @@ _MAX_BODY_BYTES = 1_048_576
 # visited nodes still bounds the pre-selection work, and this cap bounds the
 # per-candidate attachment fetches and decodes that follow selection.
 _MAX_BODY_CANDIDATES = 32
-# RFC 2045 section 5.2: a text/* entity without an explicit charset parameter
-# defaults to us-ascii. Both the "Content-Type present without charset" and the
-# "no Content-Type header at all" paths use this single default so the strict
-# decode below is actually enforceable; two different defaults would let an
-# undeclared part decode bytes that an identically declared part rejects.
-_DEFAULT_TEXT_CHARSET = "us-ascii"
-# Every owner-rendered decode is gated by an allowlist rather than a denylist.
-# The hazard is any codec that turns innocuous-looking source bytes into ASCII
-# markup a downstream renderer may re-interpret, and that class is open-ended:
-# utf-7 spells "<" as "+ADw-", unicode-escape and raw-unicode-escape spell it
-# as "\\u003c", and idna/punycode/rot-13/base64/quopri are transforms rather
-# than mail charsets at all. Enumerating those one at a time left a new hole
-# open after each fix, so the gate names the charsets that legitimately carry
-# mail text instead. Entries are canonical ``codecs.lookup(...).name`` values,
-# so every alias of a listed charset ("UTF-8", "latin-1", "sjis",
-# "ks_c_5601-1987") resolves onto it and every alias of an unlisted one
-# ("utf7", "unicode-1-1-utf-7") resolves off it.
-#
-# EBCDIC codepages are excluded on purpose: cp1026/cp1140/cp875 map byte 0x4C
-# to "<", so admitting them would defeat this gate's own stated threat from
-# source bytes containing no 0x3C. No mail declares EBCDIC.
+# #2139: mail text is decoded leniently and a read says when it was partial
+# (``_mail_text``). A declared label is used only when it names a mail charset
+# below; any other codec (utf-7, unicode-escape, rot-13, base64...) is a
+# transform rather than a mail charset, so its text is read as UTF-8 instead.
+# Entries are canonical ``codecs.lookup(...).name`` values, so every alias of a
+# listed charset resolves onto it. EBCDIC codepages are left out: no mail
+# declares them.
 _ALLOWED_CHARSETS = frozenset({
     "ascii", "big5", "big5hkscs", "cp1006", "cp1125", "cp1250", "cp1251",
     "cp1252", "cp1253", "cp1254", "cp1255", "cp1256", "cp1257", "cp1258", "cp437", "cp720",
@@ -110,6 +96,13 @@ _ALLOWED_CHARSETS = frozenset({
     "shift_jis_2004", "shift_jisx0213", "tis-620", "utf-16", "utf-16-be", "utf-16-le",
     "utf-32", "utf-32-be", "utf-32-le", "utf-8", "utf-8-sig",
 })
+# The WHATWG Encoding Standard reads these legacy labels as their wider
+# Windows supersets, as every mail client does: "ks_c_5601-1987" and "euc-kr"
+# mail routinely carries windows-949 syllables outside EUC-KR.
+_WIDER_CHARSETS = {
+    "ascii": "cp1252", "iso8859-1": "cp1252", "iso8859-9": "cp1254", "tis-620": "cp874",
+    "euc_kr": "cp949", "gb2312": "gb18030", "gbk": "gb18030", "shift_jis": "cp932", "big5": "big5hkscs",
+}
 # One registry, and one cached header class per structured header this module
 # reads. ``HeaderRegistry.__getitem__`` builds a fresh class on every lookup, so
 # caching keeps the bounded per-part header walk from rebuilding two types for
@@ -238,6 +231,8 @@ class GmailSearchResult:
     subject: str
     sender: str
     date: str
+    #: #2139: some header bytes could not be decoded and were replaced or left as written.
+    partial: bool = False
 
     @property
     def source(self) -> dict:
@@ -281,6 +276,8 @@ class GmailMessage:
     connection_revision: str
     mime_type: str
     body: str
+    #: #2139: some body bytes could not be decoded and were replaced with U+FFFD.
+    partial: bool = False
 
     @property
     def source(self) -> dict:
@@ -347,53 +344,55 @@ def _bounded_text(value: object, maximum: int) -> str:
     return " ".join(value.split())[:maximum]
 
 
-def _assert_renderable_charset(encoding: object) -> None:
-    """Gate every decode whose output is rendered to the owner.
+def _mail_text(raw: bytes, declared: object) -> tuple[str, bool]:
+    """``(text, partial)`` of one mail text; ``partial`` when some bytes were replaced with U+FFFD.
 
-    Both owner-rendered decode paths - the message body and the RFC 2047
-    encoded-words in Subject/From/Date - must apply the same charset rule.
-    Applying it to only one of them left the other able to smuggle
-    ASCII-looking markup past the guard under a different entry point.
-
-    An unknown codec is a malformed provider response; a real codec that is
-    not an allowed mail charset is an explicit refusal.
+    A declared mail charset is read first, through its wider superset and then
+    as declared, then as UTF-8 (a common mislabel), and finally in the declared
+    charset with only the undecodable bytes replaced. With no label, a us-ascii
+    label or a label that is not a mail charset, UTF-8 comes first.
+    UTF-16/32 text is never re-read as UTF-8, which would accept it as NUL-laden ASCII.
     """
-    if not isinstance(encoding, str) or not encoding or len(encoding) > 64:
-        raise GmailError("invalid_provider_response")
     try:
-        codec = codecs.lookup(encoding)
+        name = codecs.lookup(declared).name if isinstance(declared, str) and declared.strip() else ""
     except (LookupError, TypeError, ValueError):
-        raise GmailError("invalid_provider_response") from None
-    if codec.name not in _ALLOWED_CHARSETS:
-        raise GmailError("unsupported_charset")
+        name = ""
+    if name == "ascii":
+        order, fallback = ["utf-8", "cp1252", "iso8859-1"], "utf-8"
+    elif name in _ALLOWED_CHARSETS:
+        order = list(dict.fromkeys([_WIDER_CHARSETS.get(name, name), name]))
+        if not name.startswith(("utf-16", "utf-32")):
+            order.append("utf-8")
+        fallback = order[0]
+    else:
+        order, fallback = ["utf-8"], "utf-8"
+    for encoding in order:
+        try:
+            return raw.decode(encoding), False
+        except UnicodeError:
+            continue
+    return raw.decode(fallback, errors="replace"), True
 
 
-def _decoded_header(value: object, maximum: int) -> str:
-    if not isinstance(value, str) or len(value) > 4096:
-        raise GmailError("invalid_provider_response")
+def _decoded_header(value: object, maximum: int) -> tuple[str, bool]:
+    """``(text, partial)`` of one Subject/From/Date value; an undecodable one stays as written."""
+    if not isinstance(value, str):
+        return "", True
+    value = value[:4096]
     try:
         fragments = decode_header(value)
     except (HeaderParseError, LookupError, TypeError, ValueError, UnicodeError):
-        raise GmailError("invalid_provider_response") from None
+        return _bounded_text(value, maximum), True
     parts = []
+    partial = False
     for fragment, charset in fragments:
         if isinstance(fragment, bytes):
-            # RFC 2047 lets the sender name any charset for an encoded-word,
-            # and Subject/From are exactly the fields shown to the owner, so
-            # the same gate the body uses applies here. GmailError must not be
-            # swallowed by the malformed-response handler below, so the gate
-            # runs outside the try block.
-            encoding = charset if isinstance(charset, str) and charset.strip() else "ascii"
-            _assert_renderable_charset(encoding)
-            try:
-                parts.append(fragment.decode(encoding, errors="strict"))
-            except (LookupError, TypeError, ValueError, UnicodeError):
-                raise GmailError("invalid_provider_response") from None
-        elif isinstance(fragment, str):
-            parts.append(fragment)
+            text, lost = _mail_text(fragment, charset)
+            parts.append(text)
+            partial = partial or lost
         else:
-            raise GmailError("invalid_provider_response")
-    return _bounded_text("".join(parts), maximum)
+            parts.append(str(fragment))
+    return _bounded_text("".join(parts), maximum), partial
 
 
 def _assert_unique_mime_parameters(name: str, value: str) -> None:
@@ -864,9 +863,9 @@ class GmailConnector:
                 raise GmailError("invalid_provider_response")
             return encoded
 
-        body, mime_type = self._body(response.get("payload"), load_attachment)
+        body, mime_type, partial = self._body(response.get("payload"), load_attachment)
         self._assert_current_request(owner_id, connection_revision, access_token)
-        return GmailMessage(message_id, thread_id, connection_revision, mime_type, body)
+        return GmailMessage(message_id, thread_id, connection_revision, mime_type, body, partial)
 
     def refresh(
         self, owner_id: str, exchange: Callable[[dict], dict], *, expected_revision: str | None = None
@@ -1312,13 +1311,16 @@ class GmailConnector:
         if len(raw_headers) > 100:
             raise GmailError("invalid_provider_response")
         headers: dict[str, str] = {}
+        partial = False
         for item in raw_headers:
             if isinstance(item, dict) and isinstance(item.get("name"), str):
                 name = item["name"].lower()
                 if name in {"subject", "from", "date"}:
                     if name in headers:
                         raise GmailError("invalid_provider_response")
-                    headers[name] = _decoded_header(item.get("value"), {"subject": 512, "from": 320, "date": 128}[name])
+                    headers[name], lost = _decoded_header(
+                        item.get("value"), {"subject": 512, "from": 320, "date": 128}[name])
+                    partial = partial or lost
         return GmailSearchResult(
             requested_id,
             thread_id,
@@ -1326,9 +1328,10 @@ class GmailConnector:
             headers.get("subject", ""),
             headers.get("from", ""),
             headers.get("date", ""),
+            partial,
         )
 
-    def _body(self, payload: object, attachment_loader: Callable[[str], str] | None = None) -> tuple[str, str]:
+    def _body(self, payload: object, attachment_loader: Callable[[str], str] | None = None) -> tuple[str, str, bool]:
         if not isinstance(payload, dict):
             raise GmailError("invalid_provider_response")
         visited_count = 0
@@ -1411,19 +1414,7 @@ class GmailConnector:
                     raise GmailError("invalid_provider_response")
                 if normalized_mime in {"text/plain", "text/html"}:
                     charset_value = parsed_content_type.params.get("charset")
-                    # ``charset=""`` and ``charset=" "`` parse without a defect
-                    # and yield a blank value. That must be refused rather than
-                    # fall through to the RFC 2045 default below, which would
-                    # let an explicitly blank declaration decode as us-ascii.
-                    if charset_value is not None and (
-                        not isinstance(charset_value, str) or not charset_value.strip()
-                    ):
-                        raise GmailError("invalid_provider_response")
-                    charset = (
-                        charset_value.strip()
-                        if isinstance(charset_value, str)
-                        else _DEFAULT_TEXT_CHARSET
-                    )
+                    charset = charset_value.strip() if isinstance(charset_value, str) else None
                     # A ``name`` parameter is the legacy attachment indicator
                     # that predates Content-Disposition; a text part carrying
                     # one is an attachment, not the message body.
@@ -1569,8 +1560,9 @@ class GmailConnector:
                 # the message body. Returning "" here would present an unknown
                 # outcome as a successful read.
                 raise GmailError("body_not_attributable")
-            return "", _bounded_text(payload.get("mimeType"), 160)
+            return "", _bounded_text(payload.get("mimeType"), 160), False
         decoded_parts: list[str] = []
+        partial = False
         decoded_bytes = 0
         for mime_type, encoded, charset, attachment_id in candidates:
             if encoded is None:
@@ -1586,18 +1578,12 @@ class GmailConnector:
             decoded_bytes += len(decoded)
             if decoded_bytes > _MAX_BODY_BYTES:
                 raise GmailError("body_too_large")
-            # A part with no Content-Type header at all uses the same RFC 2045
-            # default as a part whose Content-Type omits charset, so the strict
-            # decode is enforced identically on both paths.
-            encoding = charset or _DEFAULT_TEXT_CHARSET
-            _assert_renderable_charset(encoding)
-            try:
-                decoded_parts.append(decoded.decode(encoding, errors="strict"))
-            except (LookupError, TypeError, ValueError, UnicodeError):
-                raise GmailError("invalid_provider_response") from None
+            text, lost = _mail_text(decoded, charset)
+            decoded_parts.append(text)
+            partial = partial or lost
         mime_types = {item[0] for item in candidates}
         result_mime = candidates[0][0] if len(mime_types) == 1 else _bounded_text(payload.get("mimeType"), 160)
-        return "\n\n".join(decoded_parts), result_mime
+        return "\n\n".join(decoded_parts), result_mime, partial
 
 
 #: #150: as ``google_drive_read.MAX_CONTENT_CHARS``, the text one ``mail_read`` returns.
@@ -1624,7 +1610,8 @@ class GmailWorkerReader:
         return {
             "messages": [
                 {**{key: row.as_dict()[key] for key in ("message_id", "thread_id", "subject", "sender", "date")},
-                 "link": self._link(row.message_id, email)}
+                 "link": self._link(row.message_id, email),
+                 **({"decoding": "partial"} if row.partial else {})}
                 for row in rows
             ],
             # Gmail may hold more matches than one page returned.
@@ -1651,6 +1638,7 @@ class GmailWorkerReader:
             "mime_type": message.mime_type,
             "content": content,
             "truncated": len(text) > len(content),
+            **({"decoding": "partial"} if message.partial else {}),
             "link": link,
             "sources": [link],
         }
