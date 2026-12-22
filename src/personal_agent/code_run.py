@@ -65,11 +65,15 @@ RUNNER_GRACE = 30
 #: trust bundle and sockets to it), which Still removes once the runner has exited, however the run ended.
 RUNNER_TMP_PARENT = '/tmp'
 RUNNER_TMP_PREFIX = 'still-code-run-'
-#: Folders a stopped Still left behind, and the certificate folders runners left directly in ``/tmp`` before each
-#: run had its own folder (the runner was started without ``TMPDIR``): removed once a day old, which no run is.
+#: Folders a stopped Still left behind: removed once a day old, which no run is.
 LEFTOVER_SECONDS = 86400
+#: The certificate folders runners left directly in ``/tmp`` before each run had its own folder (the runner was
+#: started without ``TMPDIR``).  The name is sandbox-runtime's, not Still's, so only folders made before that change
+#: and long idle go: another tool's live folder there would be younger than ``LEGACY_IDLE_SECONDS`` or newer.
 LEGACY_RUNNER_DIR = re.compile(r'srt-ca-[A-Za-z0-9]{6}')
 LEGACY_RUNNER_FILES = frozenset({'ca.crt', 'ca.key', 'trust-bundle.crt'})
+LEGACY_BEFORE = 1797984000  # 2026-12-23T00:00:00Z
+LEGACY_IDLE_SECONDS = 3 * 86400
 SWEEP_EVERY_SECONDS = 3600
 _swept = {'at': None}
 _sweep_lock = threading.Lock()
@@ -293,6 +297,8 @@ def sweep_leftovers(parent=RUNNER_TMP_PARENT, *, now=None):
             info = os.lstat(path)
             if not stat.S_ISDIR(info.st_mode) or info.st_uid != uid or now - info.st_mtime < LEFTOVER_SECONDS:
                 continue
+            if not ours and (info.st_mtime >= LEGACY_BEFORE or now - info.st_mtime < LEGACY_IDLE_SECONDS):
+                continue
             if not ours:
                 entries = os.listdir(path)
                 if not set(entries) <= LEGACY_RUNNER_FILES or not all(
@@ -358,16 +364,24 @@ def ensure_runtime(store, node, *, run=subprocess.run):
     return target
 
 
-def _remove_superseded(root, current):
-    """#2138: runtimes installed for an earlier lockfile or runner; this Still revision never runs them again."""
+def _remove_superseded(root, current, *, now=None):
+    """#2138: runtimes of another lockfile or runner that no Still revision on this store used for a day.
+
+    Each use marks its runtime (``ensure_runtime``), so one another revision still runs on the same store stays.
+    """
+    now = time.time() if now is None else now
     try:
+        os.utime(root / current)
         entries = list(root.iterdir())
     except OSError:
         return
     for entry in entries:
-        if entry.name != current and re.fullmatch(r'[0-9a-f]{16}', entry.name) and entry.is_dir() \
-                and not entry.is_symlink():
-            _remove_tree(entry)
+        try:
+            if entry.name != current and re.fullmatch(r'[0-9a-f]{16}', entry.name) and not entry.is_symlink() \
+                    and entry.is_dir() and now - entry.stat().st_mtime >= LEFTOVER_SECONDS:
+                _remove_tree(entry)
+        except OSError:
+            continue
 
 
 def interpreter():
