@@ -342,7 +342,6 @@ def migrate(db):
     db.executescript(procedures.DDL)
     owner_roots.migrate(db)
     migrate_roots(db)
-    _migrate_replaced_tops(db)
     _migrate_line_accounts(db)
     _migrate_check_slots(db)
     # #701: a watch stored before ``until_at`` ran only strictly before ``window_end``; the same slots
@@ -396,37 +395,6 @@ def migrate(db):
             db.execute('UPDATE preparations SET max_runs=?,until_at=?,window_end=?,window_terms=?,rule_start=? WHERE id=?',
                        (runs, until, until + run_seconds(), updated_terms, row.get('rule_start') or start, row['id']))
         db.execute('INSERT INTO config VALUES (?,?)', (migration, 'true'))
-
-
-def _migrate_replaced_tops(db):
-    """#1710: once per store, the pieces of a replaced chain top follow the replacement, as at runtime.
-
-    A store migrated by #1704 slice 1 gave a replaced (cancelled) top row a root revoked as
-    ``migrated-cancelled``, so its active pieces lost the standing that a runtime replacement keeps
-    (``cancel(..., successor=)`` moves the acceptance).  Those pieces now point at the root of the active,
-    owner-accepted row that replaced the top.  Only migration-revoked roots are touched; nothing else gains
-    a root.
-    """
-    migration = 'preparations_replaced_tops_1710'
-    if db.execute('SELECT 1 FROM config WHERE key=?', (migration,)).fetchone():
-        return
-    for revoked in db.execute("SELECT id,source_row FROM owner_roots WHERE revoked_reason='migrated-cancelled' "
-                              'AND source_row IS NOT NULL').fetchall():
-        # Follow the replacement chain (A replaced by B, B by C) to the row that stands now.
-        after, seen = {'id': revoked['source_row'], 'state': STATE_CANCELLED}, set()
-        while after and after['state'] == STATE_CANCELLED and after['id'] not in seen:
-            seen.add(after['id'])
-            found = db.execute("SELECT job_id FROM tool_events WHERE tool='preparation_lineage' AND status='replaced' "
-                               "AND json_extract(detail,'$.replaces')=? ORDER BY created DESC, id DESC LIMIT 1",
-                               (after['id'],)).fetchone()
-            after = db.execute('SELECT * FROM preparations WHERE id=?', (found['job_id'],)).fetchone() if found else None
-        if not (after and after['root_id'] and after['state'] in ACTIVE_STATES and after['accepted_by'] in OWNER_ACCEPTED
-                and after['origin'] not in STILL_SET_ORIGINS):
-            continue
-        db.execute(f"UPDATE preparations SET root_id=? WHERE root_id=? AND id IS NOT ? AND accepted_by=? "
-                   f"AND state IN ({','.join('?' * len(ACTIVE_STATES))})",
-                   (after['root_id'], revoked['id'], revoked['source_row'], ACCEPTED_LINE_PIECE_OWNER, *ACTIVE_STATES))
-    db.execute('INSERT INTO config VALUES (?,?)', (migration, 'true'))
 
 
 def _account_totals(snapshot):

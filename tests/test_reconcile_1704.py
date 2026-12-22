@@ -267,46 +267,6 @@ def test_migration_keeps_the_pieces_of_a_replaced_chain_top_standing_as_runtime_
     assert c.service.row_standing_refusal(c.preps.get(piece)) == 'payment_autonomy.standing_required'
 
 
-def test_a_store_migrated_by_slice_1_gets_the_replaced_tops_pieces_back(case):
-    """Blind review: slice 1's migration already ran on existing stores, so its result is repaired once."""
-    import json
-    c = case
-    line = open_line(c)
-    judges(c, request=False, commanded=False)
-
-    def legacy(key, accepted_by, state=prep.STATE_SCHEDULED, **extra):
-        row = c.preps.create(kind=prep.KIND_PREPARE, goal=f'Goal {key}', due_at=c.clock[0] + 120, timezone='UTC',
-                             recurrence=None, channel='web', created_from=c.owner, state=prep.STATE_PROPOSED,
-                             line_id=line)
-        with c.store.db() as db:
-            values = {'accepted_by': accepted_by, 'state': state, **extra}
-            db.execute(f"UPDATE preparations SET {','.join(k + '=?' for k in values)} WHERE id=?",
-                       (*values.values(), row['id']))
-        return row['id']
-
-    replaced = legacy('old', prep.ACCEPTED_OWNER_BUTTON, state=prep.STATE_CANCELLED)
-    successor = legacy('new', prep.ACCEPTED_OWNER_BUTTON)
-    piece = legacy('piece', prep.ACCEPTED_LINE_PIECE_OWNER, piece_of=prep.request_key(replaced, 1))
-    plain = legacy('plain', prep.ACCEPTED_OWNER_WORK)
-    with c.store.db() as db:
-        # What slice 1's migration left: the replaced top's root revoked as migrated-cancelled, the piece under it.
-        old_root = owner_roots.acceptance_root(db, c.clock[0], source_row=replaced, source_work=c.owner, ends_at=None)
-        owner_roots.revoke_sourced(db, c.clock[0], replaced, 'migrated-cancelled')
-        new_root = owner_roots.acceptance_root(db, c.clock[0], source_row=successor, source_work=c.owner, ends_at=None)
-        db.execute('UPDATE preparations SET root_id=? WHERE id IN (?,?,?)', (old_root, replaced, piece, plain))
-        db.execute('UPDATE preparations SET root_id=? WHERE id=?', (new_root, successor))
-        db.execute('INSERT INTO tool_events(job_id,tool,status,detail,created) VALUES (?,?,?,?,?)',
-                   (successor, 'preparation_lineage', 'replaced', json.dumps({'replaces': replaced}), c.clock[0]))
-        db.execute("DELETE FROM config WHERE key='preparations_replaced_tops_1710'")
-    assert c.service.row_standing_refusal(c.preps.get(piece)) == 'payment_autonomy.standing_required'
-    with c.store.db() as db:
-        prep.migrate(db)
-        prep.migrate(db)
-    assert c.preps.get(piece)['root_id'] == new_root
-    assert c.service.row_standing_refusal(c.preps.get(piece)) is None
-    assert c.preps.get(plain)['root_id'] == old_root  # only the chain's pieces follow; nothing else gains a root
-
-
 def test_with_several_rows_of_one_shape_the_worker_names_the_one_it_changes(case):
     """Preflight P1: a later Work about the stop-loss never cancels the take-profit watch by guess."""
     c = case

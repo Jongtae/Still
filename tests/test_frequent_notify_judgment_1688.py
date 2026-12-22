@@ -134,6 +134,3 @@ def test_alternate_follows_the_kst_date_parity():
     assert ps.frequent_notify_judgment_on(even, env) and not ps.frequent_notify_judgment_on(odd, env)
     assert ps.frequent_notify_judgment_on(odd, {SWITCH: 'on'})
     assert not ps.frequent_notify_judgment_on(even, {}) and not ps.frequent_notify_judgment_on(even, {SWITCH: 'x'})
-    # The line-task switch keeps its own name and behaviour.
-    assert ps.line_task_judgment_on(even, {ps.LINE_TASK_JUDGMENT: 'alternate'})
-    assert not ps.line_task_judgment_on(even, env)

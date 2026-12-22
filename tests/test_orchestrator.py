@@ -4798,7 +4798,9 @@ class RecallPlan883(unittest.TestCase):
         transport=ScriptedTransport(openai_tool_reply({'choices':[],'confidence':0.9}),
                                     openai_tool_reply({'answer':True,'confidence':0.9}))
         engine=ModelDecisionEngine(ModelAdapter(transport),lambda:(OPENAI,OPENAI_KEY))
-        engine.choose_many(DecisionContext('fixture'),('a','b'),'choose')
+        # An array-shaped schema production already sends: the owner-model upkeep's ``structured`` answer.
+        from personal_agent.owner_model import SCHEMA as UPKEEP_SCHEMA
+        engine.structured(DecisionContext('fixture'),'upkeep',UPKEEP_SCHEMA)
         engine.judge(DecisionContext('fixture'),'judge')
         def keywords(schema):
             found=set(schema)

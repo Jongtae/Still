@@ -641,10 +641,7 @@ class JevTests(Temp):
         judged = engine.judge(DecisionContext('parked-work-withdrawal', {'owner_message': '취소해줘'}), 'withdrawn?')
         self.assertEqual((judged.answer, judged.confidence.probability), (True, 0.9))
         self.assertEqual(transport.calls[-1]['body']['questions']['q']['type'], 'noul')
-        scored = engine.score(DecisionContext('x', {'m': 'a'}), 'how?', (0, 10))
-        self.assertEqual((scored.outcome, scored.score), (OUTCOME_DECIDED, 5.0))
-        self.assertEqual(len(transport.calls[-1]['body']['questions']['q']['criteria']), 5)
-        for decision in (chosen, judged, scored):
+        for decision in (chosen, judged):
             self.assertNotIn('noul', type(decision).__name__.lower())
 
     def test_errors_are_explicit_and_no_key_means_no_request(self):

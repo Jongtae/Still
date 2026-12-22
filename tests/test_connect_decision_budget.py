@@ -245,8 +245,7 @@ class RoutedAdmission(unittest.TestCase):
         budget = self.budget()
         route = self.service.decision_engine
         route.judge(DecisionContext('first'), 'question')
-        calls = [('judge', ('q',)), ('choose', (['a'], 'q')), ('score', ('q',)),
-                 ('choose_many', (['a'], 'q')), ('structured', ('q', {'type': 'object'}))]
+        calls = [('judge', ('q',)), ('choose', (['a'], 'q')), ('structured', ('q', {'type': 'object'}))]
         for method, args in calls:
             with self.subTest(method=method):
                 decision = getattr(route, method)(DecisionContext('later'), *args)

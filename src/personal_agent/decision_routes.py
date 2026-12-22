@@ -57,10 +57,9 @@ import re
 import threading
 
 from .decision_adapters import (CLI_BINARIES, JEV_DEFAULT_MODEL, JEV_DESTINATION, JEV_MODELS_ENDPOINT, JevDecisionEngine,
-                                SubscriptionCliDecisionEngine, bounded_run, cli_fingerprint, codex_disable_plan,
+                                SubscriptionCliDecisionEngine, cli_fingerprint, codex_disable_plan,
                                 codex_still_enabled, parse_codex_features, valid_effort, valid_model_id)
-from .bounded_execution import (ExecutionError, _peer_codex_auth_lock, bounded_run, parse_cli_version,
-                                strict_allowed_features)
+from .bounded_execution import ExecutionError, _peer_codex_auth_lock, bounded_run, strict_allowed_features
 from .codex_app_server import APP_SERVER_SETTING, CodexJudgmentServer
 from .cloud_engines import SUBSCRIPTION
 from .decision_qualification import CASE_IDS, SUITE_VERSION, qualify
@@ -610,7 +609,7 @@ class DecisionRoutes:
         revision intact. Availability reuses the normal credential/isolation
         checks; a listed model or a successful connection probe is insufficient.
         """
-        route, main, checks = self.active(), self.service.main_ai.current(), self._checks()
+        main, checks = self.service.main_ai.current(), self._checks()
         if not self._follow_failed():
             return None
         if engines is None:
@@ -626,16 +625,6 @@ class DecisionRoutes:
             if check.get('state') != 'active':
                 continue
             candidate = check.get('route')
-            if not candidate and route:
-                # Pre-#988 checks did not retain a route snapshot. Reuse the
-                # still-persisted route, including its strict isolation binding.
-                route_option = (f"{ROUTE_SUBSCRIPTION_CLI}:{route.get('engine')}"
-                                if route['transport'] == ROUTE_SUBSCRIPTION_CLI
-                                else API_CHECK_OPTIONS.get(route.get('api'), route['transport']))
-                if option in (route_option, f"{MODE_FOLLOW}:{route.get('main')}"):
-                    candidate = route
-            if not candidate:
-                candidate = self._legacy_checked_cli(option, check)
             if not candidate or (candidate.get('qualification') or {}).get('suite_version') != SUITE_VERSION:
                 continue
             if candidate.get('mode') == MODE_FOLLOW and candidate.get('main') == main:
@@ -659,24 +648,6 @@ class DecisionRoutes:
         # as the failure notice tells the owner, instead of every judgment becoming unavailable.
         check = self._checks().get(f'{MODE_FOLLOW}:{self.service.main_ai.current()}') or {}
         return self.mode() == MODE_FOLLOW and check.get('state') == 'failed'
-
-    def _legacy_checked_cli(self, option, check):
-        """Read old CLI checks with their recorded capability evidence, without probing."""
-        if not option.startswith(f'{ROUTE_SUBSCRIPTION_CLI}:'):
-            return None
-        engine = option.split(':', 1)[1]
-        capability = self._capabilities().get(engine) or {}
-        model = check.get('requested_model')
-        qualified = next((row for row in check.get('candidates') or ()
-                          if row.get('model') == model and row.get('qualified')), None)
-        if (not qualified or not capability.get('isolation_flags')
-                or (capability.get('checked_at') or 0) > (check.get('checked_at') or 0)):
-            return None
-        return {'transport': ROUTE_SUBSCRIPTION_CLI, 'engine': engine,
-                'model_policy': check.get('model_policy'), 'requested_model': model, 'effort': check.get('effort'),
-                'fingerprint': capability.get('fingerprint'),
-                'qualification': {'suite_version': check.get('suite_version'), 'model': model,
-                                  'score': qualified.get('score'), 'at': check.get('checked_at')}}
 
     def _fallback_params(self, route):
         label = (_api_label(route) if route['transport'] == ROUTE_DIRECT_API

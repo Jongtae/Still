@@ -219,28 +219,6 @@ class QualifiedFallback(ServiceFixture):
         self.assertNotEqual(self.routes._route_rev(), revision)
         self.assertEqual(self.routes.engine().route()[0]['model'], model)
 
-    def test_legacy_active_check_reuses_the_persisted_isolation_evidence(self):
-        previous = self.qualify_cli('codex')
-        self.failed_follow(previous)
-        checks = self.routes._checks()
-        checks['subscription_cli:codex'].pop('route')
-        self.store.put('decision_route_checks', checks)
-        self.assertEqual(self.routes.engine().engine_id, 'codex')
-        self.assertTrue(self.routes._fallback_route()['strict_profile']['binding'])
-
-    def test_legacy_secondary_check_can_supply_the_fallback(self):
-        self.qualify_cli('claude-code')
-        self.failed_follow()
-        checks = self.routes._checks()
-        checks['subscription_cli:claude-code'].pop('route')
-        self.store.put('decision_route_checks', checks)
-        self.assertEqual(self.routes.engine().engine_id, 'claude-code')
-        # A later capability check cannot replace the identity that qualified.
-        capabilities = self.routes._capabilities()
-        capabilities['claude-code']['checked_at'] = self.now + 1
-        self.store.put('decision_cli_capabilities', capabilities)
-        self.assertIsInstance(self.routes.engine(), UnavailableDecisionEngine)
-
     def test_probe_only_failed_and_old_suite_checks_are_not_qualified(self):
         previous = self.qualify_cli('claude-code')
         self.failed_follow(previous)

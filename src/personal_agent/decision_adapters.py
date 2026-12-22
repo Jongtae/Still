@@ -14,11 +14,11 @@ Two adapters implement the Still-owned ``DecisionEngine`` contract from
 * ``JevDecisionEngine`` - TypeSafe AI's documented System One HTTP API
   (``POST https://api.typesafe.ai/v1/systemone``), reached through the
   repository's existing bounded ``request_json`` transport.  Jev's
-  ``noul``/``choice``/``score`` vocabulary is translated here and never
+  ``noul``/``choice`` vocabulary is translated here and never
   leaves this module.
 
 Callers never see CLI or Jev types: every adapter answers with the same
-``BinaryDecision``/``SelectionDecision``/``ScoreDecision`` envelopes and the
+``BinaryDecision``/``SelectionDecision``/``StructuredDecision`` envelopes and the
 same explicit non-answer outcomes.  No adapter falls back to another route.
 
 Verified capability sources (recorded, not assumed; see
@@ -52,14 +52,13 @@ import subprocess
 import tempfile
 import time
 
-from .bounded_execution import (EngineInterrupted, ExecutionError, bounded_run, classify_failure, cli_metadata, failure_details, model_turn_observed, is_not_signed_in, is_usage_limited,  # noqa: F401
-                                _peer_codex_auth_lock, jsonl_lines,
-                                kill_process_group, strict_launch_arguments, unsupported_model)
+from .bounded_execution import (EngineInterrupted, ExecutionError, bounded_run, classify_failure, cli_metadata, failure_details, model_turn_observed,
+                                _peer_codex_auth_lock, jsonl_lines, strict_launch_arguments, unsupported_model)
 from .codex_app_server import AppServerError
-from .decision import (DECISION_SYSTEM, MAX_CONTEXT_CHARS, NO_CANDIDATE, OUTCOME_CANCELLED,
+from .decision import (DECISION_SYSTEM, NO_CANDIDATE, OUTCOME_CANCELLED,
                        OUTCOME_DECIDED, OUTCOME_MALFORMED, OUTCOME_REJECTED, OUTCOME_TIMEOUT,
                        OUTCOME_UNAVAILABLE, ROUTE_JEV, ROUTE_SUBSCRIPTION_CLI, BinaryDecision,
-                       DecisionConfidence, DecisionEngine, SchemaDecisionEngine, ScoreDecision,
+                       DecisionConfidence, DecisionEngine, SchemaDecisionEngine,
                        SelectionDecision, audit_record)
 from .providers import DELIVERY_NOT_SENT, DELIVERY_RECEIVED, DELIVERY_UNKNOWN, ProviderError, delivery_of, request_json
 
@@ -101,10 +100,6 @@ CODEX_ALLOWED_ENABLED_FEATURES = frozenset({
     'auth_elicitation', 'compaction_image_budget', 'content_item_kinds', 'enable_request_compression',
     'remote_compaction_v2', 'unbounded_connection_retries', 'personality',
 })
-#: Disabled whenever the CLI lists them, even when off by default (memories,
-#: sub-agents and web search must never be switched on for a judgment).
-CODEX_ALWAYS_DISABLE = ('memories', 'multi_agent', 'multi_agent_v2', 'web_search_request', 'web_search_cached',
-                        'standalone_web_search', 'external_agent_memory_import', 'chronicle')
 CODEX_FEATURE_STAGES = ('stable', 'under development', 'experimental', 'deprecated', 'removed')
 #: Official `-c key=value` overrides for decision calls: no web search, no
 #: project docs, no skills/apps/permissions/environment/collaboration
@@ -152,7 +147,7 @@ def codex_disable_plan(rows, allowed=CODEX_ALLOWED_ENABLED_FEATURES):
     So correctness does not depend on the empty-profile listing matching the
     call-time profile (a feature that is off here but on under the owner's
     profile is still disabled).  ``removed`` features are no-ops and are not
-    passed.  ``CODEX_ALWAYS_DISABLE`` names are covered by the same rule.
+    passed.
     """
     return sorted(name for name, stage, _enabled in rows
                   if stage != 'removed' and name not in allowed)
@@ -683,9 +678,6 @@ JEV_DESTINATION = 'api.typesafe.ai'
 #: The documented alias.  It moves with new releases, so the response's
 #: versioned ``model`` is what provenance records as observed.
 JEV_DEFAULT_MODEL = 'jev-latest'
-#: Levels used to express a numeric Still scale as a Jev Score rubric
-#: (the API accepts 2-10 ordered levels).
-JEV_SCORE_LEVELS = 5
 _QUESTION = 'q'
 
 
@@ -703,8 +695,6 @@ class JevDecisionEngine(DecisionEngine):
       reported probability is that of the chosen side.
     * ``choose`` -> one ``choice`` whose criteria are the declared candidates
       plus ``none-of-these``; Jev's own ``confidence`` is kept.
-    * ``score`` -> one ``score`` over evenly spaced levels of the Still
-      scale; the probability-weighted level is mapped back onto the scale.
     """
 
     route_label = ROUTE_JEV
@@ -731,17 +721,6 @@ class JevDecisionEngine(DecisionEngine):
             lambda a: self._choice(a, [*options, NO_CANDIDATE]))
         return SelectionDecision(outcome, answer.get('choice'), candidates, confidence)
 
-    def score(self, context, question, scale=(0, 1)):
-        low, high = float(scale[0]), float(scale[1])
-        step = (high - low) / (JEV_SCORE_LEVELS - 1)
-        levels = [f'{low + index * step:g}' + (' (lowest)' if index == 0 else ' (highest)'
-                                               if index == JEV_SCORE_LEVELS - 1 else '')
-                  for index in range(JEV_SCORE_LEVELS)]
-        outcome, answer, confidence = self._ask(
-            context, 'score', {'type': 'score', 'instructions': question, 'criteria': levels},
-            lambda a: self._score(a, low, step))
-        return ScoreDecision(outcome, answer.get('score'), (low, high), confidence)
-
     # -- Jev answer shapes --------------------------------------------------
     @staticmethod
     def _number(value):
@@ -760,13 +739,6 @@ class JevDecisionEngine(DecisionEngine):
                 or not 0 <= confidence <= 1:
             return None
         return {'choice': choice}, confidence
-
-    def _score(self, answer, low, step):
-        value, confidence = answer.get('score'), answer.get('confidence')
-        if answer.get('type') != 'score' or not self._number(value) or not 0 <= value <= JEV_SCORE_LEVELS - 1 \
-                or not self._number(confidence) or not 0 <= confidence <= 1:
-            return None
-        return {'score': round(low + value * step, 6)}, confidence
 
     # -- one request ----------------------------------------------------------
     def _ask(self, context, kind, question, parse):
