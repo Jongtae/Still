@@ -7,6 +7,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from personal_agent import entrusted_lines as el
+from personal_agent.context_observations import ContextObservations
 from personal_agent import owner_model as om
 from personal_agent import preparations as prep
 from personal_agent import browser_session as bs
@@ -24,8 +25,7 @@ class _LinesCase(_Case):
         super().setUp()
         self.helper=self.service.preparations_service
         # The owner's calendar zone, so owner-local days do not follow the test host's zone (CI runs in UTC).
-        from personal_agent.current_context import TIMEZONE_CONFIG_KEY
-        self.store.put(TIMEZONE_CONFIG_KEY,'Asia/Seoul')
+        ContextObservations(self.store).set_controls({'timezone': 'Asia/Seoul'})
         self.service.owner_model.clock=lambda:self.now
         self.service.owner_model.set_controls({'enabled':True,'dream':True})
         self.counter=0

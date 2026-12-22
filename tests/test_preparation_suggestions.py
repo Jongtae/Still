@@ -12,7 +12,7 @@ from unittest import mock
 from datetime import datetime, timedelta, timezone
 
 from personal_agent import owner_model as om
-from personal_agent.current_context import TIMEZONE_CONFIG_KEY
+from personal_agent.context_observations import ContextObservations
 from personal_agent import preparations as prep
 from personal_agent.messages import msg
 
@@ -221,7 +221,7 @@ class Offer(_Case):
 
     def setUp(self):
         super().setUp()
-        self.store.put(TIMEZONE_CONFIG_KEY, 'Asia/Seoul')
+        ContextObservations(self.store).set_controls({'timezone': 'Asia/Seoul'})
 
     def suggest(self, anchor, **fields):
         outcomes, calls = self.service.suggest_preparations(anchor, [suggestion(due=self.due_iso(86400), **fields)])
@@ -546,7 +546,7 @@ class OneOff(Offer):
     def setUp(self):
         super().setUp()
         # Offer hours read the owner's zone, not the host's.
-        self.store.put(TIMEZONE_CONFIG_KEY, 'Asia/Seoul')
+        ContextObservations(self.store).set_controls({'timezone': 'Asia/Seoul'})
 
     def one_off(self, anchor, seconds=2 * 86400):
         outcomes, _calls = self.service.suggest_preparations(anchor, [suggestion(

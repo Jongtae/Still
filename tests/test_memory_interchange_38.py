@@ -13,6 +13,7 @@ from portable_memory.validator import BundleValidator
 
 from personal_agent.memory_interchange import (MemoryInterchangeError, SOURCE_KIND, export_memory, fact_id,
                                                import_memory)
+from personal_agent.context_observations import ContextObservations
 from personal_agent.owner_forget import OwnerForget
 from personal_agent.quickstart_store import QuickStore
 
@@ -97,7 +98,7 @@ class Interchange(unittest.TestCase):
         self.assertTrue(old)
 
     def test_a_last_day_is_exported_and_a_time_bounded_fact_is_not_revived(self):
-        self.source.put('calendar_timezone', 'Asia/Seoul')
+        ContextObservations(self.source).set_controls({'timezone': 'Asia/Seoul'})
         past = self.source.save_memory('plan.trip', 'Jeju', valid_until='2020-01-31')
         later = self.source.save_memory('plan.desk', 'window seat', valid_until='2999-12-31')
         facts = {fact['id']: fact for fact in self.facts(self.bundle())}
@@ -108,7 +109,7 @@ class Interchange(unittest.TestCase):
         self.assertEqual(self.pending(self.target), [])
 
     def test_a_replaced_fact_ends_at_its_last_day_when_that_came_first(self):
-        self.source.put('calendar_timezone', 'Asia/Seoul')
+        ContextObservations(self.source).set_controls({'timezone': 'Asia/Seoul'})
         old = self.source.save_memory('plan.trip', 'Jeju', valid_until='2020-01-31')
         self.source.save_memory('plan.trip', 'Busan')
         facts = {fact['id']: fact for fact in self.facts(self.bundle())}

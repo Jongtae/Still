@@ -833,7 +833,7 @@ def _profile(store, tmp, memories, request, at, tz):
     ]
     with TemporaryDirectory(dir=tmp) as folder:
         historical = QuickStore(folder)
-        historical.put('calendar_timezone', tz.key)
+        historical.put('current_context', {'timezone': tz.key})
         with historical.db() as db:
             db.executemany(
                 f"INSERT INTO memories({','.join(fields)},state) "

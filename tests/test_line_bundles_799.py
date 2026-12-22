@@ -5,6 +5,7 @@ from datetime import datetime
 from unittest.mock import patch
 
 from personal_agent import preparations as prep, owner_model as om, entrusted_lines as el
+from personal_agent.context_observations import ContextObservations
 from personal_agent.agent_runtime import MEMORY_OWNER
 from personal_agent.owner_forget import OwnerForget
 from personal_agent.messages import LANGUAGES, msg
@@ -16,8 +17,7 @@ from test_preparations import SEOUL
 class Bundles(_LinesCase):
     def setUp(self):
         super().setUp()
-        from personal_agent.current_context import TIMEZONE_CONFIG_KEY
-        self.store.put(TIMEZONE_CONFIG_KEY, 'Asia/Seoul')
+        ContextObservations(self.store).set_controls({'timezone': 'Asia/Seoul'})
 
     def at(self, hour, minute=0):
         self.now=datetime.fromtimestamp(self.now,SEOUL).replace(hour=hour,minute=minute,second=0,microsecond=0).timestamp()
@@ -652,9 +652,8 @@ class Bundles(_LinesCase):
 
     def test_unresolvable_host_zone_does_not_break_reads_flush_or_unrelated_reminder(self):
         self.at(10);_,row=self.line();self.now+=86400;self.at(8)
-        from personal_agent.current_context import TIMEZONE_CONFIG_KEY
         with self.store.db() as db:
-            db.execute('DELETE FROM config WHERE key IN (?,?)',(TIMEZONE_CONFIG_KEY,'current_context'))
+            db.execute("DELETE FROM config WHERE key='current_context'")
         self.assertIsNone(self.helper.home_zone())
         other=self.service.preparations.create(kind='reminder',goal='Owner reminder',due_at=self.now-1,
             timezone='Asia/Seoul',recurrence=None,channel='telegram',created_from=self.b,
