@@ -531,11 +531,12 @@ def test_owner_can_draft_only_the_ledger_map_for_an_existing_connection(setup):
     assert '/v1/balance' not in body and '/v1/balance' in folded
     assert 'ledger_reads' not in slots(store)[name]
 
-    button = {'operation': 'confirm', 'draft_id': row['id'], 'digest': row['digest']}
-    with pytest.raises(ValueError, match=msg('settings_orchestrator.owner_confirm_only')):
-        service.conversation_settings_request(button, row['owner'], row['channel'], owner_typed=False)
+    # A draft is confirmed only by the owner's own act, never by a Work Still ran (#662, #814).
+    typed = {'operation': 'text', 'text': f"확인 {row['id']}"}
+    with pytest.raises(ValueError, match=re.escape(msg('settings_orchestrator.not_owner_typed'))):
+        service.conversation_settings_request(typed, row['owner'], row['channel'], owner_typed=False)
     assert 'ledger_reads' not in slots(store)[name]
-    assert service.conversation_settings_request(button, row['owner'], row['channel'])['state'] == 'applied'
+    assert service.conversation_settings_request(typed, row['owner'], row['channel'])['state'] == 'applied'
     saved = slots(store)[name]
     assert saved['ledger_reads'] == [OwnerPath.LEDGER]
     assert saved['reads'] == CODE_SET['reads']

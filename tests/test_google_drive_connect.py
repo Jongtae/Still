@@ -788,10 +788,17 @@ class SettingsWebNoticeTest(unittest.TestCase):
         with self.store.db() as db:
             return [row['content'] for row in db.execute("SELECT content FROM messages WHERE role='assistant'")]
 
+    def notify(self, label, before, verb=None):
+        # What the Settings-web route does after a change (quickstart ``reply``).
+        text = self.service.settings_web_change_notice(label, verb, before)
+        if text:
+            self.service.record_conversation_notice(text)
+        return text
+
     def test_a_change_is_described_from_the_redacted_read_model(self):
         before = self.service.settings_snapshot()
         self.service.save_google_client({'client_json': OwnClientFromSettingsTest.CLIENT})
-        text = self.service.notify_settings_web_change('자체 Google client', before)
+        text = self.notify('자체 Google client', before)
         self.assertIn('설정 화면에서 자체 Google client을(를) 바꿨어요.', text)
         self.assertIn('자체 Google client: 설정 안 됨 → 설정됨', text)
         self.assertIn('Google Drive: 연결 안 됨', text)
@@ -800,12 +807,12 @@ class SettingsWebNoticeTest(unittest.TestCase):
 
     def test_a_change_the_read_model_does_not_show_states_the_action_only(self):
         before = self.service.settings_snapshot()
-        text = self.service.notify_settings_web_change('웹 검색 키', before, verb='저장했습니다')
+        text = self.notify('웹 검색 키', before, verb='저장했습니다')
         self.assertEqual(text, '설정 화면에서 웹 검색 키을(를) 저장했습니다.')
 
     def test_nothing_changed_means_no_notice(self):
         before = self.service.settings_snapshot()
-        self.assertIsNone(self.service.notify_settings_web_change('현재 맥락', before))
+        self.assertIsNone(self.notify('현재 맥락', before))
         self.assertEqual(self.assistant_rows(), [])
 
     def test_the_conversation_links_to_the_own_client_input(self):

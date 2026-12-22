@@ -245,12 +245,6 @@ TELEGRAM_CARD_GRACE_SECONDS = 3
 TELEGRAM_PHOTO_ALBUM_SETTLE_SECONDS = 2
 TELEGRAM_WORK_PHOTO_LIMIT = 10
 TELEGRAM_WORK_PHOTO_BYTES_LIMIT = 20 * 1024 * 1024
-#: The terminal Telegram bubble for a turn that did not fully succeed.  Kept
-#: beside the preview limit because they are read together, and separate from
-#: the model's own text on purpose: these are the only sentences in that
-#: bubble Still can vouch for.
-TELEGRAM_VERIFICATION_QUERY = '/search Still personal assistant verification'
-
 
 #: #573: the earlier turns, and their characters, the preparation acceptance judgment reads.
 PREPARATION_CONVERSATION_TURNS = 6
@@ -998,16 +992,6 @@ class AgentService:
             # #1732: the view's ~150 config reads share one read connection (as in settings(), #1729).
             with self.store.reading():
                 return self.settings_orchestrator.read(owner_id, body.get('category'))
-        if operation == 'draft':
-            return self.settings_orchestrator.draft(owner_id, channel, body.get('intent'))
-        if operation == 'confirm':
-            # #662: a draft is confirmed only by the owner's own act, never by a Work Still ran.
-            if not owner_typed:raise ValueError(msg('settings_orchestrator.owner_confirm_only'))
-            return self.settings_orchestrator.confirm(owner_id, channel, body.get('draft_id'), body.get('digest'))
-        if operation == 'cancel':
-            return self.settings_orchestrator.cancel(owner_id, channel, body.get('draft_id'))
-        if operation == 'recovery':
-            return self.settings_orchestrator.recovery(owner_id, body.get('subject'))
         if operation == 'text':
             return self.settings_orchestrator.handle_text(owner_id, channel, body.get('text'), owner_typed=owner_typed, notify=notify)
         raise ValueError(msg('quickstart_service.check_reviewed_settings_request'))
@@ -3837,8 +3821,8 @@ class AgentService:
     def record_file_workspace_document_job(self, job_id, db=None):
         return self.workspace_sources.record_file_workspace_document_job(job_id, db)
 
-    def save_model(self, body, strict=False):
-        return self.engine_setup.save_model(body, strict)
+    def save_model(self, body):
+        return self.engine_setup.save_model(body)
 
     def connect_openrouter(self, body):
         code=body.get('code',''); verifier=body.get('verifier','')
@@ -3851,36 +3835,14 @@ class AgentService:
         self.main_ai.store_openrouter_key(result['key'])
         return {'ok':True,'saved':'openrouter'}
 
-    def free_models(self):
-        # `openrouter/free` can route to text-only models. Ask OpenRouter for
-        # models that explicitly advertise both sides of native tool calling.
-        data=request_json('https://openrouter.ai/api/v1/models?supported_parameters=tools,tool_choice',None,timeout=10)
-        if not isinstance(data,dict) or not isinstance(data.get('data'),list):raise ProviderError(msg('quickstart.free_models_not_fetched'))
-        models=[]
-        for m in data['data']:
-            if not isinstance(m,dict) or not isinstance(m.get('id'),str) or not m['id'].endswith(':free'):continue
-            pricing=m.get('pricing',{})
-            if not isinstance(pricing,dict):continue
-            try:free=all(float(pricing.get(k,-1))==0 for k in ('prompt','completion'))
-            except (ValueError,TypeError):continue
-            supported=m.get('supported_parameters',[])
-            if free and isinstance(supported,list) and 'tools' in supported and 'tool_choice' in supported:
-                models.append({'id':m['id'],'name':str(m.get('name',m['id'])),'context_length':m.get('context_length'),'tool_capable':True})
-        return {'models':models,'checked_at':time.time()}
-
-    def local_models(self):
-        data=request_json('http://127.0.0.1:11434/api/tags',None,timeout=3)
-        if not isinstance(data,dict) or not isinstance(data.get('models'),list):raise ProviderError(msg('quickstart.model_list_unreadable'))
-        return {'models':[{'name':m['name'],'size':m.get('size',0)} for m in data['models'] if isinstance(m,dict) and isinstance(m.get('name'),str)]}
-
     def probe_model(self, config, key):
         return self.engine_setup.probe_model(config, key)
 
     def _probe_model(self, config, key):
         return self.engine_setup._probe_model(config, key)
 
-    def test_model(self, draft=None, strict=False):
-        return self.engine_setup.test_model(draft, strict)
+    def test_model(self):
+        return self.engine_setup.test_model()
 
     @cached_property
     def memory_prompts(self):
@@ -4998,13 +4960,6 @@ class AgentService:
         head=msg('quickstart_service.settings_web_changed', location=msg('quickstart_service.settings_location'), label=label, verb=verb or msg('quickstart_service.changed_verb'))
         return head+('\n'+'\n'.join(lines[:8]) if lines else '')
 
-    def notify_settings_web_change(self, label, before, verb=None):
-        """Record and deliver one Settings-web change notice; the text, or None when nothing changed."""
-        text=self.settings_web_change_notice(label,verb,before)
-        if text:
-            self._conversation_notice(text)
-        return text
-
     def _notice_channel(self):
         cfg=self.store.config('telegram',{})
         paired=bool(cfg.get('enabled') and cfg.get('user_id') is not None and cfg.get('generation'))
@@ -5794,9 +5749,6 @@ class AgentService:
 
     def browser_login_prompt(self, work_id, phone=False, *, preparing=False, failed=False):
         return self.browser_signin.browser_login_prompt(work_id, phone, preparing=preparing, failed=failed)
-
-    def browser_login_decision(self, body):
-        return self.browser_signin.browser_login_decision(body)
 
     @staticmethod
     def _login_window_mark(nonce):
@@ -6629,9 +6581,6 @@ class AgentService:
 
     def pair_telegram(self):
         return self.telegram_delivery.pair_telegram()
-
-    def queue_telegram_connection_verification(self):
-        return self.telegram_delivery.queue_telegram_connection_verification()
 
     def disconnect_telegram(self):
         return self.telegram_delivery.disconnect_telegram()

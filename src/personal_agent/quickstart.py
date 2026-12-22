@@ -537,7 +537,7 @@ SETTINGS_WEB_CHANGES={
     # re-submitted value says nothing).  A verb: the read model cannot show it
     # (a key, a folder, a policy), so the notice states the action taken.
     '/api/ai-route':(msg('settings_orchestrator.label_main_ai_route'),None),'/api/main-ai/activate':(msg('label.main_ai'),None),
-    '/api/main-ai/together':(msg('settings_orchestrator.label_main_ai_together'),None),'/api/model':(msg('quickstart.ai_model'),None),
+    '/api/main-ai/together':(msg('settings_orchestrator.label_main_ai_together'),None),
     '/api/decision-route/activate':(msg('label.judgment_ai'),None),'/api/current-context':(msg('label.current_context'),None),
     # #208: the read model shows on/off; the notice states which.
     '/api/work-mode':(msg('work_mode.label'),None),
@@ -566,7 +566,6 @@ SETTINGS_WEB_CHANGES={
     '/api/google/client/remove':(msg('quickstart.own_google_client'),msg('quickstart.deleted')),
     '/api/files/roots':(msg('quickstart.connected_folder_settings'),msg('quickstart_service.saved_verb')),'/api/context-inbox/config':(msg('quickstart.context_inbox_settings'),msg('quickstart_service.saved_verb')),
     '/api/context-inbox/telegram-policy':(msg('quickstart.context_inbox_telegram_policy'),msg('quickstart_service.saved_verb')),
-    '/api/context-inbox/share-policy':(msg('quickstart.context_inbox_share_policy'),msg('quickstart_service.saved_verb')),
     '/api/browser/sessions/delete':(msg('quickstart.browser_login_session'),msg('quickstart.deleted')),
     '/api/ai-connections':(msg('settings_orchestrator.label_ai_connections_enabled'),None),
 }
@@ -985,8 +984,6 @@ def make_handler(service, public_hosts=(), public_access_token=''):
             if not self.auth():return
             if path=='/api/a2a':
                 return self.reply(200,{**service.a2a_peers.status(),**service.a2a_peers.conversations()})
-            if path=='/api/home':return self.reply(200,service.home())
-            if path=='/api/tasks':return self.reply(200,service.task_progress())
             if path=='/api/settings/chrome-history':
                 return self.chrome_history_settings('list')
             if path=='/api/folder-requests':return self.reply(200,self.folder_requests_view())
@@ -1011,7 +1008,6 @@ def make_handler(service, public_hosts=(), public_access_token=''):
             if path=='/api/standing-delegations':
                 if self.tunneled():return self.reply(400,{'error':msg('owner_roots.standing_local_only')})
                 return self.reply(200,service.standing_delegations(settings_view=True))
-            if path=='/api/personal-knowledge':return self.reply(200,service.personal_knowledge_request({'query':parse_qs(parts.query).get('query',[''])[0]}, channel='local-companion'))
             if path=='/api/personal-space/memory-candidates':
                 return self.reply(200,service.memory_candidate_request({'operation':'list'}))
             if path=='/api/personal-space/profile':
@@ -1054,7 +1050,6 @@ def make_handler(service, public_hosts=(), public_access_token=''):
                                            'state':self.state_view(),'personal_space':store.personal_space(),
                                            'owner_model':service.owner_model_request({'operation':'read'}),
                                            'folder_requests':self.folder_requests_view()})
-            if path=='/api/onboarding':return self.reply(200,service.onboarding())
             self.reply(404,{'error':msg('quickstart.path_not_found')})
 
         def state_view(self):
@@ -1202,8 +1197,6 @@ def make_handler(service, public_hosts=(), public_access_token=''):
                     if urlsplit(origin or '').netloc!=self.headers.get('Host') or urlsplit(origin or '').scheme not in ('http','https'):
                         return self.reply(403,{'error':msg('quickstart.model_refresh_direct_only')})
                     return self.reply(200,service.list_decision_models(body.get('route','')))
-                if path=='/api/openrouter/models':return self.reply(200,service.free_models())
-                if path=='/api/ollama/models':return self.reply(200,service.local_models())
                 if path=='/api/files/pick-folder':
                     if not self.owner_local_surface():
                         return self.reply(403,{'error':msg('quickstart.folder_continue_on_mac'),'reason':'owner_local_surface'})
@@ -1237,13 +1230,9 @@ def make_handler(service, public_hosts=(), public_access_token=''):
                 if path=='/api/context-inbox/config':return self.reply(200,service.context_inbox().configure(body))
                 if path=='/api/context-inbox/capture':return self.reply(200,service.context_inbox().capture(body))
                 if path=='/api/context-inbox/delete':return self.reply(200,service.context_inbox().delete(body.get('id')))
-                if path=='/api/context-inbox/share-policy':return self.reply(200,service.context_inbox().set_policy(body))
-                if path=='/api/context-inbox/share':return self.reply(200,service.context_inbox().share(body))
-                if path=='/api/settings/request':return self.reply(200,service.conversation_settings_request(body))
                 if path.startswith('/api/tasks/') and path.endswith('/settings-draft'):
                     # #855: the web chat's 적용 / 바꾸지 않음 on one Work's pending settings drafts.
                     return self.reply(200,service.work_settings_draft(path[len('/api/tasks/'):-len('/settings-draft')],body))
-                if path=='/api/personal-knowledge':return self.reply(200,service.personal_knowledge_request(body, channel='local-companion'))
                 if path=='/api/personal-space/memory-candidates/request':
                     return self.reply(200,service.memory_candidate_request(body))
                 undo_parts=path.split('/')
@@ -1264,7 +1253,7 @@ def make_handler(service, public_hosts=(), public_access_token=''):
                     if self.tunneled():return self.reply(403,{'error':msg('quickstart.local_device_required')})
                     try:return self.reply(200,service.budget_continue_decision(body))
                     except ValueError as exc:return self.reply(400,{'error':str(exc)})
-                if path in ('/api/browser/login','/api/browser/approval','/api/browser/sessions/delete','/api/browser/login/decision'):
+                if path in ('/api/browser/login','/api/browser/approval','/api/browser/sessions/delete'):
                     # #656: a headed window on this Mac, and the approval of a
                     # guarded step in the owner's session; #680: deleting saved
                     # sign-in sessions.  Owner session, loopback only.
@@ -1272,8 +1261,6 @@ def make_handler(service, public_hosts=(), public_access_token=''):
                     try:
                         if path=='/api/browser/login':return self.reply(200,service.open_browser_for_login(body))
                         if path=='/api/browser/sessions/delete':return self.reply(200,service.delete_browser_sessions(body))
-                        # #709: 로그인 완료 / 건너뛰기 of one Work's in-flow login.
-                        if path=='/api/browser/login/decision':return self.reply(200,service.browser_login_decision(body))
                         return self.reply(200,service.browser_step_decision(body))
                     except ValueError as exc:return self.reply(400,{'error':str(exc)})
                 if path=='/api/context-inbox/telegram-policy':return self.reply(200,service.set_context_telegram_policy(body))
@@ -1360,15 +1347,13 @@ def make_handler(service, public_hosts=(), public_access_token=''):
                     if self.tunneled():return self.reply(400,{'error':msg('intranet.local_only')})
                     return self.reply(200,service.set_intranet_destination(body))
                 if path=='/api/owner-model/request':return self.reply(200,service.owner_model_request(body))
-                if path=='/api/model':return self.reply(200,service.save_model(body,strict=True))
-                if path=='/api/model/test':return self.reply(200,service.test_model(body or None,strict=True))
+                if path=='/api/model/test':return self.reply(200,service.test_model())
                 if path=='/api/telegram':
                     pairing=service.connect_telegram(body)
                     # #1337: Still's name, photo and descriptions, best-effort and off the request path.
                     threading.Thread(target=service.apply_still_profile,name='still-profile',daemon=True).start()
                     return self.reply(200,pairing)
                 if path=='/api/telegram/pair':return self.reply(200,service.pair_telegram())
-                if path=='/api/telegram/verify':return self.reply(202,service.queue_telegram_connection_verification())
                 if path=='/api/telegram/disconnect':return self.reply(200,service.disconnect_telegram())
                 if path in GOOGLE_DISCONNECT_PATHS:
                     # CONNECTOR-REVOKE-01 #588: owner-session only, and never

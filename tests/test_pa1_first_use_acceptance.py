@@ -26,7 +26,7 @@ So the rule this file holds itself to is narrow and mechanical:
   wearing an integration name, which is precisely what the criterion
   forbids;
 * assertions are on what the owner would see - the Telegram bubbles that
-  were sent, the task card, ``GET /api/tasks/<id>``, ``GET /api/home``,
+  were sent, the task card, ``GET /api/tasks/<id>``, ``GET /api/refresh``,
   ``GET /api/state``, and files on disk - in preference to internal state.
 
 **Evidence class: local, offline, fixture-backed integration.** Every
@@ -476,12 +476,11 @@ class FirstUseEndToEndAcceptance(unittest.TestCase):
         return len([call for call in self.gmail_calls if call[1].endswith('/messages')])
 
     def connect_model(self, endpoint, key):
-        """Connect a model the way the browser does: test, then apply the proof."""
-        draft = {'provider': 'compatible', 'endpoint': endpoint,
-                 'model': 'test-model', 'api_key': key}
-        tested = self.web('/api/model/test', draft)
+        """Save a direct-API model, then check it through the 연결 확인 route."""
+        self.service.save_model({'provider': 'compatible', 'endpoint': endpoint,
+                                 'model': 'test-model', 'api_key': key})
+        tested = self.web('/api/model/test', {})
         self.assertTrue(tested['ok'], tested)
-        self.web('/api/model', {**draft, 'test_proof': tested['test_proof']})
 
     # -- the acceptance ---------------------------------------------------
     def test_clean_first_use_traverses_the_shipped_service_boundaries(self):
@@ -500,7 +499,7 @@ class FirstUseEndToEndAcceptance(unittest.TestCase):
 
         with self.subTest('J1 the owner session boundary exists before anything else'):
             self.assertFalse(self.store.claimed())
-            for path in ('/api/state', '/api/home', '/api/tasks', '/api/personal-space'):
+            for path in ('/api/state', '/api/refresh', '/api/personal-space'):
                 with self.assertRaises(HTTPError) as refused:
                     self.web(path)
                 self.assertEqual(refused.exception.code, 401)
@@ -513,7 +512,7 @@ class FirstUseEndToEndAcceptance(unittest.TestCase):
             self.assertEqual(self.web('/api/claim', {'code': self.store.bootstrap.read_text(),
                                                      'password': OWNER_PASSWORD}), {'ok': True})
             self.assertFalse(self.store.bootstrap.exists())
-            home = self.web('/api/home')
+            home = self.web('/api/refresh')['home']
             self.assertEqual(home['state'], 'ready')
             self.assertFalse(home['telegram_paired'])
             self.assertFalse(home['model_connected'])
@@ -529,7 +528,7 @@ class FirstUseEndToEndAcceptance(unittest.TestCase):
             self.service.mark_telegram_connected()
             self.assertEqual(self.store.config('telegram')['user_id'], CHAT)
             self.assertEqual(self.store.config('telegram_status')['state'], 'connected')
-            self.assertTrue(self.web('/api/home')['telegram_paired'])
+            self.assertTrue(self.web('/api/refresh')['home']['telegram_paired'])
             # The bot token is owner-local and never reaches a read surface.
             self.assertNotIn(BOT_TOKEN, json.dumps(self.web('/api/state'), ensure_ascii=False))
             self.assertNotIn(GMAIL_CLIENT_SECRET,
@@ -562,17 +561,9 @@ class FirstUseEndToEndAcceptance(unittest.TestCase):
             # Not one model call was needed to get here.
             self.assertEqual(self.model_calls(), [])
 
-        with self.subTest('J1 connecting a model is test-then-apply, not apply'):
-            # The browser posts the draft to /api/model/test, then applies the
-            # exact tested configuration with the proof it got back.  A
-            # configuration that was never tested cannot be applied at all.
-            draft = {'provider': 'compatible', 'endpoint': 'http://127.0.0.1:11434/v1',
-                     'model': 'test-model', 'api_key': 'local-model-key'}
-            with self.assertRaises(HTTPError) as untested:
-                self.web('/api/model', draft)
-            self.assertEqual(untested.exception.code, 400)
-            self.connect_model(draft['endpoint'], draft['api_key'])
-            self.assertTrue(self.web('/api/home')['model_connected'])
+        with self.subTest('J1 connecting a model'):
+            self.connect_model('http://127.0.0.1:11434/v1', 'local-model-key')
+            self.assertTrue(self.web('/api/refresh')['home']['model_connected'])
 
         with self.subTest('J5 bounded public research cites what it observed'):
             # #820: no page approval is set up first; the page is read at its public address.

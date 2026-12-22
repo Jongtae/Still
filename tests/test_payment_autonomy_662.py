@@ -237,8 +237,8 @@ class Settings(Mode, _Case):
     def test_replayed_confirmation_cannot_apply_an_on_draft(self):
         draft = self.settings.propose('local-owner', 'http', 'payment_autonomy', 'enabled', 'on')
         with self.assertRaises(ValueError):
-            self.service.conversation_settings_request({'operation': 'confirm', 'draft_id': draft['draft_id'],
-                                                         'digest': draft['digest']}, owner_typed=False)
+            self.service.conversation_settings_request({'operation': 'text', 'text': f"확인 {draft['draft_id']}"},
+                                                        owner_typed=False)
         self.assertFalse(self.service.payment_autonomy_settings()['enabled'])
 
     def test_delegated_capabilities_still_have_no_payment_surface(self):

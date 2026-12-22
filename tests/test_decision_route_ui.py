@@ -56,7 +56,7 @@ const opener=new Element('button');opener._root=true;
 const part=(start,end)=>app.slice(app.indexOf(start),app.indexOf(end));
 const source=part('const LANGUAGES=','function normalizeEndpoint(')+part('const DECISION_ROLE=','function traceWindow(')+
  part('function element(','function setError(')+part('function openJudgmentChooser(','const ENGINE_LOGIN_TEXT=')+
- part('const DECISION_TRANSPORT_LABEL=','function openMobileDetail(');
+ part('const DECISION_TRANSPORT_LABEL=','let traceLimit=');
 const calls=[],modelReplies={};let responder=null,refreshes=0;
 const deferred=()=>{let resolve;const promise=new Promise(yes=>{resolve=yes;});return {promise,resolve};};
 const ctx={document,$,console,safeTime:()=>'T',
@@ -128,7 +128,7 @@ def test_decision_route_section_is_a_separate_role_in_the_ai_settings():
     ai = HTML[HTML.index('id="settings-ai"'):HTML.index('id="settings-files"')]
     assert 'id="decision-route"' in ai
     assert "renderDecisionRoute(settings)" in APP
-    block = APP[APP.index("const DECISION_TRANSPORT_LABEL="):APP.index("function openMobileDetail(")]
+    block = APP[APP.index("const DECISION_TRANSPORT_LABEL="):APP.index("let traceLimit=")]
     assert "/api/ai-route" not in block and "/api/subscription-engines/connect" not in block
     assert "/api/decision-route/activate" in block and "/api/decision-route/credential" in block
 

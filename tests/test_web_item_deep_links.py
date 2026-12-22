@@ -40,7 +40,7 @@ def counts(store):
 
 class ExactRetainedItems(_OwnerSurface):
     def task(self, job_id):
-        return next(task for task in self.web('/api/tasks')['tasks'] if task['id'] == job_id)
+        return next(task for task in self.web('/api/refresh')['tasks']['tasks'] if task['id'] == job_id)
 
     def item(self, kind, item_id):
         return self.web(f'/api/personal-space/items/{kind}/{item_id}')['item']

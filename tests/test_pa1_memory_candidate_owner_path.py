@@ -159,9 +159,8 @@ class _OwnerSurface(unittest.TestCase):
     def connect_model(self):
         draft = {'provider': 'compatible', 'endpoint': 'https://model.test/v1',
                  'model': 'test-model', 'api_key': 'sk-wu4-fixture-key'}
-        tested = self.web('/api/model/test', draft)
-        self.assertTrue(tested['ok'])
-        self.web('/api/model', {**draft, 'test_proof': tested['test_proof']})
+        self.service.save_model(draft)
+        self.assertTrue(self.web('/api/model/test', {})['ok'])
 
     def ask(self, message, service=None, store=None):
         """One owner turn through POST /api/chat and the shipped worker."""

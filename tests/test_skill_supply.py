@@ -44,6 +44,11 @@ ADDRESS = f'https://github.com/{UPSTREAM}/tree/{COMMIT}/skills/internal-comms'
 OK = '---\nname: {name}\ndescription: A test skill.\nlicense: MIT\n---\nBody of {name}.\n'
 
 
+def pending_for(settings, owner, channel):
+    """One conversation's drafts still awaiting the owner, oldest first (#855)."""
+    return [row for row in settings.pending_drafts() if row.get('owner') == owner and row.get('channel') == channel]
+
+
 def tarball(repo, revision, files, links=()):
     """A codeload-shaped ``tar.gz``: ``<repo>-<revision>/<path>`` members."""
     top = f"{repo.split('/')[1]}-{revision}"
@@ -591,7 +596,7 @@ class OwnerConfirmedSettings(_Store):
         draft = self.settings.propose('owner', 'web', 'skills', 'add', f'https://github.com/{UPSTREAM}/tree/main/skills/internal-comms')
         self.assertEqual(draft['after'], ADDRESS, 'the branch was pinned to its commit in the draft itself')
         self.assertNotIn(COMMIT[:7], draft['summary'])
-        row = self.settings.pending_for_conversation('owner', 'web')[0]
+        row = pending_for(self.settings, 'owner', 'web')[0]
         summary, exact = self.settings.confirmation_text([row], folded=True).split('<blockquote expandable>')
         self.assertIn('internal-comms', summary)
         self.assertNotIn(COMMIT, summary)

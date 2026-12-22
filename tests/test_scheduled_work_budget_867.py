@@ -126,7 +126,7 @@ def test_settings_raise_or_disable_at_next_slot(case, cap):
     skip_slot(case)
     # Both conversation Settings and the Settings page use the same stored control.
     settings = case.service.settings_orchestrator
-    draft = settings.draft('owner', 'http', {'category': 'scheduled_work', 'setting': 'daily_calls', 'value': cap})
+    draft = settings.propose('owner', 'http', 'scheduled_work', 'daily_calls', cap)
     settings.confirm('owner', 'http', draft['draft_id'], draft['digest'])
     assert case.service.preparations_status()['budget']['daily_calls'] == cap
     case.run_slot('checked after change')
@@ -192,7 +192,7 @@ def test_default_validation_and_owner_settings_exposure(case):
         with pytest.raises(ValueError):
             case.service.preparation_request({'operation': 'set_budget', 'daily_calls': value})
         with pytest.raises(SettingsError):
-            settings.draft('owner', 'http', {'category': 'scheduled_work', 'setting': 'daily_calls', 'value': value})
+            settings.propose('owner', 'http', 'scheduled_work', 'daily_calls', value)
     result = case.service.preparation_request({'operation': 'set_budget', 'daily_calls': 0})
     assert result['budget']['daily_calls'] == 0
 

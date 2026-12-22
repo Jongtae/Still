@@ -475,7 +475,7 @@ class EngineAuthUi(unittest.TestCase):
         self.assertNotIn("retry_from_control", recovery)
 
     def test_token_form_is_write_only(self):
-        form = APP[APP.index("function claudeTokenForm("):APP.index("// Routes are listed once in #active-ai")]
+        form = APP[APP.index("function claudeTokenForm("):APP.index("// #580: 대화 해석 (the DecisionEngine route)")]
         self.assertIn("input.type='password'", form)
         self.assertIn("input.autocomplete='off'", form)
         self.assertIn("input.value=''", form)

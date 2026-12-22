@@ -19,7 +19,7 @@ from .conversation_projection import terminal_text
 from .messages import msg
 from .providers import ProviderError
 from .quickstart_service import (BROWSER_APPROVAL_PROMPT, LOCATION_NOT_CONTINUED_TEXT,
-                                 LOG, SUPERSEDED_WORK_ERROR, TELEGRAM_VERIFICATION_QUERY)
+                                 LOG, SUPERSEDED_WORK_ERROR)
 
 
 class TelegramDelivery:
@@ -122,26 +122,6 @@ class TelegramDelivery:
             cfg['pair_expires']=time.time()+600
             service.store.put('telegram',cfg)
             return {'url':f"https://t.me/{cfg['username']}?start={code}",'expires_in':600}
-
-    def queue_telegram_connection_verification(self):
-        """Queue one harmless, idempotent proof for a paired owner chat."""
-        service=self.service
-        with service.lock:
-            cfg=service.store.config('telegram',{})
-            subscription=service.store.config('subscription_engine',{})
-            generation=cfg.get('generation','')
-            if not (cfg.get('enabled') and isinstance(cfg.get('user_id'),int) and generation):
-                return {'queued':False,'reason':'paired Codex Telegram connection is required'}
-            if subscription.get('id')!='codex':
-                # #132 keeps the automatic search proof Codex-only; other
-                # routes must not incur an unrequested provider call, so say so.
-                message=msg('quickstart_service.telegram_connected_manual_check')
-                service.store.put('telegram_status',{'state':'connected','message':message,'verification':'skipped-non-codex'})
-                return {'queued':False,'reason':'automatic verification runs only on the Codex route','message':message}
-            request_key=f'telegram-verify:{generation}'
-            job_id=service.store.enqueue(TELEGRAM_VERIFICATION_QUERY,request_key,f'telegram:{generation}',cfg['user_id'])
-            service.store.put('telegram_status',{'state':'verifying','message':msg('service.agentos_is_automatically_checking_the_connection')})
-            return {'queued':True,'job_id':job_id}
 
     def disconnect_telegram(self):
         service=self.service

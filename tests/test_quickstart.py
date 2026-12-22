@@ -128,24 +128,13 @@ class QuickstartTests(unittest.TestCase):
         self.store.logout(token)
         self.assertFalse(self.store.session(token))
 
-    def test_onboarding_http_api_requires_login_and_redacts_secrets(self):
+    def test_onboarding_guide_redacts_secrets(self):
+        # The guide ``agentos guide`` prints; its HTTP route is retired (#2141).
         self.store.claim(self.store.bootstrap.read_text(),'long-password-test')
         self.model(key='private-api-key')
-        server=ThreadingHTTPServer(('127.0.0.1',0),make_handler(self.service))
-        thread=threading.Thread(target=server.serve_forever);thread.start()
-        client=build_opener(HTTPCookieProcessor(CookieJar()));url='http://127.0.0.1:'+str(server.server_port)
-        def request(path,body=None):
-            req=Request(url+path,data=json.dumps(body).encode() if body is not None else None,headers={'Content-Type':'application/json'} if body is not None else {})
-            with client.open(req,timeout=3) as response:return json.load(response)
-        try:
-            with self.assertRaises(HTTPError) as error:request('/api/onboarding')
-            self.assertEqual(error.exception.code,401)
-            request('/api/login',{'password':'long-password-test'})
-            guide=request('/api/onboarding')
-            self.assertNotIn('private-api-key',json.dumps(guide))
-            self.assertIn('recovery',guide)
-        finally:
-            server.shutdown();thread.join();server.server_close()
+        guide=self.service.onboarding()
+        self.assertNotIn('private-api-key',json.dumps(guide))
+        self.assertIn('recovery',guide)
 
     def test_retired_personal_assistant_http_surface_is_not_exposed(self):
         self.store.claim(self.store.bootstrap.read_text(),'long-password-test')
@@ -186,25 +175,14 @@ class QuickstartTests(unittest.TestCase):
         finally:
             server.shutdown();thread.join();server.server_close()
 
-    def test_authenticated_local_companion_knowledge_route_uses_owner_local_policy(self):
+    def test_local_companion_knowledge_request_uses_owner_local_policy(self):
         self.store.claim(self.store.bootstrap.read_text(),'long-password-test')
         with self.store.db() as db:
             db.execute('INSERT INTO notes VALUES (?,?,?)',('knowledge-note','Aurora local plan',1))
-        server=ThreadingHTTPServer(('127.0.0.1',0),make_handler(self.service))
-        thread=threading.Thread(target=server.serve_forever);thread.start()
-        client=build_opener(HTTPCookieProcessor(CookieJar()));url='http://127.0.0.1:'+str(server.server_port)
-        def request(path,body=None):
-            req=Request(url+path,data=json.dumps(body).encode() if body is not None else None,headers={'Content-Type':'application/json'} if body is not None else {})
-            with client.open(req,timeout=3) as response:return json.load(response)
-        try:
-            with self.assertRaises(HTTPError): request('/api/personal-knowledge',{'query':'aurora'})
-            request('/api/login',{'password':'long-password-test'})
-            result=request('/api/personal-knowledge',{'query':'aurora'})
-            self.assertEqual(result['state'],'completed')
-            self.assertTrue(result['results'][0]['reference'].startswith('pk_'))
-            self.assertNotIn('owner',json.dumps(self.store.config('personal_knowledge_audit')))
-        finally:
-            server.shutdown();thread.join();server.server_close()
+        result=self.service.personal_knowledge_request({'query':'aurora'},channel='local-companion')
+        self.assertEqual(result['state'],'completed')
+        self.assertTrue(result['results'][0]['reference'].startswith('pk_'))
+        self.assertNotIn('owner',json.dumps(self.store.config('personal_knowledge_audit')))
 
     def test_home_is_minimal_and_never_includes_connection_secrets(self):
         self.store.claim(self.store.bootstrap.read_text(),'long-password-test')
@@ -293,33 +271,6 @@ class QuickstartTests(unittest.TestCase):
         sent=self.calls[-1][1]['messages']
         self.assertIn('Ollama response',[m.get('content','') for m in sent])
         self.assertEqual(self.store.jobs()[0]['provider'],'compatible')
-
-    def test_strict_web_model_flow_allows_keyless_ollama(self):
-        self.model('compatible','https://example.test/v1','private-key')
-        draft={'provider':'ollama','endpoint':'http://127.0.0.1:11434',
-               'model':'local-model','api_key':'','require_key':True}
-        tested=self.service.test_model(draft,strict=True)
-        self.assertTrue(tested['ok'])
-        self.assertGreaterEqual(len(tested['test_proof']),32)
-        draft['test_proof']=tested['test_proof']
-        saved=self.service.save_model(draft,strict=True)
-        self.assertEqual(saved['model']['provider'],'ollama')
-        self.assertTrue(saved['model_ready'])
-        self.assertEqual(self.store.secret('model_key'),'')
-
-    def test_strict_model_save_requires_exact_single_use_server_proof(self):
-        self.model('compatible','https://example.test/v1','old-key')
-        draft={'provider':'openai','endpoint':'https://api.openai.com/v1',
-               'model':'tested-model','api_key':'new-key','require_key':True}
-        tested=self.service.test_model(draft,strict=True)
-        with self.assertRaises(ValueError):
-            self.service.save_model({**draft,'model':'untested','test_proof':tested['test_proof']},strict=True)
-        with self.assertRaises(ValueError):
-            self.service.save_model({**draft,'api_key':'different-key','test_proof':tested['test_proof']},strict=True)
-        saved=self.service.save_model({**draft,'test_proof':tested['test_proof']},strict=True)
-        self.assertTrue(saved['model_ready'])
-        with self.assertRaises(ValueError):
-            self.service.save_model({**draft,'test_proof':tested['test_proof']},strict=True)
 
     def test_all_model_protocols(self):
         for provider,endpoint in [('ollama','http://localhost:11434'),('compatible','https://example.test/v1'),('openai','https://api.openai.com/v1'),('anthropic','https://api.anthropic.com')]:
@@ -481,8 +432,7 @@ finally:
         try:
             request(client,base,'/api/claim',{'code':self.store.bootstrap.read_text(),'password':password})
             model={'provider':'compatible','endpoint':'https://example.test/v1','model':'test-model','api_key':'fixture-key'}
-            tested=request(client,base,'/api/model/test',model)
-            request(client,base,'/api/model',{**model,'test_proof':tested['test_proof']})
+            self.service.save_model(model)
             self.assertTrue(request(client,base,'/api/model/test',{})['ok'])
             request(client,base,'/api/file-workspace',{'references':[str(reference)],'workspace':str(workspace)})
             # #820: no document-sharing approval precedes the external model's reads.
@@ -523,7 +473,7 @@ finally:
             tool_text=[message['content'] for url,body,_headers in self.calls if url.endswith('/chat/completions')
                        for message in body['messages'] if message.get('role')=='tool']
             self.assertTrue(any('launch.md' in str(text) and 'Launch review summary' in str(text) for text in tool_text))
-            self.assertEqual(request(client,base,'/api/home')['state'],'ready')
+            self.assertEqual(request(client,base,'/api/refresh')['home']['state'],'ready')
         finally:
             restarted.stop.set()
             for worker in restarted.threads:worker.join(timeout=2)
@@ -707,25 +657,6 @@ finally:
         self.assertFalse([job for job in self.store.jobs() if job['request_key'].startswith('telegram-verify:')])
         self.assertEqual(self.store.config('telegram')['owner_language'],'ko')
         self.assertEqual(self.store.config('telegram_status')['state'],'connected')
-        first=self.service.queue_telegram_connection_verification()
-        second=self.service.queue_telegram_connection_verification()
-        self.assertTrue(first['queued'],'the manual check is still available')
-        self.assertEqual(first['job_id'],second['job_id'])
-
-
-    def test_pairing_on_non_codex_route_explains_skipped_verification(self):
-        for route in (None,'claude-code'):
-            with self.subTest(route=route):
-                self.store.put('subscription_engine',{'id':route} if route else {})
-                self.store.put('telegram',{'enabled':True,'mode':'owner-token','username':'owner_test_bot','generation':'gen-'+str(route),'user_id':42})
-                before=len(self.store.jobs())
-                result=self.service.queue_telegram_connection_verification()
-                self.assertFalse(result['queued'])
-                self.assertIn('Codex 경로에서만',result['message'])
-                self.assertEqual(len(self.store.jobs()),before,'no verification Work or provider call is created')
-                status=self.store.config('telegram_status')
-                self.assertEqual(status['state'],'connected')
-                self.assertIn('직접 확인해 주세요',status['message'])
 
     def test_real_pairing_flow_reports_connected_without_a_search(self):
         self.pair()
@@ -734,18 +665,14 @@ finally:
 
     def test_poll_loop_does_not_overwrite_skip_explanation_while_it_is_true(self):
         self.pair()
-        self.service.queue_telegram_connection_verification()
+        # A status row an earlier version stored when it skipped the verification on another route.
+        self.store.put('telegram_status',{'state':'connected','verification':'skipped-non-codex',
+                                          'message':'자동 검증은 Codex 경로에서만 실행돼요. 직접 확인해 주세요.'})
         for _ in range(3):self.service.mark_telegram_connected()
         self.assertIn('Codex 경로에서만',self.store.config('telegram_status')['message'])
         self.store.put('subscription_engine',{'id':'codex'})
         self.service.mark_telegram_connected()
         self.assertEqual(self.store.config('telegram_status')['message'],'개인 Telegram 계정이 연결되어 있어요.')
-
-    def test_unpaired_verification_request_does_not_touch_status(self):
-        self.store.put('telegram_status',{'state':'connected','message':'unchanged'})
-        self.store.put('telegram',{'enabled':True,'generation':'g'})
-        self.assertFalse(self.service.queue_telegram_connection_verification()['queued'])
-        self.assertEqual(self.store.config('telegram_status')['message'],'unchanged')
 
     def test_botfather_connection_rejects_invalid_account_and_webhook(self):
         def invalid_account(url,body,headers=None,timeout=60):
@@ -1155,18 +1082,11 @@ finally:
         for command in ('/ai','/settings','/dev on','/note','/notes','/knowledge','/workspace-search','/help'):
             self.assertIn(command,response)
 
-    def test_actual_router_model_and_free_catalog(self):
-        from unittest.mock import patch
+    def test_actual_router_model(self):
         from personal_agent.providers import ModelAdapter
         adapter=ModelAdapter(lambda *a,**kw:{'model':'test/actual:free','choices':[{'message':{'content':'hello'}}]})
         result=adapter.invoke({'provider':'compatible','endpoint':'https://openrouter.ai/api/v1','model':'openrouter/free'},'test',[])
         self.assertEqual(result.model,'test/actual:free')
-        with patch('personal_agent.quickstart_service.request_json',return_value={'data':[
-            {'id':'good:free','pricing':{'prompt':'0','completion':'0'},'supported_parameters':['tools','tool_choice']},
-            {'id':'paid:free','pricing':{'prompt':'1','completion':'0'},'supported_parameters':['tools','tool_choice']},
-            {'id':'text-only:free','pricing':{'prompt':'0','completion':'0'},'supported_parameters':['tools']},
-            {'id':'missing:free'}]}):
-            self.assertEqual([m['id'] for m in self.service.free_models()['models']],['good:free'])
 
     def test_easy_model_connections(self):
         from unittest.mock import patch
@@ -1180,9 +1100,6 @@ finally:
             self.assertEqual(self.store.secret('model_key'),'')
             self.assertNotIn('test-only-key',str(self.service.settings()))
             self.assertEqual(transport.call_args.args[1]['code_challenge_method'],'S256')
-        with patch('personal_agent.quickstart_service.request_json',return_value={'models':[{'name':'local-model','size':123},{}]}) as transport:
-            self.assertEqual(self.service.local_models()['models'][0]['name'],'local-model')
-            self.assertIsNone(transport.call_args.args[1])
 
     def test_optional_password_local_http(self):
         self.service.start()
