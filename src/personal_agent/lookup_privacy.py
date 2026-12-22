@@ -5,7 +5,6 @@ import re
 import unicodedata
 
 from . import chrome_history
-from . import work_status as ws
 from .messages import msg
 from .runtime_shared import (
     _MEMORY_DIGITS,
@@ -13,7 +12,6 @@ from .runtime_shared import (
     _url_parts,
     API_ACTIONS,
     BROWSER_ACTIONS,
-    CONTEXT_MESSAGES,
     DRIVE_ACTIONS,
     MAIL_ACTIONS,
     OUTBOUND_MATCH_ACTIONS,
@@ -144,188 +142,8 @@ def history_provenance(store, rows, tools=None, document_jobs=()):
   labels|=work_sources(store,row.get('job_id'),tools,records,document_jobs)
  return {HISTORY_PREFIX+label for label in labels}
 
-# -- #701: deterministic provenance for Works recorded before #605 -------------
-#
-# Every Work before #605 is `unrecorded`, and every later Work shown one of its
-# messages carries `history:unrecorded`, so one old conversation kept
-# Still-composed public egress closed for good (and, until #705, the CLI's
-# own web search too).  The backfill below
-# derives a legacy Work's sources from what it durably left behind -- never
-# from a judgment about its text -- and records them once, so every later turn
-# agrees.  A legacy Work is clean only when every signal below is absent; any
-# private signal, or a Work whose reply did not come from a model turn (a
-# rule-handled `/notes`, settings or knowledge reply leaves no tool event),
-# stays unrecorded.
-WORK_SOURCES_BACKFILL_KEY='work_source_backfill'
-
-#: 2 (#703): the window reaches a Work's last message (a parked Work that resumed,
-#: or a queued one, was shown later messages), and a Work a connector file splice
-#: could have reached without a trace stays unknown.  A store that ran version 1
-#: is corrected by widening only.
-WORK_SOURCES_BACKFILL_VERSION=2
-
 #: The notes-summary commands whose prompt splices every note (the service's own literal check).
 NOTES_SUMMARY_COMMANDS=('/summarize','메모 요약')
-
-#: Turn-provenance labels that are record-only and never mean a private store was read:
-#: the owner profile, current context and prepared answers sections (#658/#627/#659),
-#: the CLI's unmediated-read note, unknown history, and the pre-#605
-#: `conversation-history` flag (set whenever earlier conversation was shown, the
-#: #603 finding).  What earlier conversation carried is resolved through the window.
-_RECORD_ONLY_LABELS=frozenset({'owner-memory','owner-current-context','owner-preparations',OWNER_CONVERSATION,
-                               'engine-unmediated-read',UNRECORDED_PROVENANCE,'conversation-history'})
-
-#: Tool events that show the reply came from a model or CLI turn.
-_MODEL_TURN_TOOLS=('model','subscription_engine')
-
-def legacy_splice_possible(store, job_id, splice_chats=()):
- """Whether a connector file splice could have reached a Work that left no trace of one (#703).
-
- Before #570 a turn could have the owner's selected connector files spliced
- into its prompt without any durable record.  That was possible only for a
- chat the connector had been set up for, so ``splice_chats`` -- supplied by
- the service from durable connector state, never from message text -- names
- them.  A Work with a #570 turn record is judged by that record instead.
- """
- chats={chat for chat in (splice_chats or ()) if isinstance(chat,int) and not isinstance(chat,bool)}
- if not chats:return False
- chat=(store.job(job_id) or {}).get('chat_id')
- if chat not in chats:return False
- return not (callable(getattr(store,'turn_provenance',None)) and isinstance(store.turn_provenance(job_id),dict))
-
-def legacy_work_sources(store, job_id, tools=None, document_jobs=(), splice_chats=()):
- """The base source labels of a Work that has no source record, or None when it stays private (#701).
-
- Deterministic signals only: its successful private tool events, the
- file-workspace document-job list, a context-inbox attachment, a note saved
- under its id, the notes-summary command, its turn-provenance record (#570)
- and whether a model or CLI produced its reply.  Clean is
- ``{owner-conversation}`` plus ``engine-unmediated-read`` for a subscription
- CLI turn (its CLI could read host files Still never labels, #605 F1).
- A Work a connector file splice could have reached without a trace
- (``legacy_splice_possible``, #703) also carries ``unrecorded``: its sources
- are unknown, so it is private, not clean.
- """
- if not isinstance(job_id,str) or not job_id:return None
- job=store.job(job_id)
- if not job or ws.is_active(job.get('status')):return None
- if job_id in set(document_jobs or ()):return None
- if recorded_private_sources(store,job_id,tools):return None
- if str(job.get('message') or '').strip() in NOTES_SUMMARY_COMMANDS:return None
- with store.db() as db:
-  if db.execute('SELECT 1 FROM context_job_attachments WHERE job_id=?',(job_id,)).fetchone():return None
-  if db.execute('SELECT 1 FROM notes WHERE id=?',(job_id,)).fetchone():return None
-  tools_seen={row['tool'] for row in db.execute('SELECT DISTINCT tool FROM tool_events WHERE job_id=?',(job_id,))}
- if not tools_seen&set(_MODEL_TURN_TOOLS):
-  # A rule-handled reply is clean only for the owner-explicit greeting form
-  # (`/start`, `/help`), read with Still's own deterministic parser; every
-  # other rule reply (notes, settings, knowledge, ...) may carry a store.
-  from .conversation_handoff import INTENT_GREETING, IntentClassifier
-  explicit=IntentClassifier().explicit(str(job.get('message') or '').strip())
-  if getattr(explicit,'intent',None)!=INTENT_GREETING:return None
-  return {OWNER_CONVERSATION}
- record=store.turn_provenance(job_id) if callable(getattr(store,'turn_provenance',None)) else None
- if isinstance(record,dict):
-  seen={base_label(label) for label in [*(record.get('prompt_withheld') or []),*(record.get('egress_taint') or [])]}
-  if seen-_RECORD_ONLY_LABELS:return None
- labels={OWNER_CONVERSATION}
- if 'subscription_engine' in tools_seen:labels.add(ENGINE_UNMEDIATED)
- # #703: unknown, not clean -- and the known labels are kept beside it.
- if legacy_splice_possible(store,job_id,splice_chats):labels.add(UNRECORDED_PROVENANCE)
- return labels
-
-def backfill_work_sources(store, tools=None, document_jobs=(), keep_messages=100, window=None, corrected_before=None,
-                          splice_chats=()):
- """``{job_id: labels}`` to record so pre-#605 history stops reading as private (#701).
-
- Walks the transcript in order of each Work's first message.  Each Work is
- resolved from its own record, or -- when it has none and is older than every
- recorded Work -- from ``legacy_work_sources``.
-
- The history a Work was shown is approximated by its *span*: the ``window``
- messages before its first message (the size ``turn_context`` packs, and no
- smaller) through its own last message (#703).  Every run of a Work is shown
- the newest window when it starts (``store.history()[-16:]``), so a Work that
- parked and resumed -- or waited queued behind later requests -- was shown
- messages after its first one; the span covers every run.  A Work in the span
- that is not resolved yet (it began later) counts as unknown, so a resumed
- Work with interleaved messages keeps ``history:unrecorded`` instead of being
- narrowed from the window before its first message only.
-
- A legacy Work inherits its span's sources as ``history:`` labels, and a
- recorded Work's ``history:unrecorded`` is replaced by them once every Work in
- its span is resolved.  A Work that stays private keeps closing everything
- shown after it.
-
- ``corrected_before`` is the time a version-1 backfill ran on this store, if
- one did.  Version 1 read only the window before a Work's first message and
- did not know which Works a connector file splice could have reached, so a
- record of a Work created before then (or whose Work row is gone) may be too
- narrow.  Each such record is widened -- never narrowed -- by its span's
- history labels and, where ``legacy_splice_possible``, ``unrecorded``; later
- Works then inherit the widened labels through the same walk.
-
- Only Works among the last ``keep_messages`` messages (what
- ``QuickStore.history`` can show) are returned for recording.
- """
- window=CONTEXT_MESSAGES if window is None else window
- records=work_source_records(store)
- with store.db() as db:
-  messages=[row['job_id'] for row in db.execute('SELECT job_id FROM messages ORDER BY id')]
-  recorded=[job for job in records if isinstance(job,str)]
-  earliest=None
-  for start in range(0,len(recorded),500):
-   chunk=recorded[start:start+500]
-   row=db.execute(f"SELECT MIN(created) AS created FROM jobs WHERE id IN ({','.join('?'*len(chunk))})",chunk).fetchone()
-   if row and row['created'] is not None:earliest=row['created'] if earliest is None else min(earliest,row['created'])
- first={};last={}
- for index,job in enumerate(messages):
-  if isinstance(job,str) and job:
-   first.setdefault(job,index);last[job]=index
- keep=set(job for job in messages[-keep_messages:] if isinstance(job,str) and job)
- from .preparations import preparation_of
- resolved={};updates={}
- for job,index in sorted(first.items(),key=lambda item:item[1]):
-  # The span, without this Work's own messages (#703).
-  in_window=[other for other in messages[max(0,index-window):last[job]+1] if other!=job]
-  shown={other for other in in_window if isinstance(other,str) and other}
-  inherited=set()
-  # A message without a valid Work id (older than the job_id column) is never
-  # dropped: its provenance is unknown, so it counts as `unrecorded`.
-  if any(not isinstance(other,str) or not other for other in in_window):inherited.add(UNRECORDED_PROVENANCE)
-  for other in shown:inherited|=resolved.get(other,{UNRECORDED_PROVENANCE})
-  history={HISTORY_PREFIX+label for label in inherited}
-  work=store.job(job) or {}
-  raw=records.get(job)
-  if isinstance(raw,list):
-   labels={str(label) for label in raw};original=set(labels)
-   # A preparation's Work is shown its origin Work's owner request, not the
-   # recent window (#659): its history is never resolved or widened from it.
-   preparation=preparation_of(work.get('request_key'))
-   if HISTORY_PREFIX+UNRECORDED_PROVENANCE in labels and not preparation:
-    # Resolved: the unknown is replaced by what the span carried.  Not
-    # resolved: it stays, and the span's known labels are added beside it.
-    if UNRECORDED_PROVENANCE not in inherited:labels=(labels-{HISTORY_PREFIX+UNRECORDED_PROVENANCE})|history
-    else:labels|=history
-   created=work.get('created')
-   if (corrected_before is not None and not preparation
-       and not (isinstance(created,(int,float)) and created>=corrected_before)):
-    # #703: a record version 1 may have written or narrowed; widen only.
-    labels|=history
-    if legacy_splice_possible(store,job,splice_chats):labels.add(UNRECORDED_PROVENANCE)
-   if labels!=original and job in keep:updates[job]=sorted(labels)
-   resolved[job]={base_label(label) for label in labels}|recorded_private_sources(store,job,tools)
-   continue
-  created=work.get('created')
-  legacy=earliest is None or (isinstance(created,(int,float)) and created<earliest)
-  derived=legacy_work_sources(store,job,tools,document_jobs,splice_chats) if legacy else None
-  if derived is None:
-   resolved[job]={UNRECORDED_PROVENANCE}
-   continue
-  labels=derived|history
-  resolved[job]={base_label(label) for label in labels}
-  if job in keep:updates[job]=sorted(labels)
- return updates
 
 #: #605 D1: the explicit owner command whose typed query is sent as typed
 #: (a convenience since #654; an ordinary request needs no command).

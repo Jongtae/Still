@@ -147,7 +147,7 @@ def forgotten_turn(role, work='jobs.id'):
             f"WHERE fm.job_id={work} AND fm.role='{role}')")
 from .telegram_store import TelegramStore
 from .preparations import TABLE_SQL as PREPARATIONS_TABLE_SQL, migrate as migrate_preparations
-from .owner_model import TABLE_SQL as OWNER_MODEL_TABLE_SQL, migrate as owner_model_migrate
+from .owner_model import TABLE_SQL as OWNER_MODEL_TABLE_SQL
 
 
 _SECRET_STATE_LOCK = threading.RLock()
@@ -336,7 +336,6 @@ class QuickStore:
             # #719: the watch window and silent-unless-needed columns, among others.
             migrate_preparations(db)
             # #805: the durable post-Work owner-model upkeep queue; #998: keyed by (Work, kind).
-            owner_model_migrate(db)
             db.executescript(OWNER_MODEL_TABLE_SQL)
             # #744: move pre-merge marks out of the call ledger atomically. Keep
             # every source and its order, including across concurrent openers.

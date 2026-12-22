@@ -566,7 +566,7 @@ class Redaction(unittest.TestCase):
         # serializes openers: a setup that stops midway leaves nothing behind.
         import sqlite3
         fresh = Path(self.path).parent / 'fresh'
-        with mock.patch('personal_agent.quickstart_store.owner_model_migrate', side_effect=RuntimeError('stop')):
+        with mock.patch('personal_agent.quickstart_store.migrate_preparations', side_effect=RuntimeError('stop')):
             with self.assertRaisesRegex(RuntimeError, 'stop'):
                 QuickStore(fresh)
         db = sqlite3.connect(fresh / 'private' / 'quickstart.db')

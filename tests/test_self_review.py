@@ -546,27 +546,13 @@ class Unit(unittest.TestCase):
         self.assertLess(question.index('missing tool or capability'), question.index('already did their part'))
         self.assertLess(question.index('A lesson never asks to skip'), question.index('The blocker is at most'))
 
-    def test_an_old_table_is_rebuilt_once_keyed_by_work_and_kind(self):
+    def test_the_upkeep_table_is_keyed_by_work_and_kind(self):
         db = sqlite3.connect(':memory:')
-        db.row_factory = sqlite3.Row
-        db.executescript('''CREATE TABLE owner_model_upkeep(job_id TEXT PRIMARY KEY, state TEXT NOT NULL, created REAL NOT NULL,
-            claimed REAL, calls INTEGER NOT NULL DEFAULT 0);
-            CREATE INDEX owner_model_upkeep_state ON owner_model_upkeep(state, created);
-            CREATE INDEX owner_model_upkeep_claimed ON owner_model_upkeep(claimed);
-            INSERT INTO owner_model_upkeep VALUES ('w1','done',1.0,2.0,1),('w2','pending',3.0,NULL,0);''')
-        self.assertTrue(om.migrate(db))
         db.executescript(om.TABLE_SQL)
-        self.assertFalse(om.migrate(db), 'idempotent')
-        rows = [tuple(row) for row in db.execute('SELECT job_id,kind,state,created,claimed,calls,reason,observation '
-                                                 'FROM owner_model_upkeep ORDER BY job_id')]
-        self.assertEqual(rows, [('w1', 'upkeep', 'done', 1.0, 2.0, 1, None, None), ('w2', 'upkeep', 'pending', 3.0, None, 0, None, None)])
+        db.execute("INSERT INTO owner_model_upkeep(job_id,kind,state,created) VALUES ('w1','upkeep','done',1.0)")
         db.execute("INSERT INTO owner_model_upkeep(job_id,kind,state,created,reason) VALUES ('w1','self-review','pending',4.0,'failed')")
         with self.assertRaises(sqlite3.IntegrityError):
             db.execute("INSERT INTO owner_model_upkeep(job_id,kind,state,created) VALUES ('w1','self-review','pending',5.0)")
-        self.assertEqual({row['name'] for row in db.execute('PRAGMA index_list(owner_model_upkeep)')}
-                         >= {'owner_model_upkeep_state', 'owner_model_upkeep_claimed'}, True)
-        self.assertFalse(om.migrate(sqlite3.connect(':memory:')), 'no table: nothing to rebuild')
-
 
 if __name__ == '__main__':
     unittest.main()
