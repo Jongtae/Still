@@ -41,9 +41,9 @@ class ConsoleJudgmentTests(ServiceFixture):
             with self.subTest(route=route):
                 service = self.service()
                 self.store.put('decision_route', route)
-                with patch.object(service.decision_routes, 'follow_main_switched') as follow:
-                    self.wizard(service)
-                follow.assert_not_called()
+                self.wizard(service)
+                # #2139: the Main AI switch may call the follow step; an off or separate route ignores it.
+                self.assertIsNone(service.decision_routes.qualification())
                 self.assertEqual(service.decision_routes.active(), route)
 
     def test_existing_active_follow_route_is_not_requalified(self):

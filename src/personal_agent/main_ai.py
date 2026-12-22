@@ -178,6 +178,17 @@ class MainAiRoutes:
             self.store.put(KEY_META, meta)
         return self.status()
 
+    def store_slot_key(self, config, key):
+        """Keep a Main AI key typed outside the chooser (first setup) in its provider's slot as well."""
+        route_id = api_route_of(config)
+        if route_id not in API_ROUTES or not key:
+            return
+        with self.service.lock:
+            self.store.secret(key_slot(route_id), key)
+            meta = self._meta()
+            meta[route_id] = {'saved_at': self.clock(), 'source': 'owner'}
+            self.store.put(KEY_META, meta)
+
     def store_openrouter_key(self, key):
         """OpenRouter PKCE result: saved into its slot, never activated."""
         return self.save_key({'provider': 'openrouter', 'key': key})
@@ -626,7 +637,9 @@ class MainAiRoutes:
         try:
             # The owner's 확인하고 사용 is the login attestation; the CLI's own
             # login check runs first and a known sign-out refuses the switch.
-            self.service.connect_subscription_engine({'engine': route_id, 'officially_authenticated': True})
+            # `activate` re-points a following Judgment AI itself, once, below.
+            self.service.connect_subscription_engine({'engine': route_id, 'officially_authenticated': True},
+                                                     follow=False)
         except ValueError as exc:
             self._record_check(route_id, {'state': 'failed', 'failure': str(exc)[:300]})
             raise MainAiError(f'{exc} 현재 기본 AI와 판단 AI는 그대로입니다.') from None

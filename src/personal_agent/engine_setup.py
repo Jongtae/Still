@@ -248,7 +248,11 @@ class EngineSetup:
                     raise ValueError(msg('quickstart_service.direct_api_missing'))
                 if not service.model_ready():
                     raise ValueError(msg('quickstart_service.verify_direct_api_first'))
+                switched=bool(service.store.config('subscription_engine',{}).get('id'))
                 service.store.put('subscription_engine',{})
+            if switched:
+                # #2139: every Main AI switch re-points a following Judgment AI, as `activate` does.
+                service.decision_routes.follow_main_switched(service.main_ai.current())
             return service.subscription_engine_status()
         if route in {engine['id'] for engine in service.subscription_engines.available()}:
             return service.connect_subscription_engine({'engine':route,'officially_authenticated':body.get('officially_authenticated')})
@@ -281,7 +285,7 @@ class EngineSetup:
             raise ValueError(msg('quickstart_service.usage_selection_changed'))
         return job
 
-    def connect_subscription_engine(self, body, *, expected_current=None, require_signed_in=False):
+    def connect_subscription_engine(self, body, *, expected_current=None, require_signed_in=False, follow=True):
         service=self.service
         if not isinstance(body,dict):raise ValueError(msg('quickstart_service.check_connection_info'))
         engine_id=body.get('engine','')
@@ -318,6 +322,10 @@ class EngineSetup:
             service.store.put('subscription_engine',record)
             if recovery_work_id is not None:
                 service.record_turn_provenance(recovery_work_id,usage_limit_recovery_selected=engine_id)
+        if follow and current!=record['id']:
+            # #2139: every Main AI switch - a recovery button, Telegram, first setup - re-points a
+            # following Judgment AI, as `activate` does; before, judgments stayed refused.
+            service.decision_routes.follow_main_switched(record['id'])
         return service.subscription_engine_status()
 
     def save_model(self, body, strict=False):
@@ -325,6 +333,7 @@ class EngineSetup:
         config=validate_model(body)
         key=body.get('api_key','')
         if not isinstance(key,str) or len(key)>4096: raise ValueError(msg('quickstart_service.enter_valid_api_key'))
+        before=service.main_ai.current()
         with service.lock:
             previous=service.store.config('model',{})
             changed=any(config.get(k)!=previous.get(k) for k in ('provider','endpoint'))
@@ -352,9 +361,17 @@ class EngineSetup:
                 tested=dict(pending['record'])
             if key or changed or body.get('clear_key'):
                 service.store.secret('model_key',key)
+            if key:
+                # #2139: the provider's own slot too, which the Main AI chooser reads; the one-time
+                # `model_key` migration has already run once Settings was opened.
+                service.main_ai.store_slot_key(config,key)
             service.store.put('model',config)
             service.store.put('model_test',tested)
             service.store.put('model_draft_test',None)
+        after=service.main_ai.current()
+        if after and after!=before:
+            # #2139: a new direct-API provider is a Main AI switch too.
+            service.decision_routes.follow_main_switched(after)
         return service.settings()
 
     def probe_model(self, config, key):
