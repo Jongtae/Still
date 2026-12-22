@@ -279,7 +279,7 @@ class JudgmentTests(unittest.TestCase):
             # expectation cannot pass a matching fixture by accident.
             for reply in ('', '69,100원에 팔았어요.'):
                 actual = 'nonempty' if reply else 'empty'
-                output = {**planned(case['expect']), 'reply': reply}
+                output = {**planned(case['expect']), 'reply': reply, 'needs_doing': False}
                 rows, transport, _ = self.measure(selected, scripted=[output])
                 row = next(r for r in rows if r['id'] == ident)
                 self.assertEqual(row['observed']['direct_reply'], actual)

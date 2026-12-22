@@ -11,7 +11,7 @@ from test_orchestrator import plan
 
 class PlanModel(Harness):
     def test_every_plan_call_asks_for_the_strongest_qualified_model(self):
-        self.script([dict(plan('codex', ''), reply='네, 정리했어요.', recall_query='',
+        self.script([dict(plan('codex', ''), reply='네, 정리했어요.', needs_doing=False, recall_query='',
                           brief={'notes': '', 'lens': '', 'needs': ''})])
         self.run_work('帮我整理一份购物清单。')
         self.assertTrue(self.asked_plans)
