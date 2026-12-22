@@ -27,6 +27,8 @@ ENGINE_COMMANDS = ('codex', 'claude', 'grok')
 REAL_CLI_OPT_IN = 'AGENTOS_CLI_QUALIFICATION'
 #: The real engine CLIs found when the run started; the guard below hides and refuses these paths.
 INSTALLED_ENGINES = set()
+#: The run's home folder and the real home, handed from the controller to xdist workers.
+SHARED_HOME, REAL_HOME = 'STILL_TEST_HOME', 'STILL_TEST_REAL_HOME'
 
 
 def _installed_engines(home):
@@ -62,10 +64,15 @@ def pytest_configure(config):
     """
     if os.environ.get(REAL_CLI_OPT_IN) == '1':
         return
-    real_home = os.path.expanduser('~')
+    # One folder for the whole run: xdist workers inherit it from the controller, so a test id that
+    # names a path under it (``test_research_tick_2092``) is collected the same in every worker.
+    owner = SHARED_HOME not in os.environ
+    real_home = os.environ.get(REAL_HOME) or os.path.expanduser('~')
     INSTALLED_ENGINES.update(_installed_engines(real_home))
     installed = INSTALLED_ENGINES
-    home = tempfile.mkdtemp(prefix='still-test-home-')
+    home = tempfile.mkdtemp(prefix='still-test-home-') if owner else os.environ[SHARED_HOME]
+    os.environ.setdefault(SHARED_HOME, home)
+    os.environ.setdefault(REAL_HOME, real_home)
     saved = {name: os.environ.get(name) for name in ('HOME', 'PYENV_ROOT')}
     if os.path.isdir(os.path.join(real_home, '.pyenv')) and not saved['PYENV_ROOT']:
         os.environ['PYENV_ROOT'] = os.path.join(real_home, '.pyenv')    # a pyenv ``python3`` shim still resolves
@@ -112,7 +119,10 @@ def pytest_configure(config):
                 os.environ.pop(name, None)
             else:
                 os.environ[name] = value
-        shutil.rmtree(home, ignore_errors=True)
+        if owner:
+            os.environ.pop(SHARED_HOME, None)
+            os.environ.pop(REAL_HOME, None)
+            shutil.rmtree(home, ignore_errors=True)
     _RESTORE.append(restore)
 
 
