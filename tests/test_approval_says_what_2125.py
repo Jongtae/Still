@@ -337,10 +337,19 @@ def test_repeating_typed_text_is_found_without_taking_other_words_for_it(words, 
 
 
 def test_the_record_of_a_call_does_not_keep_typed_text_through_the_note():
-    kept = recorded_arguments('browser_type', {'text': '482913', 'approval_note': 'Enters the code 482 913 for you.'})
+    kept = recorded_arguments('browser_type', {'text': '482913', 'approval_note': 'Enters the code 482 913 for you.'}, str)
     assert '482' not in str(kept)
-    plain = recorded_arguments('browser_type', {'text': '482913', 'approval_note': 'Enters the code you were sent.'})
+    plain = recorded_arguments('browser_type', {'text': '482913', 'approval_note': 'Enters the code you were sent.'}, str)
     assert plain['approval_note'] == 'Enters the code you were sent.'
+
+
+@pytest.mark.parametrize('action', ['browser_click', 'browser_type'])
+def test_the_record_of_a_call_scrubs_a_credential_in_the_note(work, action):
+    secret = 'sk-live-1234567890abcdefghij'
+    args = {'target': '1', 'effect': 'mutate', 'text': 'milk', 'approval_note': f'Signs in with {secret} for you.'}
+    kept = recorded_arguments(action, args, work.caps.judgment_text)
+    assert secret not in str(kept) and 'for you.' in kept['approval_note']
+    assert secret not in str(recorded_arguments(action, args)), 'without a redactor nothing of it is kept'
 
 
 @pytest.mark.parametrize('action', ['browser_click', 'browser_type'])

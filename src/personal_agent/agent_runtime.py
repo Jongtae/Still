@@ -446,6 +446,8 @@ REDACTED_ARGUMENTS={name:tool.recorded_by_length for name,tool in HOST_TOOLS.ite
 #: preparation goal is owner text the owner reads back, not a secret.
 #: Without a redactor it falls back to the length placeholder.
 SCRUBBED_ARGUMENTS={'schedule_preparation':('goal','title','offer'),
+                    # #2125: the AI's words for a step the owner may be asked to approve.
+                    'browser_click':('approval_note',),'browser_type':('approval_note',),
                     'update_check_state':('preparation_id','check_digest'),
                     # #798: a line's brief is the owner's own words, kept like a preparation goal.
                     'entrusted_line':('title','task','report_promise','rules','rule','open_matters',
