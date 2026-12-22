@@ -399,7 +399,7 @@ class OrchestrationSteps:
                 effect = False
                 orchestration.continues = receipt_note
 
-        reply_judged=False
+        reply_judged=served=False
         if failed is not None:
             # #1430: an attempt Still stopped for no progress is not a worker that cannot run.
             evaluation=STALLED if stall is not None else WORKER_FAILED
@@ -407,6 +407,7 @@ class OrchestrationSteps:
             summary+='; the worker itself failed: '+(service._redact_reason(failed) or 'failed')[:200]
         elif result is not None:
             reply_judged=getattr(result,'judgment',None) is not None
+            served=getattr(result,'goal_judgment',None)=='yes'
             # #820: the direct route's own outcome judgment (#657) is the one judgment.  A run that
             # asked none (ordinary conversation: no external tool ran) gets it here, as a CLI attempt
             # does (#820 review).  Only a verdict that the reply did not serve changes the run's own
@@ -420,6 +421,7 @@ class OrchestrationSteps:
                 judged=orchestration.evaluate_answer(answer,observations,failed_steps,effects=effects,
                     reply_source=reply_source,reply_delivery=reply_delivery,grants=grants)
                 reply_judged=True
+                served=judged==REACHED
                 if evaluation==REACHED:
                     if judged==NOT_REACHED:evaluation=NOT_REACHED
                 else:evaluation=judged
@@ -463,9 +465,11 @@ class OrchestrationSteps:
                 orchestration.grant_stop=(verdict not in (REACHED,NOT_REACHED)
                                           or (verdict==NOT_REACHED and (gaps is None or bool(gaps))))
                 orchestration.grant_served=verdict==REACHED
-            elif only_step and not unknown and (judged==REACHED or getattr(result,'goal_judgment',None)=='yes') \
-                    and self._step_answered(orchestration,job_id,answer):
-                evaluation,judged=REACHED,None
+        # #2110: on either route, a direct run already judged complete (``REACHED``) included, the one held
+        # press a judged reply did without is withdrawn.
+        if (only_step and not local_need and not unknown and failed is None and evaluation in (REACHED,OWNER_NEEDED)
+                and (served or judged==REACHED) and self._step_answered(orchestration,job_id,answer)):
+            evaluation,judged=REACHED,None
         # #1184: give the next owner worker a bounded draft without enlarging plan history.
         following = orchestration.next(attempt,evaluation,answer=str(answer or '')[:600],
                                        failed=summary,effect=effect,judged=judged,draft=str(answer or ''),

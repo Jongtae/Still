@@ -11,12 +11,14 @@ import pytest
 
 from personal_agent.agent_runtime import ToolError
 from personal_agent.browser_session import step_binding
+from personal_agent.conversation_handoff import ConversationJudgments
 from personal_agent.conversation_surface import notice_binding
 from personal_agent.decision import OUTCOME_DECIDED, OUTCOME_UNAVAILABLE, BinaryDecision
+from personal_agent.orchestrator import Orchestration
 from personal_agent.self_set_writes import scoped_binding
 
 from test_decision_engine import fixture_confidence
-from test_orchestrator import GoalDecidesOutcome, Harness, plan
+from test_orchestrator import FixtureDecisionEngine, GoalDecidesOutcome, Harness, OrchestrationUnit, decided, plan
 from test_press_effect_1063 import presses, work  # noqa: F401  (the marked owner Work and its page)
 
 def held(work_id, source='browser_click'):
@@ -116,3 +118,34 @@ def test_a_replaced_or_approved_request_is_not_withdrawn(work):  # noqa: F811
     assert service.browser_signin.withdrawable_step(job['id']) is None
     assert not service.browser_signin.withdraw_step(job['id'], row)
     assert service._browser_request(job['id'])['state'] == 'issued'
+
+
+@pytest.mark.parametrize('outcome,judgment,asked_goal,withdrawn', [
+    ('succeeded', 'yes', None, True),          # the run judged itself complete: never ``owner_needed``
+    ('partial', 'yes', None, True),
+    ('succeeded', None, 'yes', True),          # ordinary conversation: judged after the run
+    ('succeeded', None, 'unavailable', False), ('succeeded', 'unavailable', None, False), ('partial', 'no', None, False)])
+def test_the_direct_route_withdraws_only_after_a_judged_answer(work, outcome, judgment, asked_goal, withdrawn):  # noqa: F811
+    service, job, _driver, _caps, _number = work
+    service._request_browser_step(job, held(job['id']), 'Press "Item one"', declared_effect='navigate')
+    asked = []
+
+    def judge(context, proposition):
+        if context.purpose == 'reply-needs-step':
+            asked.append(context)
+            return BinaryDecision(OUTCOME_DECIDED, False, fixture_confidence())
+        assert context.purpose == 'goal-reached' and asked_goal
+        return BinaryDecision(*((OUTCOME_DECIDED, True) if asked_goal == 'yes' else (OUTCOME_UNAVAILABLE, None)),
+                              fixture_confidence())
+    engine = FixtureDecisionEngine(structured=lambda *_: decided(plan('a', 'Answer.')), judge=judge)
+    orchestration = Orchestration(ConversationJudgments(engine), OrchestrationUnit.catalogue(None),
+                                  request='When is item one?', record=lambda *_: None)
+    attempt = orchestration.first()
+    result = SimpleNamespace(outcome=outcome, judgment=judgment, goal_judgment=judgment, report={}, reply_source='worker')
+    assert service.orchestration_step(orchestration, attempt, job['id'], service.last_event_id(job['id']), result=result,
+                                      answer='Item one is at 6:00.', outcome=outcome,
+                                      step_pending=service.step_approval_pending(job['id'])) is None
+    assert len(asked) == int(withdrawn)
+    assert (service._browser_request(job['id']) is None) is withdrawn
+    if withdrawn:
+        assert orchestration.terminal == 'reached'
