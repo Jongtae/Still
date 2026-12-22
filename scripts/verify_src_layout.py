@@ -163,12 +163,6 @@ def main():
     package_scripts = (
         "agentos-backup.py",
         "agentos-restore.py",
-        "verify_continuity_acceptance.py",
-        "verify_document_acceptance.py",
-        "verify_document_boundary.py",
-        "verify_general_agent.py",
-        "verify_telegram_task_card_acceptance.py",
-        "verify_weather_acceptance.py",
     )
     for name in package_scripts:
         failures.extend(check_package_script(ROOT / "scripts" / name, ROOT / "src"))

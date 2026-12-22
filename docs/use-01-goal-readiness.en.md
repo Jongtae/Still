@@ -6,7 +6,7 @@
 
 Predecessors: completed DOGFOOD-01 #351 and merged GOV-USE-01 #357. D-AP-01 #334 remains schema/fixture evidence. USE-01 does not depend on a public Marketplace, Ruflo, OBS-01 #359 or completing the entire distribution epic. #335–#346, #359 and #360 remain inactive.
 
-Read current main, #358, the USE-01 plan entry, [AGENTS](../AGENTS.md), [Development Constitution](development-constitution.en.md), [Goal Execution Contract](goal-execution-contract.en.md), [Owner Control](owner-control-contract.en.md), [Default Agent Usefulness](default-agent-usefulness.en.md), [evaluation seed](../evals/owner-usefulness-v0.1.json) and relevant existing file/provider contracts. The stricter authority/evidence boundary prevails on conflict. No broad historical re-audit without a concrete dependency.
+Read current main, #358, the USE-01 plan entry, [AGENTS](../AGENTS.md), [Development Constitution](development-constitution.en.md), [Goal Execution Contract](goal-execution-contract.en.md), [Owner Control](owner-control-contract.en.md), [Default Agent Usefulness](default-agent-usefulness.en.md), evaluation seed (`owner-usefulness-v0.1.json`, removed in #2140; in git history) and relevant existing file/provider contracts. The stricter authority/evidence boundary prevails on conflict. No broad historical re-audit without a concrete dependency.
 
 ## Outcome and allowed work
 

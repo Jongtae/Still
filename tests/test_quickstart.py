@@ -1,4 +1,3 @@
-import importlib.util
 import json
 import os
 import subprocess
@@ -29,19 +28,6 @@ from personal_agent.file_workspace import FileWorkspace
 from scripted_capability_need import capability_need_engine
 from test_conversation_connector_handoff import MODEL_ENDPOINT, scripted_mail_worker
 from test_openai_responses_994 import responses_reply
-
-
-VALIDATION = Path(__file__).resolve().parents[1] / 'scripts' / 'validation'
-
-def _validation_report(name):
-    spec = importlib.util.spec_from_file_location(f'validation_{name}', VALIDATION / f'{name}.py')
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module.report
-
-
-first_work_report = _validation_report('telegram_first_work_acceptance')
-task_card_report = _validation_report('telegram_task_card_acceptance')
 
 
 class QuickstartTests(unittest.TestCase):
@@ -711,17 +697,6 @@ finally:
         self.service.disconnect_telegram()
         self.assertEqual(self.store.secret('telegram_token'),'')
 
-    def test_botfather_codex_verification_acceptance_is_automatic_after_private_delivery(self):
-        self.store.secret('telegram_token','123456:TEST_TOKEN')
-        self.store.put('telegram',{'enabled':True,'mode':'owner-token','username':'owner_test_bot','generation':'safe','user_id':42})
-        with self.store.db() as db:
-            db.execute("INSERT INTO jobs(id,request_key,message,channel,chat_id,status,response,error,delivery,provider,model,created,workspace_id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",('job','telegram-verify:safe','/search Still personal assistant verification','telegram:safe',42,'succeeded','done',None,'sent','subscription','codex',time.time(),None))
-            db.execute("INSERT INTO tool_events(job_id,tool,status,detail,created) VALUES (?,?,?,?,?)",('job','web_search','succeeded','{}',time.time()))
-        result=first_work_report(self.store)
-        self.assertTrue(result['passed'])
-        self.assertTrue(result['checks']['paired_delivery_confirmed'])
-        self.assertNotIn('123456:TEST_TOKEN',json.dumps(result))
-
     def test_pairing_does_not_run_an_automatic_search_and_records_the_owner_language(self):
         """#1344: Still's /start welcome is the connection proof; no search Work is created."""
         self.store.put('subscription_engine',{'id':'codex'})
@@ -785,10 +760,6 @@ finally:
             raise AssertionError(url)
         service=AgentService(self.store,ModelAdapter(webhook),webhook)
         with self.assertRaises(ValueError):service.connect_telegram({'token':'123456:TEST_TOKEN'})
-
-    def test_legacy_personal_bot_config_is_recognized_as_botfather_setup(self):
-        self.store.put('telegram',{'enabled':True,'username':'legacy_personal_bot','generation':'legacy','user_id':42})
-        self.assertTrue(first_work_report(self.store)['checks']['owner_botfather_bot'])
 
     def test_successful_telegram_poll_clears_stale_connection_error(self):
         self.pair()
@@ -1098,25 +1069,6 @@ finally:
         self.assertNotIn('telegram_task_card_acceptance',settings)
         self.assertNotIn('telegram_first_work_acceptance',settings)
         self.assertNotIn('delivery',settings)
-
-    def test_p7_live_acceptance_report_is_redacted_and_requires_observations(self):
-        generation=self.pair()
-        self.service.run_one();self.service.deliver_one()
-        self.service.ingest_update({'update_id':11,'message':{'from':{'id':42},'chat':{'id':42,'type':'private'},'text':'secret request'}},generation)
-        job=self.store.jobs()[0];card=self.old_card(job['id'])  # historical P7-03 evidence used the card's cancel
-        self.service.ingest_callback({'id':'cancel','from':{'id':42},'message':{'chat':{'id':42,'type':'private'},'message_id':card['message_id']},'data':f"p7c:{job['id']}"},generation)
-        approval=self.store.queue_notification(job['id'],42,generation,'approval_needed','historical-p7-fingerprint')  # historical P7-03 evidence row
-        self.store.update_notification(approval['id'],'approved')
-        completed=self.store.queue_notification('another-job',42,generation,'completed')
-        self.store.update_notification(completed['id'],'sent',123)
-        self.store.enqueue('web evidence','web-evidence')
-        self.service.run_one()
-        result=task_card_report(self.store,web_confirmed=True,restart_confirmed=True)
-        self.assertTrue(result['passed'])
-        encoded=json.dumps(result)
-        self.assertNotIn('secret request',encoded)
-        self.assertNotIn(job['id'],encoded)
-        self.assertNotIn('message_id',encoded)
 
     def test_start_response_does_not_default_to_command_guidance(self):
         generation=self.pair()

@@ -1,7 +1,5 @@
 """L1 fixture evidence only: real store/service, injected judgment and fake owner clock."""
 import contextlib
-import importlib.util
-import io
 import json
 from pathlib import Path
 from unittest.mock import patch
@@ -624,34 +622,6 @@ class Lines(_LinesCase):
         with self.store.db() as db:
             record=json.loads(db.execute('SELECT detail FROM tool_events WHERE tool=?',(om.DREAM_EVENT_TOOL,)).fetchone()[0])
         self.assertEqual(record['lines']['kept'][0]['line_id'],brief['line_id'])
-
-    def test_replay_uses_backup_one_judgment_per_night_and_stdout_contains_no_owner_text(self):
-        path=Path(__file__).resolve().parents[1]/'scripts/replay_lines_799.py'
-        spec=importlib.util.spec_from_file_location('replay799',path);module=importlib.util.module_from_spec(spec);spec.loader.exec_module(module)
-        calls=[]
-        def structured(context,question,schema):
-            calls.append(context)
-            block=json.loads(context.facts['lines'])
-            refs=[item['ref'] for item in block['requests']]
-            refs+=['t1'] if '[t1]' in context.facts['turns'] else []
-            item=self.item(sources=refs[:2])
-            return StructuredDecision(OUTCOME_DECIDED,{'proposals':[],'lessons':[],'change':'','diary':'','lesson_sources':[],
-                                                       'lines':[item],'suggestions':[]},fixture_confidence())
-        with self.store.db() as db:before=[tuple(row) for row in db.execute('SELECT * FROM jobs')]
-        out=io.StringIO()
-        with contextlib.redirect_stdout(out):
-            result=module.replay(self.store.path,nights=2,now=self.now+86400,
-                                 judgment_transport=FixtureDecisionEngine(structured=structured))
-            print(json.dumps(result))
-        self.assertEqual(len(calls),2)
-        self.assertEqual({context.purpose for context in calls},{om.DREAM_PURPOSE})
-        self.assertNotIn('owner-private',out.getvalue())
-        self.assertNotIn('Continuing responsibility',out.getvalue())
-        self.assertIn('stand',result['counts'])
-        with self.store.db() as db:self.assertEqual(before,[tuple(row) for row in db.execute('SELECT * FROM jobs')])
-        with patch.object(module,'replay',side_effect=lambda *a,**kw:(print('owner-private-leak'),result)[1]):
-            with contextlib.redirect_stdout(out):self.assertEqual(module.main(['--store',str(self.root),'--nights','1']),0)
-        self.assertNotIn('leak',out.getvalue())
 
 
 class Round2Tests(_LinesCase):

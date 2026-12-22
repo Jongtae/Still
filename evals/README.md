@@ -8,8 +8,6 @@ Machines, not the owner, should find the failures. This folder runs owner-realis
 
 This is development tooling. It is never imported by `src/personal_agent` and never installed into the Still runtime. A sweep result is a **live local observation** of the exact code checkout, seed and subscription workers it ran with. It is not a calibrated quality score (see Limitations).
 
-The older `owner-usefulness-*.json` and `use01-fixtures.json` files in this folder are the USE-01 specification seed. They are unchanged.
-
 ## How it fits together
 
 | Piece | File | What it does |

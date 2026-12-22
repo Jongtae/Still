@@ -34,8 +34,4 @@ Telegram history. Bot tokens and message contents are not included here.
 - KakaoTalk and WeChat channel feasibility and integrations.
 - Managed, multi-tenant hosting with tenant isolation and billing.
 
-The machine-readable, redacted report is produced with:
-
-```sh
-python3 scripts/product_validate.py --unit --homebrew --compose --live-model --live-telegram
-```
+The machine-readable, redacted report was produced by `scripts/product_validate.py`, removed in #2140 (it is in git history).

@@ -39,14 +39,7 @@ copies into an issue, commit, or report.
    history continue after restart. If a send was interrupted, leave its state
    as unknown; do not retry it automatically.
 5. After completing the two owner observations above, run the local redacted
-   verifier and pass those observations explicitly. The verifier records
-   nothing and prints only aggregate state/count evidence:
-
-   ```sh
-   python3 scripts/verify_telegram_task_card_acceptance.py \
-     --web-confirmed \
-     --restart-confirmed
-   ```
+   verifier and pass those observations explicitly. The verifier script was removed in #2140 (it is in git history).
 
    The default data directory is `~/.local/share/agentos`. Use `--data-dir`
    only when validating another Still data directory. The retired web
