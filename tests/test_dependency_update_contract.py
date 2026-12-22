@@ -26,7 +26,7 @@ def test_uv_lock_covers_the_claimed_profiles_and_real_boundary() -> None:
     project = _toml("pyproject.toml")
     uv = project["tool"]["uv"]
 
-    assert uv["required-version"] == ">=0.11.33,<0.13"
+    assert uv["required-version"] == ">=0.11.33,<0.14"
     assert set(uv["environments"]) == {
         "sys_platform == 'darwin'",
         "sys_platform == 'linux'",
