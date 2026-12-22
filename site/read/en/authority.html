@@ -38,9 +38,9 @@
     <p>This is a pilot: one owner, using their own machine and their own accounts. In this phase two rules are enforced on every request.</p>
     <ul>
       <li>Secrets never enter a model prompt, a log or Evidence.</li>
-      <li>Each payment needs the owner's approval.</li>
+      <li>Each payment needs the owner's approval, action by action. Only while the owner has turned payment autonomy on does an action covered by the owner's own command or standing delegation go ahead without a separate approval. Payment autonomy is off until the owner turns it on.</li>
     </ul>
-    <p>Folder grants, owner scope, secrets, per-action payment approval, no replay of the same action and authority over memory also stay as they were. What was removed: per-request judgments about whether information is sensitive, re-asking about ordinary search terms, and per-provider blocks. These were deferred to a separately started hardening program.</p>
+    <p>Folder grants, owner scope, secrets, per-action payment approval by default (payment autonomy is off until the owner turns it on), no replay of the same action and authority over memory also stay as they were. What was removed: per-request judgments about whether information is sensitive, re-asking about ordinary search terms, and per-provider blocks. These were deferred to a separately started hardening program.</p>
     <p>Instead, each Work leaves an information-use audit. It shows which owner information (profile, memory, calendar, files, current context, conversation) was used, which AI, route and model it went to, and which queries a web search used if one ran.</p>
     <div class="caution" role="note"><p><strong>Note</strong> An audit tells you what happened; it does not prevent it. The proposal for injection and exfiltration defences against the combination of private data, internet access and autonomous action was parked by owner decision on September 28, 2026.</p></div>
 

@@ -10,7 +10,7 @@ The source baseline is `6edc3380b613ab0c2897ba7a913ab658150a68f4`, reviewed on 2
 | --- | --- |
 | Work-scoped context | Temporary conditions and observations do not automatically become durable owner facts. |
 | Canonical Memory | Retains fact content, provenance, currentness and replacement history under Still ownership. Inference is not relabelled as an owner's statement. |
-| Owner's own worker or upkeep | Saves accepted facts directly under #918 slice (a), with attribution and the applicable notice/undo path. |
+| Owner's own worker or upkeep | Saves accepted facts directly under #918 slice (a), with attribution, the in-reply telling and the exact undo path in section 4. |
 | Third-party package or delegated specialist | Proposes a pending MemoryCandidate under Constitution C5; it does not acquire the owner's direct-write path. |
 | Working notes | One bounded, versioned document about how to work for this owner, not another namespace of personal facts. |
 | Daily record | A dated retrieval aid for owner-typed exchanges, not a durable fact source or a memory-notice item. |
@@ -46,17 +46,13 @@ Adopted 2026-12-10 (owner decision D6 on [#1799](https://github.com/Jongtae/Stil
 - **No writes beyond the link.** Rows, schedules, owner roots, approvals, payment state and recorded effects are never changed. The owner's AI decides on the next run whether the change matters (C16). Stale keys appear under Memory in the information-use audit.
 - **Limits.** A premise is a fact the setting-up Work *carried*, not one it declared it relied on, so it can over-tell. Rows created before #1792 have no link. Declared premises, which replace carried keys for a scope, are in the [Secretary Agency Contract, *Decisions*](../../secretary-agency-contract.en.md#decisions-declared-premises-and-validity-1796) (#1796).
 
-The seven-day lifetime of a memory-notice button is **not** the lifetime of every forget receipt. The old #19 statement that a forgotten working-note version is purged after seven days was superseded by #367; the [current owner-model code](../../../src/personal_agent/owner_model.py) explicitly records that distinction.
+No notice button exists any more (#955); the old seven-day button lifetime was never the lifetime of every forget receipt. The old #19 statement that a forgotten working-note version is purged after seven days was superseded by #367; the [current owner-model code](../../../src/personal_agent/owner_model.py) explicitly records that distinction.
 
-## 4. Foreground notice and exact undo
+## 4. Telling the owner and exact undo
 
-A direct foreground save durably holds its `memory_saved` notice in the same transaction as the Memory row. The notice is released after the reply settles as sent or unknown; it must not duplicate the reply. The existing sweep releases notices left held by a crash. A notice whose own delivery was unknown or interrupted may be retold at most once rather than silently disappearing.
+Owner decision 2026-11-17 ([#955](https://github.com/Jongtae/Still/issues/955)): there is no standalone memory notice and no notice button. The reply that saved a fact says in passing what it will keep in mind, and an answer that a remembered fact later shapes mentions it in the owner's terms. A save made with no reply, such as owner-model upkeep, is told the next time it shapes an answer. Every saved fact stays listed in the owner's records.
 
-Facts from one Work are combined into one quiet notice, with a separate undo per fact and an undo-all action. A late upkeep save can join an earlier notice only through a confirmed edit; its binding and undo window are updated then. A refused edit, an already settled notice or a lost notice uses the separate upkeep notice path. The notice shows bounded, redacted values, not keys, and does not ask again whether to remember.
-
-The notice distinguishes a replacement under the same key, other facts retired alongside it, and values restored by undo. In Korean those are respectively “전에는 …”, “함께 정리한 기억: …” and “다시 …”. An unrelated retired fact is not presented as the previous value of the new fact. A deleted earlier value is not reconstructed merely to complete the sentence.
-
-A notice-button undo is bound to the owner, private chat, generation, sent message, Memory IDs and content digests, and is consumed once per fact. `QuickStore.retract_memory` acts only if the row is still current with the bound content. A changed fact is left untouched and the limitation is reported. Retraction keeps history, restores a still-superseded predecessor where available, and revokes approvals against that key. The button acts for seven days; expiry removes/refuses that button, not unrelated forget receipts. The web's exact-delete path and conversational forget operations retain their own semantics.
+The owner undoes a save exactly by asking: the value leaves use, and the value it replaced, if any, is current again. `QuickStore.retract_memory` acts only if the row is still current with the content the owner meant. A changed fact is left untouched and the limitation is reported. Retraction keeps history, restores a still-superseded predecessor where available, and revokes approvals against that key. The web's exact-delete path and conversational forget operations retain their own semantics.
 
 `save_memory` records `saved`, `state: current` and `auto_saved: true`; undo records a `memory_undo` event in the same transaction as retraction. That event is not a Work step. Information-use records show the save/undo and any restored value truthfully. Non-profile values written by a Work remain in that Work's redaction set across superseded and retracted states. The worker reads a successful own save as remembered, not as an unapproved candidate.
 
@@ -128,7 +124,7 @@ An ended row must be cited by the same proposal. Its reason must be a restatemen
 
 When ending proposals would retire more than a quarter of current profile rows (with the established minimum of one), reject the ending proposals while retaining pure additions. A same-key replacement is distinguished from this mass-ending count.
 
-Dream facts and daily records carry `origin: dream`, are inspectable with source and supported undo, and do not join the anchor's foreground saved-memory notice. Consolidation is quiet. A working-notes revision retains its own notice; this is not permission for every dream to send a summary.
+Dream facts and daily records carry `origin: dream`, are inspectable with source and supported undo, and are not told to the owner in a notice of their own (#955). Consolidation is quiet; a dream fact is told only when it later shapes an answer. This is not permission for every dream to send a summary.
 
 A changed relied-on fact or a held ending creates a `MemoryRaise`. It is supplied to the AI brief through the existing request-relevant profile selection. The AI mentions a relevant change or asks one short question with its reason; it changes Memory through the ordinary tools on the owner's answer. The first Work that receives the item consumes it, consistently for its readers. An unraised item expires after seven days without changing the stored fact. No background memory push is inferred from that item.
 

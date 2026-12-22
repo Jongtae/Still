@@ -11,7 +11,7 @@ A useful report includes the affected version or commit, what an attacker can do
 | Version | Supported |
 |---|---|
 | `main` | Yes |
-| Latest Homebrew release (currently 1.1.x) | Yes |
+| Latest Homebrew release (currently 0.9.x) | Yes |
 | Older releases | No. Please upgrade |
 
 ## What is in scope

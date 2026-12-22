@@ -67,14 +67,7 @@ agentos service upgrade    # refresh the service definition after replacing the 
 <p>Each family member can have their own Still instance on this Mac, with its own memory, folders, approvals, work history and Telegram bot. Nothing is shared with your own instance.</p>
 
 <h3>Register</h3>
-<pre><code>agentos family add spouse --display-name "Spouse assistant"</code></pre>
-<ul>
-  <li>Creates and starts the instance, then uses your installed <code>ngrok</code> to make a temporary HTTPS setup link (about 30 minutes) and sends it to you in Telegram.</li>
-  <li>The family member opens the link and creates their own bot in Telegram. Your bot, folders, memory and other connections are not copied.</li>
-  <li>From your settings, only the AI keys or tokens that the instance needs are copied. If you change a key later, the instance keeps the old one until you set its route again.</li>
-  <li>To choose the port, pass <code>--port 8797</code>. Without it, Still uses the next free pair starting at 8797.</li>
-</ul>
-<p>To register only the service, without the setup link, run the following. Names may use lowercase letters, digits and hyphens. The port must be free, and 8787 cannot be used.</p>
+<p>To register another instance, run the following. Names may use lowercase letters, digits and hyphens. The port must be free, and 8787 cannot be used.</p>
 <pre><code>agentos service install --instance spouse --port 8797</code></pre>
 <p>The setup page opens at <code>http://127.0.0.1:8797/</code>. The setup link is in that instance's <code>private/setup-link.txt</code>.</p>
 

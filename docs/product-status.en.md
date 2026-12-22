@@ -20,7 +20,7 @@ These are **edited screen recordings**, not an independent account-state or paym
 <!-- readme-section:status -->
 ## Current coverage and remaining limits
 
-### In the published 0.5.0 release line
+### In the 0.5.0 release line (the release current at the 2026-11-05 review)
 
 The table summarizes the manifest's recorded source coverage, including changes carried forward from earlier Still releases. **Included code is not the same as a verified live-service journey.**
 
@@ -36,9 +36,9 @@ The table summarizes the manifest's recorded source coverage, including changes 
 
 Source: the `carries`, `observed` and `not_claimed` fields in the [manifest](release-manifest.json). Use [connections](guide/connections.en.md), [workplace](guide/workplace.en.md) and [platforms](guide/platforms.en.md) for the procedure and its scope, not the old issue chronology.
 
-### Newer main source, not a new release
+### Main source after the 2026-11-05 review
 
-At the reviewed revision, main includes a Linux desktop Chromium browser path, peer-agent work under the current connection/delegation design, retirement of the old same-host family setup/sharing paths, and additional result/recovery fixes. Since that review, main also includes the #817 owner's-machine changes (2026-11-14): the owner's own data is not masked, public pages are read at any public address, a broad folder such as home is granted as a read folder after one confirmation in Settings, a direct-API model reads documents without a separate consent, and a scheduled run of an accepted preparation may ask for sign-in and continue once, while a preparation set up without the owner asking never pays. These changes must not be advertised as included in the published build. The source version `0.5.1` is a placeholder, not a published tag or a selection of the next release version.
+At the reviewed revision, main includes a Linux desktop Chromium browser path, peer-agent work under the current connection/delegation design, retirement of the old same-host family setup/sharing paths, and additional result/recovery fixes. Since that review, main also includes the #817 owner's-machine changes (2026-11-14): the owner's own data is not masked, public pages are read at any public address, a broad folder such as home is granted as a read folder after one confirmation in Settings, a direct-API model reads documents without a separate consent, and a scheduled run of an accepted preparation may ask for sign-in and continue once, while a preparation set up without the owner asking never pays. What a published build carries is stated only by the [release manifest](release-manifest.json) and the published-release section below; the newest tag was cut after the 2026-11-05 review and this page does not review it.
 
 The [Linux platform guide](guide/platforms.en.md#browser-on-a-linux-desktop) states display, sandbox and keyring requirements and separates CI evidence from an owner's desktop session. For peer delegation, use the [current connection contract](connection-delegation-contract.en.md), not a retired family setup prompt. Current support still depends on the exact route, configuration and named tests or observations.
 

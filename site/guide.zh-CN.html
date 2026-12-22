@@ -67,14 +67,7 @@ agentos service upgrade    # 替换可执行文件后刷新服务定义</code></
 <p>每位家庭成员都可以在这台 Mac 上拥有自己的 Still 实例，拥有独立的记忆、文件夹、审批、工作记录和 Telegram 机器人。与你自己的实例之间不会共享任何内容。</p>
 
 <h3>注册</h3>
-<pre><code>agentos family add spouse --display-name "配偶助手"</code></pre>
-<ul>
-  <li>创建并启动实例，然后使用已安装的 <code>ngrok</code> 生成一个临时的 HTTPS 设置链接（约 30 分钟有效），并通过 Telegram 发送给你。</li>
-  <li>家庭成员打开链接，在自己的 Telegram 中创建机器人。你的机器人、文件夹、记忆和其他连接不会被复制。</li>
-  <li>在你的设置中，只会复制实例所需的 AI 密钥或令牌。之后更改密钥，实例会继续使用旧密钥，直到你重新设置该路由。</li>
-  <li>如需指定端口，请传入 <code>--port 8797</code>。省略时，Still 会从 8797 开始使用下一组空闲端口。</li>
-</ul>
-<p>如果只想注册服务而不使用设置链接，请运行以下命令。名称可以使用小写字母、数字和连字符。端口必须空闲，且不能使用 8787。</p>
+<p>要注册另一个实例，请运行以下命令。名称可以使用小写字母、数字和连字符。端口必须空闲，且不能使用 8787。</p>
 <pre><code>agentos service install --instance spouse --port 8797</code></pre>
 <p>设置页面在 <code>http://127.0.0.1:8797/</code> 打开。设置链接位于该实例的 <code>private/setup-link.txt</code> 中。</p>
 
