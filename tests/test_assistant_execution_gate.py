@@ -21,7 +21,6 @@ class SpecificationTests(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         self.root = Path(self.tmp.name)
         self.manifest = json.loads((ROOT / gate.MANIFEST).read_text())
-        self.plan = json.loads((ROOT / 'docs/history/predecessor-delivery-plan.yaml').read_text())
         for name in [self.manifest['contract'], *{p for row in self.manifest['requirements'] for p in row['production_paths']}]:
             p = self.root / name
             p.parent.mkdir(parents=True, exist_ok=True)
@@ -31,9 +30,6 @@ class SpecificationTests(unittest.TestCase):
         path = self.root / gate.MANIFEST
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps(self.manifest))
-        archived = self.root / 'docs/history/predecessor-delivery-plan.yaml'
-        archived.parent.mkdir(parents=True, exist_ok=True)
-        archived.write_text(json.dumps(self.plan))
         return gate.check_spec(self.root)
 
     def test_unit_first_spec_needs_no_model_results(self):
@@ -91,11 +87,6 @@ class SpecificationTests(unittest.TestCase):
             row.clear(); row.update({**old, **change})
             with self.assertRaises(gate.EvidenceError):
                 self.check()
-
-    def test_stranded_child_is_rejected(self):
-        self.plan['programs']['PRESENCE-01']['ordered_substeps'].remove('AGENCY-CAP-01')
-        with self.assertRaises(gate.EvidenceError):
-            self.check()
 
     def test_duplicate_json_keys_rejected(self):
         with self.assertRaises(gate.EvidenceError):

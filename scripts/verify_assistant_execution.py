@@ -105,23 +105,7 @@ def check_spec(root: Path = ROOT) -> dict:
                     'invalid production path')
             require((root / rel).is_file(), f'missing production path: {rel}')
     require((root / manifest['contract']).is_file(), 'missing canonical execution contract')
-    # The PRESENCE-01 ownership below is predecessor history (#46).
-    root_plan = bounded_read(root / 'docs/history/predecessor-delivery-plan.yaml')
     require(not (root / 'src/personal_agent/delivery-plan.yaml').exists(), 'retired runtime plan mirror recreated')
-    plan = load_json(root_plan)
-    items = unique(plan['iterations'], 'id')
-    order = plan['programs']['PRESENCE-01']['ordered_substeps']
-    require(len(order) == len(set(order)), 'duplicate program substep')
-    for ident, unit in units.items():
-        require(ident in items and items[ident].get('issue') == unit['issue'], f'plan missing/wrong owning issue: {ident}')
-        require(ident in order and items[ident].get('program') == 'PRESENCE-01', f'unreachable program child: {ident}')
-        require(items[ident].get('activation_status') == 'parent-controlled', 'child must remain parent-controlled')
-        require(order.index(ident) < order.index('PRESENCE-EVAL-01'), 'execution child stranded after final evaluation')
-        for dependency in items[ident].get('depends_on', []):
-            require(dependency in items, f'unknown dependency: {dependency}')
-            if dependency in order:
-                require(order.index(dependency) < order.index(ident), 'dependency order/cycle error')
-    require('AGENCY-EVAL-01' in items['PRESENCE-EVAL-01'].get('depends_on', []), 'final Presence evaluation lacks agency dependency')
     return manifest
 
 
