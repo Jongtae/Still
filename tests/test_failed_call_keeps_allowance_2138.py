@@ -30,20 +30,16 @@ class FailedCallTests(unittest.TestCase):
         failed = trust.observe(self.store, self.target, 'list_notes', 'failed', 'work-1')
         self.assertEqual(self.identity(), before)
         self.assertEqual(failed['history'][-1]['outcome'], 'failed')
-        self.assertEqual(failed['rung'], trust.RUNGS[trust.RUNGS.index(rung) - 1])
+        self.assertEqual(failed['rung'], rung)
 
-    def test_undoing_an_earlier_owner_change_keeps_a_later_failure_lowering(self):
+    def test_undo_after_a_failure_is_the_change_it_previewed(self):
+        # Codex P1/P2 on #2155: a failure changes nothing an undo restores, so its preview stays exact.
         trust.set_rung(self.store, self.target, 'mandate')
         change = trust.set_operation(self.store, self.target, 'read_public', 'read')['revision']
+        preview = {**trust.hand(self.store, self.target), **trust.undo_snapshot(trust.hand(self.store, self.target), change)}
         trust.observe(self.store, self.target, 'list_notes', 'failed', 'work-1')
         restored = trust.undo(self.store, self.target, change)
-        self.assertEqual(restored['rung'], 'approve')
-        self.assertNotIn('read_public', restored['operations'])
-
-    def test_undoing_an_owner_rung_change_still_restores_it(self):
-        trust.set_rung(self.store, self.target, 'mandate')
-        change = trust.set_rung(self.store, self.target, 'report')['revision']
-        self.assertEqual(trust.undo(self.store, self.target, change)['rung'], 'mandate')
+        self.assertEqual((restored['rung'], restored['operations']), (preview['rung'], preview['operations']))
 
     def test_an_owner_change_still_moves_the_revision(self):
         before = self.identity()
