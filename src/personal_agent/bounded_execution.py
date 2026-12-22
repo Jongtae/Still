@@ -3652,6 +3652,10 @@ class BoundedExecutionAdapter:
         with _peer_codex_auth_lock(interrupted, deadline, shared=True, work_id=work_id):
             yield self.owner_codex_environment(engine_id, binary, run_dir)
 
+    #: Folders made under ``runtime_root`` for one turn, decision, capability check or login; the judgment server's
+    #: (``judgment-server-``) is long-lived and the qualification's is removed by its own scope.
+    RUN_FOLDER_PREFIXES = ('turn-', 'decision-', 'capability-', 'login-')
+
     def cleanup_stale_turns(self):
         """Reuse bounded turn cleanup for #673 auth-only judgment directories too.
 
@@ -3663,9 +3667,16 @@ class BoundedExecutionAdapter:
         # #927: a progressing turn may outlive the idle cap; allow the longest
         # Work deadline plus the existing cleanup margin before removing its files.
         stale_before = time.time() - max(WORK_DEADLINE_SECONDS, MAX_TIMEOUT_SECONDS) - 60
-        for entry in self.runtime_root.glob('turn-*'):
+        try:
+            entries = list(self.runtime_root.iterdir())
+        except OSError:
+            return
+        for entry in entries:
+            # #2138: every short-lived run folder made here, not only a turn's; a judgment server's lives on.
+            if not entry.name.startswith(self.RUN_FOLDER_PREFIXES):
+                continue
             try:
-                if entry.is_dir() and not entry.is_symlink() and entry.stat().st_mtime < stale_before:
+                if entry.is_dir() and not entry.is_symlink() and entry.stat(follow_symlinks=False).st_mtime < stale_before:
                     shutil.rmtree(entry)
             except OSError:
                 LOG.warning('stale turn directory cleanup failed')

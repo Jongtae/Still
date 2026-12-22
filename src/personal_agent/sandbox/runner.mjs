@@ -45,10 +45,15 @@ const BODY_TEXT_BYTES = 16 * 1024
 const HEADER_COUNT = 64
 const HEADER_CHARS = 2048
 
-// The host stops a run with SIGTERM: take the sandboxed process group down too.
+// sandbox-runtime's temporary folders (its certificate authority with its key, the trust bundle) go only in
+// reset(); a run that ends any way must get there before this process does (#2138).
+let resetting = null
+const resetOnce = () => (resetting ??= SandboxManager.reset().catch(() => {}))
+
+// The host stops a run with SIGTERM: take the sandboxed process group down, clean up, then leave.
 process.on('SIGTERM', () => {
   if (child) { try { process.kill(-child.pid, 'SIGKILL') } catch {} }
-  process.exit(143)
+  resetOnce().finally(() => process.exit(143))
 })
 
 // #2034: sandbox-runtime's filter can only allow or deny.  Node announces each request its proxy receives with the
@@ -264,15 +269,17 @@ async function run () {
   const [exit, signal] = await new Promise(resolve => child.on('close', (code, sig) => resolve([code, sig])))
   clearTimeout(timer)
   const stderr = SandboxManager.annotateStderrWithSandboxFailures(command, out.stderr.toString('utf8'))
+  // Cleaned up before the result: the host stops this process once it has the result.
+  await resetOnce()
   send({ type: 'result', exit, signal, timedOut, stdout: out.stdout.toString('utf8'), stderr, truncated: [...truncated] })
-  await SandboxManager.reset()
 }
 
 lines.on('line', line => {
   const message = JSON.parse(line)
   if (config === null) {
     config = message
-    run().catch(error => {
+    run().catch(async error => {
+      await resetOnce()
       send({ type: 'error', message: String(error && error.message || error).slice(0, 500) })
       process.exitCode = 3
     }).finally(() => {

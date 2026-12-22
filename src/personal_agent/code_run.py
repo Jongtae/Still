@@ -61,6 +61,18 @@ MAX_SECONDS = 120
 INSTALL_SECONDS = 180
 #: Grace for the runner to start its proxies and report after the code's own timeout.
 RUNNER_GRACE = 30
+#: #2138: each run's runner gets its own temporary folder here (sandbox-runtime writes its certificate authority, key,
+#: trust bundle and sockets to it), which Still removes once the runner has exited, however the run ended.
+RUNNER_TMP_PARENT = '/tmp'
+RUNNER_TMP_PREFIX = 'still-code-run-'
+#: Folders a stopped Still left behind, and the certificate folders runners left directly in ``/tmp`` before each
+#: run had its own folder (the runner was started without ``TMPDIR``): removed once a day old, which no run is.
+LEFTOVER_SECONDS = 86400
+LEGACY_RUNNER_DIR = re.compile(r'srt-ca-[A-Za-z0-9]{6}')
+LEGACY_RUNNER_FILES = frozenset({'ca.crt', 'ca.key', 'trust-bundle.crt'})
+SWEEP_EVERY_SECONDS = 3600
+_swept = {'at': None}
+_sweep_lock = threading.Lock()
 MIN_NODE = 18
 PACKAGE_INDEX = ('pypi.org', 'files.pythonhosted.org')
 READ_METHODS = frozenset({'GET', 'HEAD'})
@@ -254,6 +266,58 @@ def _runtime_digest():
     return digest.hexdigest()
 
 
+def _remove_tree(path):
+    """Remove one folder Still made, without following a link out of it."""
+    shutil.rmtree(path, ignore_errors=True)
+
+
+def sweep_leftovers(parent=RUNNER_TMP_PARENT, *, now=None):
+    """#2138: remove run folders older than a day that this user's code runs left in ``parent``.
+
+    Only exact names (``RUNNER_TMP_PREFIX`` and the earlier runner's ``srt-ca-XXXXXX`` holding only its certificate
+    files), owned by this user, real folders, never a link; a run lasts minutes, so none of them is in use.
+    """
+    now = time.time() if now is None else now
+    uid = os.getuid()
+    try:
+        names = os.listdir(parent)
+    except OSError:
+        return 0
+    removed = 0
+    for name in names:
+        ours = name.startswith(RUNNER_TMP_PREFIX)
+        if not ours and not LEGACY_RUNNER_DIR.fullmatch(name):
+            continue
+        path = os.path.join(parent, name)
+        try:
+            info = os.lstat(path)
+            if not stat.S_ISDIR(info.st_mode) or info.st_uid != uid or now - info.st_mtime < LEFTOVER_SECONDS:
+                continue
+            if not ours:
+                entries = os.listdir(path)
+                if not set(entries) <= LEGACY_RUNNER_FILES or not all(
+                        stat.S_ISREG(os.lstat(os.path.join(path, entry)).st_mode) for entry in entries):
+                    continue
+                for entry in entries:
+                    os.unlink(os.path.join(path, entry))
+                os.rmdir(path)
+            else:
+                _remove_tree(path)
+            removed += 1
+        except OSError:
+            continue
+    return removed
+
+
+def _sweep_in_background():
+    """At most once an hour per process, off the run's own thread."""
+    with _sweep_lock:
+        if _swept['at'] is not None and time.monotonic() - _swept['at'] < SWEEP_EVERY_SECONDS:
+            return
+        _swept['at'] = time.monotonic()
+    threading.Thread(target=sweep_leftovers, name='code-run-sweep', daemon=True).start()
+
+
 def ensure_runtime(store, node, *, run=subprocess.run):
     """The installed, pinned sandbox runtime directory for this Still revision.
 
@@ -264,6 +328,7 @@ def ensure_runtime(store, node, *, run=subprocess.run):
     target = root / _runtime_digest()[:16]
     marker = target / 'node_modules' / RUNTIME_PACKAGE / 'package.json'
     if marker.is_file():
+        _remove_superseded(root, target.name)
         return target
     npm = Path(node).parent / 'npm'
     if not npm.is_file():
@@ -289,7 +354,20 @@ def ensure_runtime(store, node, *, run=subprocess.run):
         raise CodeRunError('코드 실행 환경을 설치하지 못했어요.', 'code_run_unavailable') from None
     finally:
         shutil.rmtree(staging, ignore_errors=True)
+    _remove_superseded(root, target.name)
     return target
+
+
+def _remove_superseded(root, current):
+    """#2138: runtimes installed for an earlier lockfile or runner; this Still revision never runs them again."""
+    try:
+        entries = list(root.iterdir())
+    except OSError:
+        return
+    for entry in entries:
+        if entry.name != current and re.fullmatch(r'[0-9a-f]{16}', entry.name) and entry.is_dir() \
+                and not entry.is_symlink():
+            _remove_tree(entry)
 
 
 def interpreter():
@@ -2168,10 +2246,16 @@ class CodeRunner:
             config['env'].update(sandbox.get('env') or {})
             # Review fix 1(b,c) on #1848: the runner checks again, after it resolved the paths, right before it starts.
             config['pinned'] = [[path, str(dev), str(ino)] for path, dev, ino in sandbox.get('pinned') or ()]
-        process = self.popen([node, str(Path(runtime) / 'runner.mjs')], cwd=str(runtime), stdin=subprocess.PIPE,
-                             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, bufsize=1,
-                             env={'PATH': f'{Path(node).parent}:/usr/bin:/bin', 'HOME': workdir,
-                                  'CLAUDE_CODE_TMPDIR': workdir})
+        _sweep_in_background()
+        runner_tmp = tempfile.mkdtemp(prefix=RUNNER_TMP_PREFIX, dir=RUNNER_TMP_PARENT)
+        try:
+            process = self.popen([node, str(Path(runtime) / 'runner.mjs')], cwd=str(runtime), stdin=subprocess.PIPE,
+                                 stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, bufsize=1,
+                                 env={'PATH': f'{Path(node).parent}:/usr/bin:/bin', 'HOME': workdir,
+                                      'CLAUDE_CODE_TMPDIR': workdir, 'TMPDIR': runner_tmp})
+        except BaseException:
+            _remove_tree(runner_tmp)
+            raise
         lines, sign_ins, waiting = queue.Queue(), {}, []
 
         def pump():
@@ -2302,6 +2386,12 @@ class CodeRunner:
                     process.wait(timeout=5)
                 except subprocess.TimeoutExpired:
                     process.kill()
+                    try:
+                        process.wait(timeout=5)
+                    except subprocess.TimeoutExpired:
+                        pass
+            # #2138: the runner cleans its own folders before it reports or leaves; this covers one killed.
+            _remove_tree(runner_tmp)
 
     def _result(self, code, packages, hosts, outcome, requests, names=(), failed=None, *, scratch_secrets=()):
         from .current_context import redact_known_secrets
