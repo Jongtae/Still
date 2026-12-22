@@ -30,9 +30,9 @@ from datetime import datetime
 from zoneinfo import ZoneInfo
 
 from personal_agent import browser_session as bs
+from personal_agent.context_observations import ContextObservations
 from personal_agent import preparations as prep
 from personal_agent.agent_runtime import ToolError
-from personal_agent.current_context import TIMEZONE_CONFIG_KEY
 from personal_agent.quickstart_service import UNATTENDED_APPROVAL_TEXT  # noqa: F401  (documents the refusal text)
 
 import test_preparations as prep_t
@@ -431,7 +431,7 @@ class InjectedText(_Loop):
     def setUp(self):
         super().setUp()
         # The dream notice must use the same owner zone as this fixture's due times.
-        self.store.put(TIMEZONE_CONFIG_KEY, 'Asia/Seoul')
+        ContextObservations(self.store).set_controls({'timezone': 'Asia/Seoul'})
 
     def audits_and_notices(self):
         with self.store.db() as db:
@@ -498,7 +498,7 @@ class DreamStartsOnlyWhenToldAndWanted(prep_t._Case):
 
     def setUp(self):
         super().setUp()
-        self.store.put(TIMEZONE_CONFIG_KEY, 'Asia/Seoul')
+        ContextObservations(self.store).set_controls({'timezone': 'Asia/Seoul'})
 
     suggest = sugg.Offer.suggest
     deliver = sugg.Offer.deliver

@@ -40,8 +40,8 @@ import time
 from datetime import datetime, timedelta, timezone as dt_timezone
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from .context_observations import (CLOCK_SKEW_SECONDS, FRESHNESS_SECONDS, POSITION_KINDS, RETENTION_SECONDS,
-                                   USABLE_ENTRY_LIMIT, ContextObservations)
+from .context_observations import (CLOCK_SKEW_SECONDS, CONFIG_KEY as SETTINGS_KEY, FRESHNESS_SECONDS, POSITION_KINDS,
+                                   RETENTION_SECONDS, USABLE_ENTRY_LIMIT, ContextObservations)
 
 SNAPSHOT_VERSION = 'current-context-v1'
 #: The contract's new-context budget: at most 8 entries / 4096 UTF-8 bytes,
@@ -404,16 +404,15 @@ def zone(name):
         return None
 
 
-#: The owner's calendar time zone setting (relocated from ``calendar_conversation``, #22).
-TIMEZONE_CONFIG_KEY = 'calendar_timezone'
+def owner_zone_name(store):
+    """The zone the owner set in Settings or conversation (``current_context.timezone``), or ''."""
+    return ContextObservations._normalize(store.config(SETTINGS_KEY, None))['timezone'] if store is not None else ''
 
 
 def resolve_local_timezone(store=None, environ=None):
-    """The IANA zone events are drafted in: owner config, then TZ, then the host."""
+    """The IANA zone dates are read in: the owner's setting, then TZ, then the host."""
     environ = os.environ if environ is None else environ
-    candidates = []
-    if store is not None:
-        candidates.append(store.config(TIMEZONE_CONFIG_KEY, None))
+    candidates = [owner_zone_name(store)]
     candidates.append(environ.get('TZ'))
     try:
         real = os.path.realpath('/etc/localtime')
@@ -475,7 +474,7 @@ def written_local_time(written_at, tz, now):
 def host_zone(store=None, environ=None):
     """``(name, tzinfo)`` of the host's local zone, for the turn's clock only (#804).
 
-    ``resolve_local_timezone`` (the owner's calendar
+    ``resolve_local_timezone`` (the owner's
     zone, ``TZ``, then the host's ``/etc/localtime``); a host offset with no
     IANA name is labelled ``host-local``.  A bare UTC that nothing set - no
     owner zone, no ``TZ``, a zero offset: a container's default - is not the
@@ -487,7 +486,7 @@ def host_zone(store=None, environ=None):
     local = datetime.now().astimezone().tzinfo
     if name == 'UTC' and local.utcoffset(None) != timedelta(0):
         return 'host-local', local
-    explicit = environ.get('TZ') or (store.config(TIMEZONE_CONFIG_KEY, None) if store is not None else None)
+    explicit = environ.get('TZ') or owner_zone_name(store)
     if name in ('UTC', 'Etc/UTC') and not explicit:
         raise LookupError('host zone is an unset UTC default')
     return name, ZoneInfo(name)

@@ -4,8 +4,8 @@ import json
 from unittest import mock
 
 from personal_agent import preparations as prep, work_mode
+from personal_agent.context_observations import ContextObservations
 from personal_agent.messages import msg
-from personal_agent.current_context import TIMEZONE_CONFIG_KEY
 import test_self_narrowing_717 as sn
 import test_preparation_suggestions as sugg
 import test_preparations as pt
@@ -174,7 +174,7 @@ class DreamFindings(pt._Case):
     def setUp(self):
         super().setUp()
         # The fixture's dates and waking hours belong to the owner, not the test host.
-        self.store.put(TIMEZONE_CONFIG_KEY, 'Asia/Seoul')
+        ContextObservations(self.store).set_controls({'timezone': 'Asia/Seoul'})
 
     suggest = sugg.Offer.suggest
     deliver = sugg.Offer.deliver

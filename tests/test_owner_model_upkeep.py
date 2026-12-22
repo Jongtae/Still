@@ -18,6 +18,7 @@ import unittest.mock
 
 from personal_agent import owner_model as om
 from personal_agent.agent_runtime import MEMORY_OWNER
+from personal_agent.context_observations import ContextObservations
 from personal_agent.decision import (OUTCOME_DECIDED, BinaryDecision, FixtureDecisionEngine, StructuredDecision,
                                      fixture_confidence)
 from personal_agent.quickstart_service import AgentService
@@ -470,7 +471,7 @@ class Invalidate(Upkeep):
     def test_ended_facts_are_not_read_by_the_models_memory_tools_and_use_the_owner_zone(self):
         from datetime import datetime, timezone
         from personal_agent.memory_service import MemoryService
-        self.store.put('calendar_timezone', 'Asia/Seoul')
+        ContextObservations(self.store).set_controls({'timezone': 'Asia/Seoul'})
         # 2026-10-23 16:00 UTC is already 2026-10-24 in Seoul.
         now = datetime(2026, 10, 23, 16, 0, tzinfo=timezone.utc).timestamp()
         self.saved('profile.schedule.trip', '제주 여행 중', valid_until='2026-10-23')
@@ -742,7 +743,7 @@ class Invalidate(Upkeep):
     def test_settings_marks_ended_in_the_owner_zone(self):
         from datetime import datetime, timezone
         from personal_agent.memory_service import MemoryService
-        self.store.put('calendar_timezone', 'Asia/Seoul')
+        ContextObservations(self.store).set_controls({'timezone': 'Asia/Seoul'})
         now = datetime(2026, 10, 23, 16, 0, tzinfo=timezone.utc).timestamp()
         self.saved('profile.schedule.trip', '제주 여행 중', valid_until='2026-10-23')
         memory = MemoryService(self.store, now=lambda: now, private_read_sink=MemoryService.NO_EGRESS_GUARD)

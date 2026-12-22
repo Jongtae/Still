@@ -668,10 +668,26 @@ class HostZoneFallback(unittest.TestCase):
         self.assertEqual(self.zone({'TZ': 'UTC'})[0], 'UTC')
         self.assertEqual(self.zone({}, real='/var/db/timezone/zoneinfo/Asia/Seoul', offset=9)[0], 'Asia/Seoul')
 
-    def test_the_owners_calendar_zone_wins(self):
-        store = mock.Mock()
-        store.config.return_value = 'Asia/Seoul'
-        self.assertEqual(self.zone({}, store=store)[0], 'Asia/Seoul')
+    def test_the_owners_zone_wins(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            store = QuickStore(Path(tmp) / 's')
+            ContextObservations(store).set_controls({'timezone': 'Asia/Seoul'})
+            self.assertEqual(self.zone({}, store=store)[0], 'Asia/Seoul')
+
+
+class OwnerZoneIsRead(unittest.TestCase):
+    """#2139: the zone the owner set in Settings or conversation is the one dates are read in."""
+
+    def test_the_owners_day_follows_the_zone_the_owner_set_not_the_hosts(self):
+        from personal_agent.current_context import owner_today, resolve_local_timezone
+        with tempfile.TemporaryDirectory() as tmp:
+            store = QuickStore(Path(tmp) / 's')
+            ContextObservations(store).set_controls({'timezone': 'America/New_York'})
+            with mock.patch('os.path.realpath', return_value='/usr/share/zoneinfo/Asia/Seoul'):
+                self.assertEqual(resolve_local_timezone(store, {}), 'America/New_York')
+                # 2026-12-22 15:00 in New York is already 12-23 in Seoul.
+                at = datetime(2026, 12, 22, 15, 0, tzinfo=ZoneInfo('America/New_York')).timestamp()
+                self.assertEqual(owner_today(store, now=at), '2026-12-22')
 
     def test_an_unknown_zone_leaves_no_local_time_in_the_snapshot(self):
         with tempfile.TemporaryDirectory() as tmp:

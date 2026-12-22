@@ -29,6 +29,7 @@ import unittest
 from pathlib import Path
 
 from personal_agent import owner_model as om
+from personal_agent.context_observations import ContextObservations
 from personal_agent.agent_runtime import API_TOOL_GUIDANCE, DEFINITIONS, model_facing_text
 from personal_agent.conversation_handoff import MEMORY_REQUEST_PROPOSITION
 from personal_agent.decision import OUTCOME_DECIDED, BinaryDecision, FixtureDecisionEngine, fixture_confidence
@@ -364,7 +365,7 @@ class ProfileSupplyToEveryReader(_OwnerSurface):
     def test_recalled_words_are_audited_and_dated_in_the_owner_zone(self):
         from datetime import datetime, timezone
         from personal_agent import information_use
-        self.store.put('calendar_timezone', 'Asia/Seoul')
+        ContextObservations(self.store).set_controls({'timezone': 'Asia/Seoul'})
         self.said('마트 장바구니는 동네 마트 앱으로', '마트 앱 쿠폰도 챙겨')
         sent = datetime(2026, 10, 1, 16, 30, tzinfo=timezone.utc).timestamp()  # 2026-10-02 01:30 in Seoul
         with self.store.db() as db:
@@ -391,7 +392,7 @@ class ProfileSupplyToEveryReader(_OwnerSurface):
     def test_a_queued_web_message_is_dated_by_its_receipt(self):
         """Codex review on #227: without ``source_at``, the Work's receipt, not when the transcript row was written."""
         from datetime import datetime, timezone
-        self.store.put('calendar_timezone', 'Asia/Seoul')
+        ContextObservations(self.store).set_controls({'timezone': 'Asia/Seoul'})
         self.said('마트 장바구니는 동네 마트 앱으로')
         received = datetime(2026, 10, 1, 14, 50, tzinfo=timezone.utc).timestamp()  # 23:50 in Seoul
         with self.store.db() as db:
