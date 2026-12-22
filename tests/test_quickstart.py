@@ -110,13 +110,6 @@ class QuickstartTests(unittest.TestCase):
         created=time.time()-4
         with self.store.db() as db:
             db.execute("UPDATE jobs SET created=? WHERE id=?", (created, job_id))
-            db.execute("UPDATE telegram_task_cards SET created=? WHERE job_id=?", (created, job_id))
-
-    def old_card(self, job_id, message_id=77):
-        """A task card sent before #958; nothing sends one now, but its edits keep working."""
-        self.store.save_task_card(job_id, 42, message_id, 'queued')
-        return self.store.task_card(job_id)
-
     def test_claim_session_restart_and_redaction(self):
         self.store.claim(self.store.bootstrap.read_text(),'a-long-test-password')
         self.assertFalse(self.store.bootstrap.exists())
@@ -744,7 +737,7 @@ finally:
         self.assertIsNone(self.store.config('telegram')['user_id'])
         self.assertEqual(self.store.jobs(),[])
 
-    def test_queued_natural_language_work_gets_no_task_card(self):
+    def test_queued_natural_language_work_runs_without_a_status_message(self):
         # #958: the queued acknowledgement card and its buttons are gone.
         generation=self.pair()
         self.service.run_one();self.service.deliver_one()
@@ -754,40 +747,8 @@ finally:
         self.service.acknowledge_long_work(now=time.time()+10)
         job=self.store.jobs()[0]
         self.assertEqual(job['status'],'queued')
-        self.assertIsNone(self.store.task_card(job['id']))
         self.assertFalse(any(c[0].endswith(('/sendMessage','/editMessageText')) for c in self.calls[baseline:]))
-        self.assertTrue(self.service.run_one(),'no cancel grace window holds a Work without a card')
-
-    def test_an_old_task_card_s_cancel_button_still_cancels_queued_work_once(self):
-        generation=self.pair()
-        self.service.run_one();self.service.deliver_one()
-        request={'update_id':11,'message':{'from':{'id':42},'chat':{'id':42,'type':'private'},'text':'내일 회의 준비를 정리해 줘'}}
-        self.service.ingest_update(request,generation)
-        job=self.store.jobs()[0]
-        card=self.old_card(job['id'])
-        callback_message={'chat':{'id':42,'type':'private'},'message_id':card['message_id']}
-        self.service.ingest_callback({'id':'cancel-1','from':{'id':42},'message':callback_message,'data':f"p7c:{job['id']}"},generation)
-        self.service.ingest_callback({'id':'cancel-2','from':{'id':42},'message':callback_message,'data':f"p7c:{job['id']}"},generation)
-        self.assertEqual(self.store.jobs()[0]['status'],'cancelled')
-        self.assertFalse(self.service.run_one())
-        edits=[c for c in self.calls if c[0].endswith('/editMessageText')]
-        self.assertEqual(len(edits),1)
-        self.assertIn('취소됨',edits[0][1]['text'])
-
-    def test_task_callbacks_require_owner_and_cannot_cancel_running_work(self):
-        generation=self.pair()
-        self.service.run_one();self.service.deliver_one()
-        self.service.ingest_update({'update_id':11,'message':{'from':{'id':42},'chat':{'id':42,'type':'private'},'text':'작업 시작해 줘'}},generation)
-        job=self.store.jobs()[0]
-        card=self.old_card(job['id'])
-        callback={'id':'foreign','from':{'id':99},'message':{'chat':{'id':99,'type':'private'},'message_id':999},'data':f"p7c:{job['id']}"}
-        self.service.ingest_callback(callback,generation)
-        self.assertEqual(self.store.jobs()[0]['status'],'queued')
-        self.make_due(job['id'])
-        self.service.run_one()
-        self.assertIsNone(self.store.task_card(job['id']))
-        self.service.ingest_callback({'id':'late','from':{'id':42},'message':{'chat':{'id':42,'type':'private'},'message_id':card['message_id']},'data':f"p7c:{job['id']}"},generation)
-        self.assertIn(self.store.jobs()[0]['status'],('succeeded','failed'))
+        self.assertTrue(self.service.run_one(),'queued Work is immediately eligible')
 
     def test_a_document_request_on_an_external_model_reads_without_an_approval_prompt(self):
         # #820: the external model reads the granted folder; no document-sharing prompt is sent.
@@ -853,7 +814,6 @@ finally:
         self.assertEqual(self.store.job(job['id'])['status'],'queued')
         self.assertEqual(self.store.context_attachment(job['id'])['event_ids'],[item['id']])
         # #958: the choice is confirmed on its own message; no task card follows.
-        self.assertIsNone(self.store.task_card(job['id']))
         self.assertFalse(any(c[0].endswith('/sendMessage') and c[1].get('text','').startswith('요청을 받았어요.') for c in self.calls))
 
     def test_a_malformed_context_command_is_an_ordinary_turn_and_intake_goes_on_2137(self):
@@ -907,27 +867,6 @@ finally:
         # #1014: no host context-source block; the shared item stays in the Work's context record.
         self.assertNotIn('컨텍스트:',self.store.job(job['id'])['response'])
 
-    def test_an_old_task_card_s_progress_button_returns_safe_owner_bound_evidence(self):
-        generation=self.pair()
-        self.service.run_one();self.service.deliver_one()
-        self.service.ingest_update({'update_id':11,'message':{'from':{'id':42},'chat':{'id':42,'type':'private'},'text':'private request secret'}},generation)
-        job=self.store.jobs()[0]
-        card=self.old_card(job['id'])
-        self.service.ingest_callback({'id':'foreign-progress','from':{'id':99},'message':{'chat':{'id':99,'type':'private'},'message_id':card['message_id']},'data':f"p7v:{job['id']}"},generation)
-        self.assertFalse(any(c[0].endswith(('/sendMessage','/answerCallbackQuery')) and c[1].get('text','').startswith('작업 상태:') for c in self.calls))
-        self.service.ingest_callback({'id':'progress','from':{'id':42},'message':{'chat':{'id':42,'type':'private'},'message_id':card['message_id']},'data':f"p7v:{job['id']}"},generation)
-        # #581: progress is the tap's own alert, not a new chat bubble.
-        self.assertFalse(any(c[0].endswith('/sendMessage') and c[1].get('text','').startswith('작업 상태:') for c in self.calls))
-        progress=[c for c in self.calls if c[0].endswith('/answerCallbackQuery') and c[1].get('text','').startswith('작업 상태:')][-1]
-        self.assertTrue(progress[1]['show_alert'])
-        self.assertIn('대기 중',progress[1]['text'])
-        self.assertNotIn('private request',progress[1]['text'])
-        self.assertNotIn(job['id'],progress[1]['text'])
-        self.make_due(job['id'])
-        self.service.run_one()
-        self.assertIsNone(self.store.task_card(job['id']), 'running Work uses native presence without a task-card bubble')
-        self.assertTrue(any(c[0].endswith('/deleteMessage') for c in self.calls))
-
     def test_telegram_normal_request_has_one_terminal_answer_without_generic_completion(self):
         generation=self.pair()
         self.service.run_one();self.service.deliver_one()
@@ -939,7 +878,6 @@ finally:
         outbound=[call[1]['text'] for call in self.calls[baseline:] if call[0].endswith('/sendMessage')]
         # One bubble: the answer.  No received/running/completed card (#510).
         self.assertEqual(outbound,['Ollama response'])
-        self.assertIsNone(self.store.task_card(job['id']))
         self.assertFalse(self.service.deliver_notification())
         self.assertEqual(self.store.job(job['id'])['delivery'],'sent')
 
@@ -971,24 +909,6 @@ finally:
         self.assertFalse(self.service.deliver_notification())
         self.assertEqual(self.store.job(job['id'])['delivery'],'sent')
 
-    def test_an_old_task_card_s_progress_truthfully_explains_restart_and_uncertain_delivery(self):
-        generation=self.pair()
-        self.service.run_one();self.service.deliver_one()
-        self.service.ingest_update({'update_id':11,'message':{'from':{'id':42},'chat':{'id':42,'type':'private'},'text':'private recovery request'}},generation)
-        job=self.store.jobs()[0]
-        card=self.old_card(job['id'])
-        with self.store.db() as db:
-            db.execute("UPDATE jobs SET status='running',delivery='sending' WHERE id=?",(job['id'],))
-        self.store.recover()
-        self.service.ingest_callback({'id':'recovery-progress','from':{'id':42},'message':{'chat':{'id':42,'type':'private'},'message_id':card['message_id']},'data':f"p7v:{job['id']}"},generation)
-        progress=[c for c in self.calls if c[0].endswith('/answerCallbackQuery') and c[1].get('text','').startswith('작업 상태:')][-1][1]['text']
-        self.assertIn('중단됨',progress)
-        self.assertIn('자동으로 다시 실행하지 않았어요.',progress)
-        self.assertIn('전달 여부를 확인할 수 없어요.',progress)
-        self.assertIn('자동으로 다시 보내지 않았어요.',progress)
-        self.assertNotIn('private recovery request',progress)
-        self.assertNotIn(job['id'],progress)
-
     def test_terminal_notifications_survive_restart_without_ambiguous_retry(self):
         generation=self.pair()
         self.service.run_one();self.service.deliver_one()
@@ -1016,7 +936,6 @@ finally:
 
     def test_runtime_settings_omit_historical_acceptance_projections(self):
         settings=self.service.settings()
-        self.assertNotIn('telegram_task_card_acceptance',settings)
         self.assertNotIn('telegram_first_work_acceptance',settings)
         self.assertNotIn('delivery',settings)
 

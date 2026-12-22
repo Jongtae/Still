@@ -91,7 +91,6 @@ class LocalFolderAuthority:
         with service.store.db() as db:
             service._record_connection_wait(db,job,guidance)
             db.execute('INSERT INTO tool_events(job_id,tool,status,detail,created) VALUES (?,?,?,?,?)',(job['id'],'local_authority','requested',json.dumps({'authority':LOCAL_AUTHORITY_KIND[key],'scopes':list(LOCAL_AUTHORITY_SCOPES[key])}),time.time()))
-        service.update_task_card(job,'awaiting_connection')
         return True
 
     def _local_handoff_owner(self, row):
@@ -283,5 +282,4 @@ class LocalFolderAuthority:
     def _abandon_local_work(self, work_id, reason):
         service=self.service
         changed=service._fail_waiting_work(work_id,local_refusal_text(reason))
-        if changed:service.update_task_card(service.store.job(work_id),'failed')
         return changed

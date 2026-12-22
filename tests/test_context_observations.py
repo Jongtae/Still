@@ -522,7 +522,7 @@ class CT08NoModelOrWorkTests(ContextInputCase):
         self.assertEqual(1, len(self.rows()))
         self.assertEqual(20, self.rows()[0]['source_revision'])
 
-    def test_poll_requests_edited_messages_and_text_callback_stop_still_work(self):
+    def test_poll_requests_edited_messages_and_handles_text_callbacks_and_reactions(self):
         self.enable()
         updates = [
             {'update_id': 1, 'message': {'message_id': 1, 'date': int(self.now), 'from': {'id': CHAT},
@@ -531,7 +531,9 @@ class CT08NoModelOrWorkTests(ContextInputCase):
                                          'chat': {'id': CHAT, 'type': 'private'}, 'text': '안녕'}},
             {'update_id': 3, 'callback_query': {'id': 'cb', 'from': {'id': CHAT}, 'data': 'noop',
                                                 'message': {'message_id': 9, 'chat': {'id': CHAT, 'type': 'private'}}}},
-            {'update_id': 4, 'stopped_message_generation': {'chat': {'id': CHAT, 'type': 'private'}, 'draft_id': 1}},
+            {'update_id': 4, 'message_reaction': {'chat': {'id': CHAT, 'type': 'private'},
+                                                  'user': {'id': CHAT}, 'message_id': 9,
+                                                  'old_reaction': [], 'new_reaction': []}},
         ]
         polled = []
 
@@ -545,7 +547,7 @@ class CT08NoModelOrWorkTests(ContextInputCase):
         self.service.telegram_transport = transport
         self.service.poll_telegram()
         self.assertIn('edited_message', polled[0]['allowed_updates'])
-        self.assertIn('stopped_message_generation', polled[0]['allowed_updates'])
+        self.assertIn('message_reaction', polled[0]['allowed_updates'])
         self.assertEqual(5, self.cursor())
         self.assertEqual(['안녕'], [job['message'] for job in self.jobs()])
         self.assertEqual(['place_reference'], [row['source_kind'] for row in self.rows()])

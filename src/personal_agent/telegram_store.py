@@ -1,11 +1,8 @@
 """Telegram's own tables behind one surface-owned store interface (#21 slice 3).
 
-The Telegram surface (``telegram_surface``) keeps five tables in the owner's
-one SQLite file (``QuickStore.path``): ``telegram_task_cards``,
-``telegram_photo_attachments``, ``telegram_photo_albums``,
-``telegram_notifications`` and ``telegram_context_choices``.  This module is the
-interface to them: photo handles, context-choice buttons, task cards,
-notifications and photo albums.
+The Telegram surface uses four tables in the owner's SQLite file
+(``QuickStore.path``): ``telegram_photo_attachments``, ``telegram_photo_albums``,
+``telegram_notifications`` and ``telegram_context_choices``.
 
 There is no schema or data migration.  The tables, their triggers and their
 ``CREATE TABLE`` statements stay where they were (``QuickStore``'s bootstrap
@@ -29,12 +26,6 @@ import json
 import secrets
 import time
 import uuid
-
-from . import work_status as ws
-
-#: The tables this interface owns, in the owner's one SQLite file.
-TABLES = ('telegram_task_cards', 'telegram_photo_attachments', 'telegram_photo_albums',
-          'telegram_notifications', 'telegram_context_choices')
 
 
 class TelegramStore:
@@ -150,35 +141,6 @@ class TelegramStore:
         with store.db() as db:
             return [dict(row) for row in db.execute('SELECT kind,state,created FROM telegram_notifications WHERE job_id=? ORDER BY created',(job_id,))]
 
-    def task_card(self, job_id):
-        store=self.store
-        with store.db() as db:
-            row=db.execute('SELECT * FROM telegram_task_cards WHERE job_id=?',(job_id,)).fetchone()
-            return dict(row) if row else None
-
-    def save_task_card(self, job_id, chat_id, message_id, state):
-        store=self.store
-        with store.db() as db:
-            store.require_read_checkpoint_writer(db,terminal=ws.is_terminal(state))
-            db.execute('INSERT INTO telegram_task_cards VALUES (?,?,?,?,?) ON CONFLICT(job_id) DO UPDATE SET chat_id=excluded.chat_id,message_id=excluded.message_id,state=excluded.state,created=CASE WHEN telegram_task_cards.message_id=-1 THEN excluded.created ELSE telegram_task_cards.created END',
-                       (job_id,chat_id,message_id,state,time.time()))
-
-    def mark_task_card_deleting(self, job_id, message_id):
-        """Persist deletion intent before the Telegram side effect can race restart."""
-        store=self.store
-        with store.db() as db:
-            store.require_read_checkpoint_writer(db)
-            return db.execute("UPDATE telegram_task_cards SET state='deleting' WHERE job_id=? AND message_id=?",
-                              (job_id,message_id)).rowcount == 1
-
-    def delete_task_card(self, job_id, message_id):
-        """Forget only the Telegram card whose deletion was confirmed."""
-        store=self.store
-        with store.db() as db:
-            store.require_read_checkpoint_writer(db)
-            return db.execute('DELETE FROM telegram_task_cards WHERE job_id=? AND message_id=?',
-                              (job_id,message_id)).rowcount == 1
-
     def notification_of(self, job_id, kind):
         """The one notification of ``kind`` on ``job_id`` (``UNIQUE(job_id, kind)``), or None."""
         store=self.store
@@ -279,17 +241,6 @@ class TelegramStore:
                     store.record_delivered_notice(db,notification_id,said,channel)
 
     # -- statements the Telegram surface runs, some inside its own transaction (``db``) --
-
-    @staticmethod
-    def card_row(db, job_id):
-        """The task card row of ``job_id`` in the caller's transaction, or None."""
-        return db.execute('SELECT * FROM telegram_task_cards WHERE job_id=?',(job_id,)).fetchone()
-
-    @staticmethod
-    def confirm_unknown_card(db, job_id, message_id):
-        """Bind a card whose send outcome was unknown (``message_id=-2``) to the message the owner tapped."""
-        db.execute("UPDATE telegram_task_cards SET message_id=?,state='queued',created=? WHERE job_id=? AND message_id=-2",
-                   (message_id,time.time(),job_id))
 
     def mark_login_reopened(self, notification_id):
         """Only while still the expired prompt: the work loop may already have re-armed it.  Returns whether it was marked."""
@@ -416,15 +367,9 @@ class TelegramStore:
         db.execute("UPDATE telegram_notifications SET state='budget_continue_answered' WHERE job_id=? AND kind='budget_continue' AND fingerprint=?",(work_id,nonce))
 
     @staticmethod
-    def running_without_task_cards(db, prefixes):
+    def running_awaiting_recovery_reply(db, prefixes):
         """Running surface Works awaiting a recovery reply, before store recovery."""
         return [row['id'] for row in db.execute(
             "SELECT j.id FROM jobs j WHERE j.status='running' AND ("+(' OR '.join(['substr(j.channel,1,?)=?']*len(prefixes)) or '0')
-            +") AND j.delivery='none' "
-            "AND NOT EXISTS (SELECT 1 FROM telegram_task_cards c WHERE c.job_id=j.id AND c.state!='deleting')",
+            +") AND j.delivery='none'",
             [value for prefix in prefixes for value in (len(prefix),prefix)])]
-
-    @staticmethod
-    def delete_interrupted_task_cards(db):
-        """Clear confirmed deletion intents in the post-recovery transaction."""
-        db.execute("DELETE FROM telegram_task_cards WHERE state='deleting' AND job_id IN (SELECT id FROM jobs WHERE status='interrupted')")

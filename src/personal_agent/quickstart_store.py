@@ -1392,13 +1392,6 @@ class QuickStore:
                            f"AND id NOT IN ({FORGOTTEN_MESSAGE_IDS}) ORDER BY id LIMIT 1",(job_id,PREVIEW_PROJECTION)).fetchone()
         return row['content'] if row else ''
 
-    def interim_count(self, job_id):
-        """#518: how many messages this Work sent the owner while it ran (plan preview, interim messages)."""
-        with self.db() as db:
-            return db.execute(f"SELECT COUNT(*) AS n FROM messages WHERE job_id=? AND role='assistant' "
-                              f"AND delivery_projection IN ({','.join('?' * len(INTERIM_PROJECTIONS))})",
-                              (job_id, *INTERIM_PROJECTIONS)).fetchone()['n']
-
     def sent_updates(self, job_id):
         """#466: the interim messages this Work sent the owner so far, oldest first (forgotten ones left out)."""
         with self.db() as db:
@@ -2982,18 +2975,6 @@ class QuickStore:
                                'partial':'일부 자료를 읽지 못함',
                                'failed':'완료되지 않은 단계 있음'}
 
-    def task_card(self, job_id):
-        return self.telegram.task_card(job_id)
-
-    def save_task_card(self, job_id, chat_id, message_id, state):
-        return self.telegram.save_task_card(job_id, chat_id, message_id, state)
-
-    def mark_task_card_deleting(self, job_id, message_id):
-        return self.telegram.mark_task_card_deleting(job_id, message_id)
-
-    def delete_task_card(self, job_id, message_id):
-        return self.telegram.delete_task_card(job_id, message_id)
-
     def notification_of(self, job_id, kind):
         return self.telegram.notification_of(job_id, kind)
 
@@ -3411,7 +3392,7 @@ class QuickStore:
 
         Running Works become ``interrupted`` and their ledgers are fenced (a bridge from
         before the restart can no longer spend or take steers); running Works on a surface
-        in ``reply_prefixes`` with no task card get their one interrupted reply queued in
+        in ``reply_prefixes`` with no delivery get their one interrupted reply queued in
         the same commit, so a stop inside recovery leaves both or neither.  Returns those
         Work ids. Eligible checkpoints and dispatch receipts can queue remaining work.
         """
@@ -3422,7 +3403,7 @@ class QuickStore:
             running=[row['id'] for row in db.execute("SELECT id FROM jobs WHERE status='running'")]
             # #1601: a replay belongs to the night runner that queued it, which a restart ends.
             db.execute(f"UPDATE jobs SET status='cancelled',delivery='none' WHERE status='queued' AND channel=?",(REPLAY_CHANNEL,))
-            replies=self.telegram.running_without_task_cards(db,tuple(reply_prefixes))
+            replies=self.telegram.running_awaiting_recovery_reply(db,tuple(reply_prefixes))
             resumes=[]
             if can_resume_checkpoint is not None:
                 for row in db.execute("SELECT c.job_id,c.resume_count FROM work_read_checkpoints c "
@@ -3474,8 +3455,6 @@ class QuickStore:
             uncertain=db.execute("UPDATE jobs SET delivery='unknown' WHERE delivery='sending'").rowcount
             notifications=db.execute("UPDATE telegram_notifications SET state='unknown' WHERE state='sending'").rowcount
             db.execute("UPDATE imessage_sends SET state='unknown',settled=? WHERE state='sending'", (time.time(),))
-            db.execute("UPDATE telegram_task_cards SET message_id=-2,state='unknown',created=? WHERE message_id=-1",(time.time(),))
-            self.telegram.delete_interrupted_task_cards(db)
             for work_id in replies:
                 db.execute("UPDATE jobs SET delivery='pending' WHERE id=? AND status='interrupted' AND delivery='none'",(work_id,))
             # #90: what this restart cut off, apart from older interrupted rows still in the history.

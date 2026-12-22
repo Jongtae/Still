@@ -60,7 +60,6 @@ from .quickstart_service import (
     RETRY_REFUSED_RAN_CURRENT,
     STEER_JUDGMENT_WAIT_SECONDS,
     STEER_NOT_APPLIED,
-    TELEGRAM_CARD_GRACE_SECONDS,
     TELEGRAM_WORK_PHOTO_BYTES_LIMIT,
     TELEGRAM_WORK_PHOTO_LIMIT,
     UNKNOWN_EFFECT_RAN_CURRENT_NOTICE,
@@ -285,7 +284,6 @@ class WorkExecutor:
                         if not revoke and service.fold_delivered_steer(job):return True
                         service.current_work_id=job['id']
                         service.record_stage(job['id'],'queue_wait',job.get('created') or run.claimed_at)
-                        service.update_task_card(job,'running')
                         if revoke:
                             run.system_response=True
                             try:
@@ -484,8 +482,6 @@ class WorkExecutor:
                         cause=msg('quickstart_service.forgotten_request')
                         db.execute("UPDATE jobs SET status='cancelled',error='forgotten',owner_cause=? WHERE id=?",(cause,job['id']))
                         return True
-                    card=service.store.telegram.card_row(db,job['id'])
-                    runnable=not (card and (card['message_id']==-1 or card['created']>time.time()-TELEGRAM_CARD_GRACE_SECONDS))
                 if not runnable:
                     if owner:waiting.add(conversation)
                     continue
@@ -801,7 +797,6 @@ class WorkExecutor:
             guidance=run.reply_notice+guidance
             with service.store.db() as db:
                 service._record_connection_wait(db,job,guidance)
-            service.update_task_card(job,'awaiting_connection')
             return True
         return PROCEED
 
@@ -1729,7 +1724,7 @@ class WorkExecutor:
                 served.connector_input_digest=service.connector_input_digest
                 served.native_search_observed=lambda step,work_id=job['id'],engine=run.subscription['id']:\
                     service.record_cli_native_intake(work_id,engine,step)
-                # #718: the CLI's own search items update the draft while this attempt runs.
+                # #718: the CLI's own search items update live Work status.
                 served.progress=lambda step,work_id=job['id']:service._observe_cli_step(work_id,step)
                 # #701: the browser tools run here, in this service, for exactly
                 # this turn; the bridge only relays them.
@@ -2625,7 +2620,7 @@ class WorkExecutor:
             except LedgerSuperseded:return False
 
     def _after_work_fenced(self, run):
-        """After the run: the task card, browser login offer, photo cleanup and owner-decision notifications."""
+        """After the run, offer browser sign-in, clean up photos and queue owner-decision notifications."""
         service=self.service
         job=run.job
         if is_replay(job):return True   # #1601: nothing follows a replay
@@ -2635,7 +2630,6 @@ class WorkExecutor:
                 if callable(forget):forget(job['id'])
             except Exception:
                 pass   # Browser settings cleanup must not fail the Work's finish.
-        service.update_task_card(job,run.outcome)
         # #709: a login page during this run: show the window now that the
         # run released the profile, and ask the owner to log in.  #752: only
         # when the Work did not succeed; a reached goal did not need it.  #978: a sign-in
@@ -2681,8 +2675,7 @@ class WorkExecutor:
         """Recover at most 50 recent terminal queueing tails, once per minute.
 
         Only terminal commits enrolled by _record_after_work qualify (seven
-        days maximum), with at most three attempts per marker. No task-card
-        edit, projection mutation or fresh suggestion selection is replayed.
+        days maximum), with at most three attempts per marker.
         Budget generation needs the lost orchestration; queue only a current
         durable offer, or release its pending hold and photos.
         """

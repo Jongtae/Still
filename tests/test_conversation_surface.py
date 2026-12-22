@@ -2,7 +2,7 @@
 
 ``TelegramSurface`` is the first ``ConversationSurface``.  These tests pin the
 boundary's shape and that core Presence follows the surface's declared
-``SurfaceCapabilities`` (reactions, typing, live drafts), not the surface's
+``SurfaceCapabilities`` (reactions, typing), not the surface's
 name: a capability switched off on the surface removes exactly that part of the
 presence, and the terminal reply is delivered either way.  Evidence class:
 automated synthetic/fixture only - a fake Bot API transport records each call;
@@ -22,8 +22,7 @@ from personal_agent.telegram_surface import TelegramSurface
 
 CHAT = 4242
 GENERATION = 'g1'
-PRESENCE_METHODS = ('setMessageReaction', 'sendChatAction', 'sendMessageDraft', 'sendRichMessageDraft')
-DRAFT_METHODS = ('sendMessageDraft', 'sendRichMessageDraft')
+PRESENCE_METHODS = ('setMessageReaction', 'sendChatAction')
 
 
 class SurfaceCase(unittest.TestCase):
@@ -125,40 +124,23 @@ class BoundaryShape(SurfaceCase):
 
 
 class CapabilitiesDrivePresence(SurfaceCase):
-    def test_all_declared_shows_reaction_draft_and_typing(self):
-        with self.with_capabilities(reactions=True, typing=True, live_drafts=True, buttons=True, native_stop=True):
-            job = self.turn('오늘 저녁은 뭐해 먹을까?', waits=(2, 6))
-        self.assertEqual(job['delivery'], 'sent')
-        self.assertIn('setMessageReaction', self.methods())
-        self.assertIn('sendChatAction', self.methods())
-        self.assertTrue(any(method in DRAFT_METHODS for method in self.methods()))
-
     def test_without_reactions_no_reaction_is_set_and_the_reply_still_arrives(self):
-        with self.with_capabilities(typing=True, live_drafts=True, buttons=True, native_stop=True):
+        with self.with_capabilities(typing=True, buttons=True):
             job = self.turn('오늘 저녁은 뭐해 먹을까?', waits=(2, 6))
         self.assertEqual(job['delivery'], 'sent')
         self.assertNotIn('setMessageReaction', self.methods())
         self.assertIn('sendChatAction', self.methods())
-        self.assertTrue(any(method in DRAFT_METHODS for method in self.methods()))
         self.assertEqual(self.methods().count('sendMessage'), 1)
-
-    def test_without_live_drafts_the_wait_is_typing_only(self):
-        with self.with_capabilities(reactions=True, typing=True, buttons=True, native_stop=True):
-            job = self.turn('긴 요청', waits=(6, 9))
-        self.assertEqual(job['delivery'], 'sent')
-        self.assertFalse(any(method in DRAFT_METHODS for method in self.methods()))
-        self.assertIn('sendChatAction', self.methods())
 
     def test_telegram_waits_with_typing_only_so_the_owner_can_send_meanwhile(self):
         # #1593 (owner, 2026-12-07): a bot draft holds the owner's own sends in Telegram clients, so a
         # long Work on Telegram itself shows typing and never a draft.
         job = self.turn('긴 요청', waits=(2, 6, 9, 30))
         self.assertEqual(job['delivery'], 'sent')
-        self.assertFalse(any(method in DRAFT_METHODS for method in self.methods()))
         self.assertGreaterEqual(self.methods().count('sendChatAction'), 2)
 
-    def test_without_typing_or_drafts_nothing_but_the_reply_is_sent_while_waiting(self):
-        with self.with_capabilities(reactions=True, buttons=True, native_stop=True):
+    def test_without_typing_no_wait_indicator_is_sent(self):
+        with self.with_capabilities(reactions=True, buttons=True):
             job = self.turn('긴 요청', waits=(2, 6, 9))
         self.assertEqual(job['delivery'], 'sent')
         self.assertEqual([method for method in self.methods() if method in PRESENCE_METHODS and method != 'setMessageReaction'], [])

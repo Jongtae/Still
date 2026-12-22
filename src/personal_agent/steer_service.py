@@ -278,7 +278,6 @@ class SteerService:
             surface,source=service._presence_anchor(job)
             if job.get('chat_id') and surface is not None and surface.capabilities.reactions:
                 service._presence_call(surface,PRESENCE_REACT,job['chat_id'],source,DONE_REACTION)
-            service.update_task_card(job,'succeeded')
             # The side reply is delivered here at once (#970: the work loop's dispatcher delivers too);
             # each surface claims a pending reply atomically, so the loop's own delivery never sends
             # it twice.  An older pending reply on the same surface goes first.
@@ -321,7 +320,6 @@ class SteerService:
         surface,source=service._presence_anchor(job)
         if job.get('chat_id') and surface is not None and surface.capabilities.reactions:
             service._presence_call(surface,PRESENCE_REACT,job['chat_id'],source,DONE_REACTION)
-        service.update_task_card(job,'succeeded')
         return True
 
     def _steer_events(self, work_id):

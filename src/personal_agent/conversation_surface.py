@@ -13,9 +13,8 @@ Still-owned boundary instead of against ``TelegramSurface``:
 * **delivery** - ``deliver_reply`` sends the terminal reply, ``queue_notification``
   / ``deliver_notification`` the queued notices and approval prompts, and
   ``deliver_conversation_notice`` one conversation notice;
-* **presence** - ``source_message``, ``present`` and ``show_draft`` carry the
-  best-effort presence the core decides on (reactions, typing, the draft);
-* **owner acts** - approvals, declines, reactions and Stop are settled through
+* **presence** - ``source_message`` and ``present`` carry best-effort reactions and typing;
+* **owner acts** - approvals, declines and reactions are settled through
   the existing OWNER-ACT-01 judgment (``owner_acts``, #172); a surface only
   reports the act and the message it names.
 
@@ -35,7 +34,7 @@ from dataclasses import dataclass
 from .refusal_resolutions import INPUT_NOTICE_KIND, input_notice_current, input_notice_text
 
 
-#: Presence actions ``ConversationSurface.present`` carries (the draft has its own ``show_draft``).
+#: Presence actions ``ConversationSurface.present`` carries.
 PRESENCE_REACT = 'react'
 PRESENCE_TYPING = 'typing'
 
@@ -44,14 +43,10 @@ PRESENCE_TYPING = 'typing'
 class SurfaceCapabilities:
     """The optional presentation one surface supports; all off by default.
 
-    * ``reactions`` - an emoji reaction on the owner's message (received,
-      progress and closing reactions, #581/#835/#858);
+    * ``reactions`` - an emoji reaction on the owner's message (receipt and outcome, #581/#835/#858);
     * ``typing`` - a refreshed typing indicator while the Work runs;
-    * ``live_drafts`` - an editable draft of the reply in flight (the dots and
-      the observed step, #718/#839);
     * ``buttons`` - tappable controls on a sent message, answered on the
       surface (approve, decline, retry);
-    * ``native_stop`` - the client's own Stop on the draft reaches Still;
     * ``action_approvals`` - the owner may answer an exact one-use action approval
       (a payment or another step Still cannot run on pilot authority) here.  A
       surface without it never settles one: its prompt says to approve at the Mac
@@ -60,11 +55,9 @@ class SurfaceCapabilities:
     """
     reactions: bool = False
     typing: bool = False
-    live_drafts: bool = False
     buttons: bool = False
-    native_stop: bool = False
     action_approvals: bool = False
-    #: A one-line, best-effort wait status independent of editable drafts.
+    #: A one-line, best-effort wait status.
     wait_status: bool = False
 
 
@@ -201,11 +194,6 @@ class ConversationSurface(ABC):
         that it will not show it (a timeout or lost connection is not a
         refusal).  Never raises.
         """
-
-    @abstractmethod
-    def show_draft(self, job, state, text):
-        """Show or refresh the draft of a running Work; True when it was shown."""
-
 
 #: #213: the owner conversation surfaces Still composes, by ``name`` (and so by ``channel_prefix``).
 #: #438: the terminal where the owner started Still.

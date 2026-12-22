@@ -547,16 +547,6 @@ class ParkedRequestSurvivesConversationTests(HandoffTestCase):
     the parked request must then run exactly once as it promised.
     """
 
-    def park_with_card(self, message):
-        """Park a request whose Telegram card already shows the waiting state.
-
-        The card is recorded directly: nothing sends a new card since #958,
-        and what is under test is what happens to a card that already exists.
-        """
-        job_id = self.park(message)
-        self.store.save_task_card(job_id, CHAT, 500 + len(self.sent), 'awaiting_connection')
-        return job_id
-
     def say(self, message, chat_id=CHAT):
         job_id = self.enqueue(message, chat_id=chat_id)
         self.assertTrue(self.service.run_one())
@@ -586,7 +576,7 @@ class ParkedRequestSurvivesConversationTests(HandoffTestCase):
         # Resuming reaches at most a draft; no calendar effect was produced.
 
     def test_ordinary_conversation_and_other_requests_do_not_cancel(self):
-        job_id = self.park_with_card(MAIL_REQUEST)
+        job_id = self.park(MAIL_REQUEST)
         for message in ('/start', '안녕', '오늘 기분이 어때', '메모 목록', CALENDAR_REQUEST):
             with self.subTest(message=message):
                 self.say(message)
@@ -597,7 +587,7 @@ class ParkedRequestSurvivesConversationTests(HandoffTestCase):
     def test_with_the_placeholder_judge_correction_words_keep_the_request(self):
         # FU1-DEC-01 / #521: the placeholder judges nothing, so policy takes
         # its fallback and keeps the promise; no cue list decides instead.
-        job_id = self.park_with_card(MAIL_REQUEST)
+        job_id = self.park(MAIL_REQUEST)
         for message in ('아니 그거 말고 메모 목록 보여줘', '취소해줘', '항공권 취소 규정 알려줘'):
             with self.subTest(message=message):
                 self.say(message)
@@ -606,8 +596,7 @@ class ParkedRequestSurvivesConversationTests(HandoffTestCase):
 
     def test_a_judged_withdrawal_cancels_and_is_announced(self):
         asked = self.judge_withdrawal('아니 그거 말고 메모 목록 보여줘')
-        job_id = self.park_with_card(MAIL_REQUEST)
-        card = self.store.task_card(job_id)
+        job_id = self.park(MAIL_REQUEST)
         before = len(self.sent)
         self.say('아니 그거 말고 메모 목록 보여줘')
         # The judgment saw the utterance and which connector waits, nothing more.
@@ -615,12 +604,6 @@ class ParkedRequestSurvivesConversationTests(HandoffTestCase):
         job = self.store.job(job_id)
         self.assertEqual(job['status'], 'cancelled')
         self.assertEqual(job['error'], SUPERSEDED_WORK_ERROR)
-        # The parked request's own card changes...
-        self.assertEqual(self.store.task_card(job_id)['state'], 'superseded')
-        edits = [body for body in self.sent[before:]
-                 if body.get('message_id') == card['message_id'] and body.get('chat_id') == CHAT]
-        self.assertEqual([body['text'] for body in edits], [SUPERSEDED_WORK_ERROR])
-        # ...and the paired chat is told once, without request content.
         notices = [body for body in self.sent[before:]
                    if body.get('text') == SUPERSEDED_WORK_ERROR and 'message_id' not in body]
         self.assertEqual(len(notices), 1)
@@ -631,12 +614,11 @@ class ParkedRequestSurvivesConversationTests(HandoffTestCase):
         self.assertEqual(self.drain(), 0)
         self.assertEqual(self.searches(), 0)
 
-    def test_an_independent_same_connector_request_keeps_the_old_card_waiting(self):
-        first = self.park_with_card(MAIL_REQUEST)
+    def test_an_independent_same_connector_request_keeps_the_old_work_waiting(self):
+        first = self.park(MAIL_REQUEST)
         before = len(self.sent)
-        second = self.park_with_card('메일에서 계약서 관련 내용 찾아줘')
+        second = self.park('메일에서 계약서 관련 내용 찾아줘')
         self.assertEqual(self.store.job(first)['status'], 'awaiting_connection')
-        self.assertEqual(self.store.task_card(first)['state'], 'awaiting_connection')
         self.assertEqual(self.store.job(second)['status'], 'awaiting_connection')
         notices = [body for body in self.sent[before:]
                    if body.get('text') == SUPERSEDED_WORK_ERROR and 'message_id' not in body]
@@ -671,7 +653,7 @@ class ParkedRequestSurvivesConversationTests(HandoffTestCase):
 
     def test_another_owner_identity_withdrawal_does_not_cancel(self):
         asked = self.judge_withdrawal('아니 됐고 메모 목록 보여줘')
-        job_id = self.park_with_card(MAIL_REQUEST)
+        job_id = self.park(MAIL_REQUEST)
         other = self.store.enqueue('아니 됐고 메모 목록 보여줘', 'wu3-web-correction', channel='web')
         self.assertTrue(self.service.run_one())
         self.assertNotEqual(other, job_id)
@@ -729,9 +711,8 @@ class AbandonedHandoffTests(HandoffTestCase):
         """Releasing the handle removes every exit from awaiting_connection.
 
         Resume, supersession and denial all look the Work up through the resume
-        index, and the task card only draws its cancel button for `queued`, so
-        a released-but-parked Work reported "연결 대기" with nothing the owner
-        could do. C8 requires the failure to stay explicit.
+        index. A released-but-parked Work had no available action, so the
+        failure must stay explicit.
         """
         job_id = self.park()
         self.clock[0] += 901

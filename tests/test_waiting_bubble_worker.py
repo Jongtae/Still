@@ -4,7 +4,6 @@ Evidence class: model-free, fixture transports (the real QuickStore, AgentServic
 a scripted compatible-API model; a recording Telegram transport).  Nothing live is contacted.
 """
 import unittest
-from types import SimpleNamespace
 
 from personal_agent.bounded_execution import live_progress_reader, live_sub_agent_steps
 from personal_agent.conversation_handoff import AUTHORITY_OWNER, INTENT_DEVELOPER_MODE, IntentClassifier
@@ -33,7 +32,7 @@ class DraftShowsTheWorker(_Case):
 
         def step(body):
             work = self.work_id()
-            seen.append(self.service._draft_step_text(self.store.job(work), SimpleNamespace(scrubbed=None)))
+            seen.append(self.service._draft_step_text(self.store.job(work), None))
             return {'content': None, 'tool_calls': [call('1', 'list_notes')]}
         self.script = [step, finish('f', '1', summary='끝났어요.')]
         work = self.receive('메모 정리해줘')
@@ -71,7 +70,7 @@ class SubAgentsInTheBubble(_Case):
         work = self.store.enqueue('부산 숙소', 'tg-sub', 'telegram:gen-1', 77)
         self.service.record_turn_worker(work, {'engine': 'claude-code', 'model': 'claude-opus-5-5'})
         on_line = live_progress_reader('claude-code', lambda step: self.service._observe_cli_step(work, step))
-        line = lambda: self.service._draft_step_text(self.store.job(work), SimpleNamespace(scrubbed=None))
+        line = lambda: self.service._draft_step_text(self.store.job(work), None)
         on_line(json.dumps(self.launch('a1', '숙소 후보 찾기'), ensure_ascii=False))
         on_line(json.dumps(self.launch('a2', '교통편 알아보기'), ensure_ascii=False))
         self.assertEqual(line(), 'Claude Code · claude-opus-5-5 › 숙소 후보 찾기, 교통편 알아보기')

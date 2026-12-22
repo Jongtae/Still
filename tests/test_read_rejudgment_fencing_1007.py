@@ -629,7 +629,6 @@ def test_checkpoint_scope_leaves_cte_reads_and_unfenced_autocommit_transaction_f
     ('read_result', 'SELECT excerpt FROM work_read_results', True),
     ('memory', 'SELECT content FROM memories', True),
     ('memory_candidate', 'SELECT content FROM memory_candidates', True),
-    ('card', 'SELECT state FROM telegram_task_cards', True),
     ('notification', 'SELECT state FROM telegram_notifications', True),
     ('decision_audit', "SELECT value FROM config WHERE key='decision_audit'", True),
     ('document_source', "SELECT value FROM config WHERE key='file_workspace_document_jobs'", True),
@@ -666,7 +665,6 @@ def test_explicit_commit_points_refuse_stale_writes_and_admit_current(case, poin
                                                            source_kind='outside'),
             'memory': lambda: store.save_memory('fixture.key', 'observed', work_id=work_id),
             'memory_candidate': lambda: store.save_memory_candidate(work_id, 'fixture.key', 'observed'),
-            'card': lambda: store.save_task_card(work_id, 42, 123, 'partial'),
             'notification': lambda: store.queue_notification(work_id, 42, 'g', 'context_approval_needed'),
             'decision_audit': lambda: service.record_decision({'purpose': 'observed'}),
             'document_source': lambda: service.record_file_workspace_document_job(work_id),
@@ -698,7 +696,7 @@ def test_explicit_commit_points_refuse_stale_writes_and_admit_current(case, poin
     assert rows() != before
 
 
-@pytest.mark.parametrize('point', ['preview', 'update', 'terminal_card', 'card_delete', 'location', 'reaction'])
+@pytest.mark.parametrize('point', ['preview', 'update', 'location', 'reaction'])
 def test_projection_checks_epoch_without_holding_write_lock_during_transport(case, point, monkeypatch):
     service, store, work_id = case.service, case.store, case.id
     store.put('telegram', {'enabled': True, 'generation': 'g', 'user_id': 42})
@@ -714,14 +712,10 @@ def test_projection_checks_epoch_without_holding_write_lock_during_transport(cas
         with store.db() as db:
             db.execute('PRAGMA busy_timeout=0')
             db.execute('BEGIN IMMEDIATE')
-        if point == 'card_delete':
-            assert store.task_card(work_id)['state'] == 'deleting'
         return True
 
     send = mock.Mock(side_effect=transport)
     monkeypatch.setattr(service.telegram, 'send_message', send)
-    monkeypatch.setattr(service.telegram, 'edit_message_text', send)
-    monkeypatch.setattr(service.telegram, 'delete_message', send)
     job, current = case.restart()
     if point == 'preview':
         orch = mock.Mock()
@@ -731,15 +725,6 @@ def test_projection_checks_epoch_without_holding_write_lock_during_transport(cas
         update = service.owner_updater(job)
         assert update is not None
         publish = lambda: update('Current update.')
-    elif point == 'terminal_card':
-        store.save_task_card(work_id, 42, 123, 'queued')
-        run = make_run(case, job, current, 'current')
-        service._finish_work(run)
-        service._settle_work_judgments(run)
-        publish = lambda: service.update_task_card(job, 'succeeded')
-    elif point == 'card_delete':
-        store.save_task_card(work_id, 42, 123, 'queued')
-        publish = lambda: service.update_task_card(job, 'running')
     elif point == 'location':
         publish = lambda: service.request_current_location(work_id, 'Please share your position.')
     else:
@@ -761,11 +746,7 @@ def test_projection_checks_epoch_without_holding_write_lock_during_transport(cas
     with store.read_checkpoint_writer(work_id, current.ledger.epoch):
         publish()
     send.assert_called_once()
-    if point == 'terminal_card':
-        assert store.task_card(work_id)['state'] == 'succeeded'
-    elif point == 'card_delete':
-        assert store.task_card(work_id) is None
-    elif point == 'location':
+    if point == 'location':
         assert store.config(service.LOCATION_KEYBOARD_KEY) == {'chat_id': 42}
     elif point == 'reaction':
         assert state.reaction == emoji

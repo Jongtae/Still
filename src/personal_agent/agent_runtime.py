@@ -1330,7 +1330,7 @@ WORK_TOOL_ATTEMPTS=200
 #: #1418: one turn of a request's allowance is held for the outcome judgment, so the
 #: worker, a plan or a reaction can never leave the last answer unjudged.
 WORK_JUDGMENT_RESERVE=1
-#: #1418: optional start/progress/closing reaction judgments of one request spend their
+#: #1418: optional receipt reaction judgments of one request spend their
 #: own small counter in the same ledger row, never the work turns.
 WORK_PRESENTATION_TURNS=6
 #: #1760: Still's own authority and bookkeeping judgments made while serving a tool call (whether a

@@ -44,8 +44,8 @@ class StandIn(unittest.TestCase):
             self.assertEqual(call(fake.root, 'getUpdates', {'offset': update['update_id'] + 1, 'timeout': 0})['result'], [])
             sent = call(fake.root, 'sendMessage', {'chat_id': 77, 'text': '네, 찾아볼게요.'})['result']
             self.assertIsInstance(sent['message_id'], int)
-            call(fake.root, 'sendMessageDraft', {'chat_id': 77, 'draft_id': 1, 'text': '…'})
-            self.assertEqual([item['text'] for item in fake.chat_since(0)], ['네, 찾아볼게요.'], 'a draft is not a message')
+            call(fake.root, 'sendChatAction', {'chat_id': 77, 'action': 'typing'})
+            self.assertEqual([item['text'] for item in fake.chat_since(0)], ['네, 찾아볼게요.'], 'typing creates no durable message')
 
     def test_another_token_is_refused(self):
         with FakeTelegram(chat_id=77) as fake:

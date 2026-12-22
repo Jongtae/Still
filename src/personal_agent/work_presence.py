@@ -1,4 +1,4 @@
-"""Work presence: acknowledgements, reactions, progress drafts and reply controls, extracted from AgentService (#21, #1646).
+"""Work presence: acknowledgements, reactions, wait status and reply controls, extracted from AgentService (#21, #1646).
 
 AgentService remains the composition root and owns all mutable state. Each
 entry point forwards here; calls within the moved code still go through the
@@ -7,11 +7,10 @@ service so existing callers and method patches retain their behavior.
 
 import time
 
-from .quickstart_service import (CLEAR_REACTION, CLOSING_CANDIDATES, CONTROL_RETRY, DONE_REACTIONS, LOG,
-                                 NO_STEP_LINE, PRESENCE_REACT, PRESENCE_TYPING, RECEIVED_CANDIDATES,
-                                 RECEIVED_REACTION, WAIT_CHAT_ACTION, WAIT_DRAFT, WROTE_REACTION, WaitState, ai_text,
-                                 copy_read_checkpoint_context, draft_frame, draft_step, masked_step, outcome_reaction,
-                                 progress_step, ws)
+from .quickstart_service import (CLEAR_REACTION, CONTROL_RETRY, LOG, NO_STEP_LINE, PRESENCE_REACT,
+                                 PRESENCE_TYPING, RECEIVED_CANDIDATES, RECEIVED_REACTION, WAIT_CHAT_ACTION,
+                                 WaitState, ai_text, copy_read_checkpoint_context, draft_step, masked_step,
+                                 outcome_reaction, progress_step, ws)
 
 
 class WorkPresence:
@@ -26,8 +25,7 @@ class WorkPresence:
         Short Work answers in a single bubble. Running Work and queued owner
         Work get the surface's standard waiting state (`present_waiting_work`,
         #581, #970 D6), never a processing card. The owner
-        withdraws a queued Work in words (`cancel_focused_work`) or with
-        Telegram's native Stop (`ingest_stop`).  Runs on its own thread, so
+        withdraws a queued Work in words (`cancel_focused_work`). Runs on its own thread, so
         a blocking model call cannot suppress it.  Returns the ids of queued
         Work that got its 👀 on this call.
 
@@ -88,8 +86,8 @@ class WorkPresence:
         emoji that fits the message (`ConversationJudgments.turn_reaction`,
         `RECEIVED_CANDIDATES`) and it replaces the 👀; an unavailable or
         unconfident judgment keeps 👀.  At delivery, the outcome truth gate
-        decides whether a closing judgment is allowed; other terminal
-        outcomes clear the reaction, and parked work keeps it.
+        chooses the closing reaction. Other terminal outcomes clear the
+        reaction, and parked Work keeps it.
         `present_waiting_work` usually shows the 👀 first, as soon as the
         Work runs; this call is idempotent with that.
         """
@@ -191,14 +189,9 @@ class WorkPresence:
 
         Called by `deliver_one` under `self.lock` once the Work's outcome is
         decided and its one reply was sent (or its delivery became unknown).
-        The deterministic truth gate (`outcome_reaction`) allows the Judgment AI
-        to choose a closing emoji only for `succeeded` with a delivered,
-        non-blocked reply and nothing left for the owner to approve
-        (``awaiting_owner``: pending memory candidates; a pending approval
-        prompt; a draft awaiting approval in the events). Otherwise the
-        reaction is removed. A non-terminal (parked) Work keeps its reaction.
-        The closing decision is attributed to this Work for the #826
-        information-use audit.
+        The outcome reaction reflects a delivered success with nothing left for
+        the owner to approve. Other terminal outcomes clear the reaction.
+        A parked Work keeps its reaction.
         Best-effort like every presence call: a failure here never changes
         Work or its delivery.
         """
@@ -213,21 +206,6 @@ class WorkPresence:
             emoji=outcome_reaction(job.get('status'),service.store.task_events(job['id']),delivered=delivered,
                                    blocked=blocked,awaiting_owner=awaiting_owner)
             state=service.presence.get(job['id'])
-            if emoji in DONE_REACTIONS:
-                # #858: only when the truth rule already allows a closing emoji,
-                # the Judgment AI chooses which; unavailable keeps 👌 / ✍.
-                # #826: delivery happens outside run_one's Work context, so
-                # attribute this decision audit row to the source Work here.
-                with service.work_decision_scope(job['id'],service.inherited_work_budget(job['id'],presentation=True)):
-                    try:
-                        chosen=service.decision_judge.closing_reaction(job.get('message'),CLOSING_CANDIDATES,
-                                                                  wrote=emoji==WROTE_REACTION)
-                    except Exception as exc:
-                        # A failed optional judgment keeps the truth-gated,
-                        # deterministic completion reaction.
-                        LOG.info('telegram closing reaction judgment skipped: %s',type(exc).__name__)
-                        chosen=None
-                if chosen in CLOSING_CANDIDATES:emoji=chosen
             if state is not None and emoji==state.reaction:
                 emoji=None
         except Exception as exc:  # presentation only
@@ -238,28 +216,10 @@ class WorkPresence:
                 state.reaction=emoji
 
     def present_waiting_work(self, now=None):
-        """Show 👀, `typing…` and a Stop-able draft; /dev adds the worker (#477).
+        """Show the reaction and the surface's supported waiting indicator.
 
-        #212: each part only where the surface declares it (``reactions``,
-        ``typing``, ``live_drafts``, ``wait_status``); a one-line status uses
-        the same lock and observed step redaction, independently of drafts. Without drafts the wait shows `typing…`.
-
-        The surface is chosen from elapsed time only (`PresenceTiming`); no
-        sleep is ever added.  `typing…` is refreshed every
-        `chat_action_refresh` for as long as the Work runs, a draft shown or
-        not (#835).  The draft advances its dots every `dots_refresh`.  The
-        re-check and the send happen under `self.lock`, the lock terminal
-        delivery holds while sending, so a stale `typing…` or draft can never
-        follow the final answer.  That is deliberate: releasing the lock for
-        the call would let a draft land after the answer and show the dots for
-        up to 30 s.  The cost is bounded by TELEGRAM_PRESENCE_TIMEOUT (4 s)
-        per call, and at most one presence call is made per Work per tick: a
-        due draft edit first, a due `typing…` on the next tick (a tick is
-        0.25 s, a draft edit at most one per 1.5 s).
-
-        No explicit draft clear is needed: per the Bot API `sendMessageDraft`
-        docs the draft disappears when the bot sends a message (and after a
-        short time), and the final answer is that message.
+        Typing and one-line wait status share the final-delivery lock so a
+        stale update cannot follow the answer.
         """
         service=self.service
         now=time.time() if now is None else now
@@ -292,36 +252,10 @@ class WorkPresence:
                         if conversation.show_wait_status(job,state,service._draft_step_text(job,state),now):
                             shown.append((job['id'],'wait_status'))
                         continue
-                    surface=timing.wait_surface(now-job['created'],
-                                                draft_available=capabilities.live_drafts and not state.draft_failed)
-                    if surface not in (WAIT_CHAT_ACTION,WAIT_DRAFT):continue
-                    if surface==WAIT_DRAFT:
-                        # #477: approval waits suppress the draft; /dev gates the worker line.
-                        line=service._draft_step_text(job,state)
-                        if line is None:
-                            continue  # a payment/approval step: the approval prompt is the only surface
-                        if state.draft_at is None or now-state.draft_at>=timing.dots_refresh:
-                            text=draft_frame(line,state.dots_frame)
-                            # #978: the same text again only to outlive the draft preview; a re-send
-                            # restarts the client's reveal of the text.  #518: a message the Work sent
-                            # ended the draft; it comes back at once, below that message.
-                            said=service.store.interim_count(job['id'])
-                            if text!=state.draft_text or now-state.draft_at>=timing.draft_keepalive or said!=state.said:
-                                state.said=said
-                                if conversation.show_draft(job,state,text):
-                                    state.draft_at=now
-                                    state.draft_text=None if state.rich_draft_retry else text
-                                    state.dots_frame+=1
-                                    state.shown.add(WAIT_DRAFT)
-                                    shown.append((job['id'],WAIT_DRAFT))
-                                    continue
-                                # Unsupported/rejected draft: fall back to typing for this Work.
-                                state.draft_failed=True
-                    if not capabilities.typing:continue
+                    if not capabilities.typing or timing.wait_surface(now-job['created'])!=WAIT_CHAT_ACTION:continue
                     if state.chat_action_at is None or now-state.chat_action_at>=timing.chat_action_refresh:
                         state.chat_action_at=now
                         if service._presence_call(conversation,PRESENCE_TYPING,job['chat_id']):
-                            state.shown.add(WAIT_CHAT_ACTION)
                             shown.append((job['id'],WAIT_CHAT_ACTION))
         return shown
 
@@ -386,17 +320,14 @@ class WorkPresence:
         """The owner message to anchor this reply to, when it clarifies anything.
 
         A reply that directly follows its request needs no quote.  It is
-        anchored when the turn did not simply succeed (failure/recovery),
-        when a card or draft sat in between, or when the owner has already
-        sent a newer message.
+        anchored for failure, recovery, a retry from a control or a reply
+        after a newer owner message.
         """
         service=self.service
         source=service.telegram_turns.source(job['id'])
         if not isinstance(source,int):return None
-        state=service.presence.get(job['id'])
         retried_from_control=str(job.get('request_key') or '').startswith('tgr:')
-        if (job.get('status')!='succeeded' or retried_from_control or service.store.task_card(job['id'])
-                or (state and WAIT_DRAFT in state.shown)):
+        if job.get('status')!='succeeded' or retried_from_control:
             return source
         with service.store.db() as db:
             newer=db.execute('SELECT 1 FROM jobs WHERE channel=? AND chat_id=? AND created>? AND id!=? LIMIT 1',

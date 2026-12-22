@@ -24,7 +24,6 @@ the text that actually reached the owner.
 """
 import json
 import tempfile
-import time
 import unittest
 from pathlib import Path
 
@@ -50,7 +49,6 @@ class TerminalResultTestCase(unittest.TestCase):
         self.addCleanup(self.temp.cleanup)
         self.store = QuickStore(Path(self.temp.name) / 'data')
         self.sent = []
-        self.cards = []         # every task-card text the owner saw, in order
         self.plan = []          # [(tool, arguments_mapping), ...] consumed in order
         self.text = '완료했습니다.'
         self.turn = 0
@@ -62,9 +60,6 @@ class TerminalResultTestCase(unittest.TestCase):
             if url.endswith('/sendMessage'):
                 self.sent.append(body['text'])
                 return {'ok': True, 'result': {'message_id': len(self.sent)}}
-            if url.endswith('/editMessageText'):
-                self.cards.append(body['text'])
-                return {'ok': True, 'result': {'message_id': body['message_id']}}
             if url.endswith('/getMe'):
                 return {'ok': True, 'result': {'username': 'owner_test_bot'}}
             if url.endswith('/getWebhookInfo'):
@@ -107,19 +102,10 @@ class TerminalResultTestCase(unittest.TestCase):
         self.claim = True
         self.service.use_decision_engine(goal_engine(True))
 
-    def ask(self, message, card=False):
+    def ask(self, message):
         """Run one Telegram turn and return the job plus the terminal bubble."""
         job_id = self.store.enqueue(message, f'ask-{len(self.sent)}',
                                     channel=f'telegram:{GENERATION}', chat_id=CHAT)
-        if card:
-            # A card sent before #958 (nothing sends one now).  A carded job is
-            # held back for the cancel grace window; age it past that so this
-            # turn runs, without touching the window itself.
-            created=time.time() - 60
-            self.store.save_task_card(job_id, CHAT, 700, 'queued')
-            with self.store.db() as db:
-                db.execute('UPDATE jobs SET created=? WHERE id=?',(created, job_id))
-                db.execute('UPDATE telegram_task_cards SET created=? WHERE job_id=?',(created, job_id))
         self.service.run_one()
         before = len(self.sent)
         self.service.deliver_one()
@@ -264,7 +250,7 @@ class DeliveredAnswerTests(TerminalResultTestCase):
     def test_a_memory_write_that_errored_delivers_the_answer_after_the_failure_on_both_surfaces(self):
         self.plan = [('save_memory', {'memory_key': 'inferred-preference', 'content': 'x' * 4001})]
         self.text = '취향을 기억해 두었습니다.'
-        job, bubble = self.ask('이건 기억하지 마. 그냥 방금 이야기만 정리해 줘', card=True)
+        job, bubble = self.ask('이건 기억하지 마. 그냥 방금 이야기만 정리해 줘')
         self.assertEqual(job['status'], 'failed', job.get('error'))
         self.assertEqual(job['response'], self.text)
         # Telegram: the answer first, then the note that the request was not finished (#847).
@@ -287,7 +273,7 @@ class DeliveredAnswerTests(TerminalResultTestCase):
         self.plan = [('save_memory', {'memory_key': 'inferred-preference', 'content': '모델이 추론한 값'})]
         self.text = '정리해 드릴게요.'
         self.claim_completion()
-        job, bubble = self.ask('이건 기억하지 마. 그냥 방금 이야기만 정리해 줘', card=True)
+        job, bubble = self.ask('이건 기억하지 마. 그냥 방금 이야기만 정리해 줘')
         self.assertEqual(job['status'], 'succeeded', job.get('error'))
         self.assertEqual(bubble, self.text, 'the answer as said; the notice below it tells what was remembered')
         self.assertTrue(self.card(job)['result_available'])
@@ -361,40 +347,6 @@ class SurfaceConsistencyTests(TerminalResultTestCase):
         self.assertTrue(card['result_available'], 'the web offers it exactly as Telegram does')
         self.assertEqual(card['error'], job['error'])
         self.assertAnswerFirst(bubble, job, self.text)
-
-    def test_the_card_above_a_partial_bubble_does_not_announce_a_result(self):
-        """Independent review of #486 found the bubble alone was not enough.
-
-        The task card sits directly above it and `update_task_card` is called
-        with the same outcome, so a partial turn was edited to read
-        '처리가 끝났습니다. 아래 결과를 확인하세요.' -- the exact framing #476
-        is about -- above a bubble that withholds the claim (#752).
-        """
-        self.connect_folder()
-        self.plan = [('find_files', {'query': '급여'}),
-                     ('schedule_preparation', PAST_REMINDER)]
-        self.text = '알림을 예약했습니다.'
-        job, bubble = self.ask('팀 회의 시간에 알려줘', card=True)
-        self.assertEqual(job['status'], 'partial')
-        self.assertTrue(self.cards, 'the card was never updated')
-        # Exact, not a substring: '일부 단계만 완료했습니다. 아래 결과를 확인하세요.'
-        # would satisfy a loose assertion while re-making the claim.
-        self.assertEqual(self.cards[-1], '일부 단계만 완료했어요. 아래 안내를 확인해 주세요.')
-        # #847: the bubble is the answer, then the note.
-        self.assertTrue(bubble.startswith(self.text), bubble)
-
-    def test_the_card_above_a_succeeded_bubble_still_announces_the_result(self):
-        """The opposing pin for the card."""
-        self.connect_folder()
-        self.plan = [('find_files', {'query': '급여'})]
-        self.text = '급여 파일 한 건을 찾았습니다.'
-        self.claim_completion()
-        job, bubble = self.ask('급여 파일 찾아줘', card=True)
-        self.assertEqual(job['status'], 'succeeded', job.get('error'))
-        # #581: the card no longer frames the answer as "처리가 끝났습니다 →
-        # 결과 상태 보기"; it states the Work outcome and the answer follows.
-        self.assertEqual(self.cards[-1], '요청을 처리했어요.')
-        self.assertEqual(bubble, self.text)
 
     def test_an_interrupted_turn_claims_no_completed_step_and_no_web_result(self):
         """`interrupted` is set on any restarted running job, even a no-tool one.

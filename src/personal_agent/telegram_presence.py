@@ -1,74 +1,17 @@
-"""Native Telegram presence for the one paired conversation (PRESENCE-TG-01 / #581, PRESENCE-TG-02 / #835, PRESENCE-TG-03 / #858).
+"""Best-effort Telegram reactions, typing, reply controls and formatting.
 
-The kernel stays mechanical: Work -> Event -> tool -> Evidence -> outcome.
-This module only decides *how an already-decided turn looks in Telegram*:
-
-* a best-effort **reaction** on the owner's own message: 👀 ("looking") the
-  moment the Work starts, then the emoji the owner's Judgment AI chooses for
-  that message (#858, ``RECEIVED_CANDIDATES``), replaced once the outcome is
-  decided and the answer sent (``outcome_reaction``, and for a succeeded
-  answer again the Judgment AI's choice among ``CLOSING_CANDIDATES``);
-* a **wait surface** while Work runs - nothing, ``typing…``, and from
-  ``draft_after`` an ephemeral draft: Telegram's own animated *thinking*
-  block (``sendRichMessageDraft``, #858) carrying only dots (#445),
-  a plain ``sendMessageDraft`` with the same text
-  when the rich draft is refused, plus Telegram's Stop button, with
-  ``typing…`` kept alive until the answer lands;
-* the **reply anchor** and bounded **controls** of the one durable reply;
-* the **formatting** of that reply, so model Markdown never leaks as ``**``.
-
-Nothing here is truth.  A reaction is presence, never Evidence that anything
-succeeded; a failed reaction, chat action or draft is a presentation failure
-that must not fail, duplicate or change Work.  Whether a turn succeeded, was
-cancelled or has an unknown external effect is decided elsewhere
-(``quickstart_service`` and the existing cancellation/effect state machine)
-before anything here runs.
-
-Owner feedback 2026-09-28 (#835): a fixed 👍 on every turn meant nothing.
-Until then (#581) a reaction was never allowed to read as "done".  Now a
-"done" reaction is allowed, but only *after* the terminal outcome is decided
-and only for ``succeeded``; ``partial``, ``failed``, ``unknown`` and every
-other non-success outcome removes the 👀 and shows no emoji at all, so no
-gesture can be read as success the Work did not have.  The choice is
-deterministic from the decided outcome and the Work's observed tool events -
-never from the owner's words (no phrase or keyword catalogue here) and never
-from an extra model call made only to pick an emoji - and every emoji used is
-one Telegram documents as available (``TELEGRAM_REACTION_EMOJI``, pinned by a
-test).  The same feedback replaced the "생각 중…" wait text with cycling dots.
-
-Owner direction 2026-09-29 (#858): the wait is animated again - Telegram's
-thinking block, which the client renders with its own motion, now holds the
-dots instead of a label - and the reaction is no longer one fixed emoji per
-outcome.  The Judgment AI (the same DecisionEngine seam as every other
-per-turn judgment) chooses it from a curated subset of the documented
-reactions: once over the owner's message when the Work starts, once over the
-message and the delivered answer after a succeeded reply.  The #835 truth rule
-is unchanged: the AI is asked for a closing emoji only when the deterministic
-rule would already show one; every other outcome removes the reaction and
-asks nothing.  An unavailable or unconfident judgment keeps the deterministic
-emoji.
-
-Telegram Bot API baseline verified at implementation time (2026-09-25,
-re-checked 2026-09-29): Bot API 10.3 (2026-08-24),
-https://core.telegram.org/bots/api - ``setMessageReaction`` (an empty
-``reaction`` list removes the bot's reaction), ``sendChatAction``,
-``sendMessageDraft`` (``draft_id``, ``can_stop``, ``keep_on_stop``),
-``sendRichMessageDraft`` with ``InputRichBlockThinking`` (``type:
-thinking``, ``text: RichText``, a plain String allowed; "may be used only in
-sendRichMessageDraft"; "changes to drafts with the same identifier are
-animated"), the ``stopped_message_generation`` update
-(``MessageGenerationStopped``: ``chat``, ``draft_id``), ``ReplyParameters``,
-``InlineKeyboardButton.disabled`` / ``DisabledButton`` and the HTML parse mode.
+Receipt reactions can use the owner's Judgment AI (#858). After delivery,
+the decided outcome and observed record writes determine the closing reaction.
+This module also supplies the observed step and waiting text used by other surfaces.
 """
 
 from . import work_status as ws
 from .messages import msg
 from .telegram_locale import Text, ai_text
-import hashlib
 import html
 import re
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 
 from .orchestrator import EVENT_TOOL, PLANNED
 
@@ -76,35 +19,16 @@ from .orchestrator import EVENT_TOOL, PLANNED
 
 WAIT_NONE = 'none'
 WAIT_CHAT_ACTION = 'chat_action'
-WAIT_DRAFT = 'draft'
 
-# --- waiting dots (PRESENCE-TG-02 / #835) ----------------------------------------
-#
-# The draft cycles these frames, one per ``PresenceTiming.dots_refresh``,
-# instead of the "생각 중…" / "결과를 살펴보는 중…" text the owner found stiff
-# (2026-09-28).  #858: the frames are the *text* of Telegram's thinking block
-# (``sendRichMessageDraft``), which the client animates itself - #649 showed
-# that motion on Telegram Desktop; #837 lost it by moving to a plain draft
-# only to drop the "생각 중…" label the block then carried.  Now the block
-# carries the dots and no label.  A refused rich draft falls back to the plain
-# ``sendMessageDraft`` with the same text.  The text is never empty: an empty
-# ``sendMessageDraft`` renders as a blank bubble on the owner's iOS client
-# (#581 live check, 2026-09-26).
-
-#: Frames of the waiting draft (U+00B7 MIDDLE DOT), in display order.
-# Owner direction 2026-10-01 (#921): three still dots; the only motion left is
-# the blink of Telegram's thinking block. (#917's moving dot is removed.)
+#: Waiting dots used by the iMessage wait status.
 DOTS_FRAMES = ('· · ·',)
-#: ``draft_step`` text while no observed step is in flight (before the first
-#: tool call, or between two); #445: Telegram always shows the dots alone.
+#: No observed step in flight.
 NO_STEP_LINE = ''
 _TRAILING_ELLIPSIS = re.compile(r'(?:\s*(?:…|\.{2,}))+\s*$')
 
 
 def draft_frame(line, frame):
     """Dots frame ``frame`` with an optional line.
-
-    #445/#477: Telegram passes an empty line unless developer mode is on.
 
     A trailing ellipsis on the line is dropped, since the dots replace it.
     Never empty.
@@ -117,29 +41,11 @@ def draft_frame(line, frame):
     return line + ' ' + dots if line else dots
 
 
-def rich_draft_blocks(text):
-    """The ``InputRichMessage.blocks`` of one waiting draft (#858): Telegram's
-    ``thinking`` block holding ``text`` (the dots only, never empty, #445)."""
-    return [{'type': 'thinking', 'text': text or draft_frame('', 0)}]
-
-
-def draft_body_text(body):
-    """The text one draft request body shows, for a plain or a rich draft.
-
-    A rich body's blocks are joined by newlines, so a plain and a rich draft
-    can be compared as one text.
-    """
-    if 'rich_message' in body:
-        return '\n'.join(str(block.get('text') or '') for block in body['rich_message'].get('blocks') or ())
-    return str(body.get('text') or '')
-
-
 # --- live step lines (SEC-PROGRESS-01 / #718) ----------------------------------
 #
 # While a tool call of the running Work is observed in flight (its ``running``
 # tool event, or a CLI's own streamed search item), its line is available to
-# other surfaces; Telegram shows only dots (#445).  The wording is the
-# model's own ``status``
+# waiting surfaces. The wording is the model's own ``status``
 # (validated, bounded and redacted in ``agent_runtime.progress_step``); without
 # one, a generic line keyed only on the tool kind plus the host or query taken
 # from the observed arguments.  Nothing here names a site, provider or task
@@ -151,7 +57,7 @@ DEFAULT_STEP_TEXT = msg('step.default')
 #: ``PLANNED``).  #740: a re-delegated attempt is announced with this line
 #: only; the plan's worker, model and reason stay in the Work's Evidence
 #: (작업 현황), never in the conversation.  The first attempt announces
-#: nothing.  #445: Telegram shows only dots, including on re-delegation.
+#: nothing.
 ORCHESTRATION_TOOL = EVENT_TOOL
 ORCHESTRATION_PLANNED = PLANNED
 RETRY_STEP_TEXT = msg('step.retry')
@@ -317,7 +223,6 @@ def draft_step_details(events, live=None, clean=None):
     return NO_STEP_LINE, False, None
 
 CONTROL_RETRY = 'retry'
-CONTROL_DETAILS = 'details'
 
 # --- reactions (PRESENCE-TG-02 / #835) -------------------------------------------
 
@@ -350,9 +255,8 @@ PRESENCE_REACTIONS = (RECEIVED_REACTION, DONE_REACTION, WROTE_REACTION)
 # the owner's Judgment AI picks it (model-first; no cue list ever maps words
 # to an emoji here).  Still keeps only the policy: which emoji may be used
 # at all (documented reactions, curated so that nothing rude, mocking or
-# dismissive can land on the owner's own message), and *when* a closing
-# emoji is allowed (``outcome_reaction``).  Both sets are subsets of
-# TELEGRAM_REACTION_EMOJI (pinned by a test).
+# dismissive can land on the owner's own message). The candidates are a
+# subset of TELEGRAM_REACTION_EMOJI.
 
 #: Offered when the Work starts, over the owner's message: acknowledgements
 #: that fit a question, a request, news, a plan or a feeling.
@@ -360,16 +264,6 @@ RECEIVED_CANDIDATES = (
     '👀', '🤔', '👍', '🫡', '🤗', '😁', '🙏', '🔥', '🤩', '😎', '🤓', '👨\u200d💻', '❤', '🥰', '🎉', '😢',
     '😱', '🤯', '💯', '⚡', '😴', '🤝', '😇', '😍', '☃', '🎄', '🎃', '🍓', '🍌', '🌚', '🕊', '🦄',
 )
-#: Offered after a succeeded, delivered answer, over the message and the
-#: reply: a closing gesture.  The deterministic 👌 / ✍ stay in the set so the
-#: AI may also simply confirm them.
-CLOSING_CANDIDATES = (
-    '👌', '✍', '👍', '🎉', '🏆', '💯', '🔥', '🤝', '🫡', '🙏', '😎', '🤓', '🍾', '⚡', '🆒', '❤', '🥰',
-    '😁', '🤗', '😇', '🕊', '🤩', '☃', '🎄',
-)
-#: The deterministic closing emoji, the only ones that let the AI be asked.
-DONE_REACTIONS = (DONE_REACTION, WROTE_REACTION)
-
 #: Decided outcomes that end a Work.  Anything else (queued, running, parked
 #: for a connection, Drive or context) is not decided yet and keeps 👀.
 TERMINAL_OUTCOMES = ws.TERMINAL_OUTCOME
@@ -439,54 +333,17 @@ def outcome_reaction(outcome, events=(), *, delivered=True, blocked=False, await
 
 @dataclass(frozen=True)
 class PresenceTiming:
-    """Configurable wait-surface thresholds, in seconds since the request.
-
-    These choose *which* surface to show while Work is really running; they
-    never delay a ready answer.  ``chat_action_refresh`` stays under the
-    documented 5-second typing lifetime, and ``typing…`` is refreshed at that
-    cadence for as long as the Work runs, a draft shown or not (#835).
-    ``draft_keepalive`` stays under the documented 30-second draft preview
-    lifetime.
-    """
+    """Wait-surface thresholds in seconds since the request."""
 
     chat_action_after: float = 1.0
     draft_after: float = 5.0
     chat_action_refresh: float = 4.0
-    #: #445: the dots draft is checked this often, including its approval gate.
-    #: With ``typing…`` every 4 s this stays under Telegram's guidance of
-    #: about one message per second in one chat.
-    dots_refresh: float = 1.5
-    #: #978: an unchanged draft is re-sent only this often, to outlive the
-    #: draft preview; a re-sent identical text restarts the client's text
-    #: reveal.
-    draft_keepalive: float = 20.0
 
-    def wait_surface(self, elapsed, *, draft_available=True):
-        """The one wait surface for Work that has been waiting ``elapsed`` seconds.
-
-        The draft is the only progress surface of running Work (#958): no
-        task card represents a Work any more, so nothing suppresses it.
-        """
+    def wait_surface(self, elapsed):
+        """Return the typing indicator once the wait threshold is reached."""
         if elapsed < self.chat_action_after:
             return WAIT_NONE
-        if elapsed >= self.draft_after and draft_available:
-            return WAIT_DRAFT
         return WAIT_CHAT_ACTION
-
-
-def draft_id_for(work_id, said=0):
-    """A stable, non-zero 31-bit draft id for one Work.
-
-    Deterministic, so a ``stopped_message_generation`` update can be mapped
-    back to its Work without storing anything.  #518: ``said`` is how many
-    messages the Work had sent in the chat (plan preview, interim messages).
-    A sent message ends the draft, and an edit of the same id comes back where
-    the draft was, above the message; a new id replaces it below the message
-    (Bot API ``sendMessageDraft``: one draft per chat, "replaced without
-    animation" for another id).
-    """
-    digest = hashlib.sha256((str(work_id) if not said else f'{work_id}#{int(said)}').encode()).digest()
-    return int.from_bytes(digest[:4], 'big') % 0x7FFFFFFE + 1
 
 
 @dataclass
@@ -501,31 +358,13 @@ class WaitState:
     chat_action_at: float = None
     wait_status_at: float = None
     wait_status_text: str = None
-    draft_at: float = None
-    draft_failed: bool = False
-    #: #858: the rich (thinking-block) draft was refused for this Work, so
-    #: the plain dots draft is used instead; ``draft_failed`` then covers that.
-    rich_draft_failed: bool = False
-    #: #978: the last edit fell back to the plain draft after a rich-draft
-    #: timeout (#908), so the next check re-sends even an unchanged text.
-    rich_draft_retry: bool = False
     stopped: bool = False
-    #: #518: the Work's sent messages when its draft was last shown; a new one moves the draft below it.
-    said: int = 0
-    shown: set = field(default_factory=set)
-    #: #445: the text the draft last showed, the
-    #: next DOTS_FRAMES index, and the (raw, displayed) pair of the last
-    #: display-time redaction of a step line.
-    draft_text: str = None
-    dots_frame: int = 0
-    scrubbed: tuple = None
 
 
 # --- durable reply controls -----------------------------------------------------
 
 RETRY_LABEL = msg('button.retry')
 RETRY_CONSUMED_LABEL = msg('telegram_presence.retry_requested')
-DETAILS_LABEL = msg('button.details')
 
 
 def reply_controls_markup(work_id, controls, consumed=(), route_options=()):
@@ -542,8 +381,6 @@ def reply_controls_markup(work_id, controls, consumed=(), route_options=()):
                 row.append({'text': RETRY_CONSUMED_LABEL, 'disabled': {}})
             else:
                 row.append({'text': RETRY_LABEL, 'callback_data': f'p7r:{work_id}'})
-        elif control == CONTROL_DETAILS:
-            row.append({'text': DETAILS_LABEL, 'callback_data': f'p7d:{work_id}'})
     rows = [row] if row else []
     for option in route_options:
         engine_id, name = option.get('id'), option.get('name')

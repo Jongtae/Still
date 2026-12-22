@@ -153,8 +153,7 @@ class CatalogTests(unittest.TestCase):
         self.assertEqual(len(sources), len(set(sources)), 'two ids must not share one Korean line')
 
     def test_msg_fills_values_and_defaults_to_korean(self):
-        self.assertEqual(messages.msg('card.state', state='완료'), '이 요청은 완료 상태예요.')
-        self.assertEqual(messages.msg('card.state', 'en', state='done'), 'This request is done.')
+        self.assertEqual(messages.msg('step.web.query', query='coffee'), "웹에서 'coffee' 찾아보고 있어요")
         self.assertEqual(messages.msg('button.undo', 'ja'), '元に戻す')
 
     def test_migrated_lines_live_only_in_the_catalog(self):
@@ -221,12 +220,6 @@ class CatalogTests(unittest.TestCase):
         connections = SettingsOrchestrator._summary([row])
         self.assertEqual(telegram_locale.translate(connections, 'en'),
                          'Gmail · Not connected · In Settings > External connections, connect.')
-
-    def test_chat_surface_status_translates_nested_labels(self):
-        # The status line and its label must both translate through the existing seam.
-        status = messages.msg('telegram_surface.job_status', status=messages.msg('label.partly_done'))
-        self.assertEqual(status, '작업 상태: 일부 완료')
-        self.assertEqual(telegram_locale.translate(status, 'en'), 'Task status: Partly done')
 
     def test_quickstart_skill_receipt_translates_the_whole_line(self):
         from types import SimpleNamespace
@@ -320,7 +313,7 @@ class CatalogTests(unittest.TestCase):
                          'Google Drive is connected. You can close this window. I also posted a Google Drive connection notice in the conversation.')
 
     def test_the_telegram_seam_translates_catalog_lines(self):
-        self.assertEqual(telegram_locale.translate(messages.msg('card.queued'), 'en'), messages.msg('card.queued', 'en'))
+        self.assertEqual(telegram_locale.translate(messages.msg('button.retry'), 'en'), messages.msg('button.retry', 'en'))
         self.assertEqual(telegram_locale.translate(messages.msg('step.web.query', query='coffee') + ' · · ·', 'zh'),
                          messages.msg('step.web.query', 'zh', query='coffee') + ' · · ·')
 

@@ -452,7 +452,6 @@ class Continuity:
                     if changed:
                         for row in drafts:
                             if row['state']=='awaiting-confirmation':orchestrator.cancel(row['owner'],row['channel'],row['id'])
-                        service.update_task_card(service.store.job(work_id),'cancelled')
                         return True,msg('quickstart_service.cancelled_settings')
         if previous.get('status')=='awaiting_connection' and service.resume_index:
             dropped=service.resume_index.supersede(owner_id=connector_owner,work_id=work_id)
@@ -466,7 +465,6 @@ class Continuity:
                                    (msg('quickstart_service.cancelled_followup'),work_id)).rowcount
             if changed:
                 if service.context_observations.cancel_work_requests(work_id):service.store.remove_telegram_photo(work_id)
-                service.update_task_card(service.store.job(work_id),'cancelled')
                 service._clear_queued_presence(service.store.job(work_id))
                 return True,msg('quickstart_service.cancelled_request')
         if not ws.is_active(previous.get('status')) and service.context_observations.cancel_work_requests(work_id):
@@ -584,7 +582,6 @@ class Continuity:
                        "delivery='none' WHERE id=?",(question,job['id']))
             service.record_stage(job['id'],'finished',claimed_at,db=db,terminal=True,
                               total_ms=int((time.time()-(job.get('created') or claimed_at))*1000))
-        service.update_task_card(job,'succeeded')
         # The owner's answer is awaited: 👀 is cleared as for any reply awaiting the owner (#835).
         with service.lock:
             service._present_outcome(service.store.job(job['id']) or job,delivered=True,blocked=False,awaiting_owner=True)
@@ -601,5 +598,4 @@ class Continuity:
                        ('assistant',response,job['channel'],time.time(),job.get('workspace_id'),job['id'],'system'))
             db.execute("UPDATE jobs SET status='succeeded',response=?,error=NULL,provider='builtin',model='continuity',delivery=? WHERE id=?",
                        (response,'pending' if job['chat_id'] else 'none',job['id']))
-        service.update_task_card(job,'succeeded')
         return True

@@ -326,7 +326,7 @@ class CliProcessStopTests(unittest.TestCase):
         script, marker = self.fake_cli(root)
         service, store = self.service(root, script)
         job = store.enqueue('긴 작업 해줘', 'stop-cli', channel='telegram:g', chat_id=77)
-        # What `ingest_stop` records for a running Work (the durable Stop).
+        # Record a durable stop for the running Work.
         def stop():
             while not marker.exists():time.sleep(0.05)
             store.append_config_list(WORK_STOP_KEY, job, WORK_STOP_KEEP)

@@ -30,9 +30,9 @@ class TranslateTests(unittest.TestCase):
         self.assertEqual(loc.language('de'), 'en', 'other languages fall back to English')
 
     def test_fixed_lines_templates_and_draft_dots(self):
-        self.assertEqual(loc.translate('요청을 처리했어요.', 'en'), 'Done.')
+        self.assertEqual(loc.translate('처리했어요.', 'en'), 'Done.')
         self.assertEqual(loc.translate('ssg.com에서 찾아보고 있어요 · · ·', 'en'), 'Searching ssg.com · · ·')
-        self.assertEqual(loc.translate('이 요청은 취소됨 상태예요.', 'ja'), 'この依頼は「キャンセル済み」です。')
+        self.assertEqual(loc.translate('이 요청은 완료하지 못했어요: timeout', 'ja'), 'この依頼は完了できませんでした: timeout')
         self.assertEqual(loc.translate('기억했어요: Ethiopia Guji', 'zh'), '记住了：Ethiopia Guji')
         self.assertEqual(loc.translate('일부 단계만 완료했어요.\nThe cart was updated.\n시도한 단계: search', 'en'),
                          'Only some steps were completed.\nThe cart was updated.\nSteps tried: search')
@@ -48,20 +48,17 @@ class TranslateTests(unittest.TestCase):
     def test_ai_answers_and_korean_owners_are_untouched(self):
         answer = 'The same Ethiopia Guji, 500 g, is in your cart.'
         self.assertEqual(loc.translate(answer, 'en'), answer)
-        self.assertEqual(loc.translate('요청을 처리했어요.', None), '요청을 처리했어요.')
+        self.assertEqual(loc.translate('처리했어요.', None), '처리했어요.')
         self.assertEqual(loc.translate('모르는 새 문구예요.', 'en'), '모르는 새 문구예요.', 'unknown lines stay as they are')
 
-    def test_buttons_and_rich_drafts(self):
-        body = {'chat_id': 1, 'text': '상세',
+    def test_buttons_and_unchanged_poll_body(self):
+        body = {'chat_id': 1, 'text': '다시 시도',
                 'reply_markup': {'inline_keyboard': [[{'text': '되돌리기', 'callback_data': 'p7u:1:1'},
                                                       {'text': '2 되돌리기', 'callback_data': 'p7u:1:2'}]]}}
         out = loc.localize_body('sendMessage', body, 'en')
         self.assertEqual([b['text'] for b in out['reply_markup']['inline_keyboard'][0]], ['Undo', 'Undo 2'])
         self.assertEqual(out['reply_markup']['inline_keyboard'][0][0]['callback_data'], 'p7u:1:1')
         self.assertEqual(body['reply_markup']['inline_keyboard'][0][0]['text'], '되돌리기', 'the caller body is not mutated')
-        rich = {'chat_id': 1, 'draft_id': 3, 'rich_message': {'blocks': [{'type': 'thinking', 'text': '웹에서 찾아보고 있어요 · · ·'}]}}
-        self.assertEqual(loc.localize_body('sendRichMessageDraft', rich, 'ja')['rich_message']['blocks'][0]['text'],
-                         'ウェブで探しています · · ·')
         self.assertEqual(loc.localize_body('getUpdates', {'offset': 1}, 'en'), {'offset': 1})
 
 
@@ -75,11 +72,11 @@ class ChannelTests(unittest.TestCase):
 
         language = ['ja']
         channel = TelegramChannel(lambda: transport, lambda: 'T', language_source=lambda: language[0])
-        channel.send_message(1, '요청을 받았어요. 곧 시작할게요.')
+        channel.send_message(1, '실행을 시작했어요.')
         language[0] = 'ko'
-        channel.send_message(1, '요청을 받았어요. 곧 시작할게요.')
-        self.assertEqual(sent[0]['text'], '受け取りました。すぐに始めます。')
-        self.assertEqual(sent[1]['text'], '요청을 받았어요. 곧 시작할게요.')
+        channel.send_message(1, '실행을 시작했어요.')
+        self.assertEqual(sent[0]['text'], '実行を開始しました。')
+        self.assertEqual(sent[1]['text'], '실행을 시작했어요.')
 
     def test_a_broken_language_source_never_blocks_a_send(self):
         sent = []
@@ -111,7 +108,7 @@ class AnswerBoundaryTests(unittest.TestCase):
     def test_real_delivery_preserves_ai_even_when_it_is_a_catalog_line(self):
         from unittest.mock import patch
         # An exact catalog hit and a broad template hit must both be protected.
-        answer = '다시 접속했지만 보유 종목은 아직 확인하지 못했어요.\n요청을 처리했어요.\n참, 다른 문장입니다.'
+        answer = '다시 접속했지만 보유 종목은 아직 확인하지 못했어요.\n처리했어요.\n참, 다른 문장입니다.'
         work = self.enqueue('Please check.')
         with self.store.db() as db:
             db.execute("UPDATE jobs SET status='partial',response=?,delivery='pending' WHERE id=?", (answer, work))
@@ -122,7 +119,7 @@ class AnswerBoundaryTests(unittest.TestCase):
         for call in match.call_args_list:
             for line in answer.splitlines():
                 self.assertNotIn(line, call.args[0], 'AI words must not enter catalog matching')
-        self.service.telegram.send_message(42, '요청을 처리했어요.')
+        self.service.telegram.send_message(42, '처리했어요.')
         self.assertEqual(self.sent[-1][1]['text'], 'Done.', 'the same words still translate as a Still notice')
 
     def test_partial_answers_have_no_fallback_in_any_owner_language(self):
@@ -139,21 +136,6 @@ class AnswerBoundaryTests(unittest.TestCase):
                 bodies = [body for method, body in self.sent if method == 'sendMessage']
                 self.assertEqual(bodies[-1]['text'], 'AI answer')
         self.assertEqual(self.store.config('telegram')['owner_language'], 'en')
-
-    def test_presence_prose_is_protected_in_rich_and_plain_drafts(self):
-        from types import SimpleNamespace
-        from personal_agent.telegram_presence import draft_frame, step_line
-        work = self.enqueue('Please answer.')
-        answer = '다시 접속했지만 아직 확인 중이에요.'
-        state = SimpleNamespace(said=0, rich_draft_failed=False, rich_draft_retry=False)
-        job = self.store.job(work)
-        line = draft_frame(step_line({'status': answer}), 0)
-        self.service.telegram_surface.show_draft(job, state, line)
-        rich = self.sent[-1][1]['rich_message']['blocks']
-        self.assertEqual(rich, [{'type': 'thinking', 'text': answer + ' · · ·'}])
-        state.rich_draft_failed = True
-        self.service.telegram_surface.show_draft(job, state, line)
-        self.assertEqual(self.sent[-1][1]['text'], answer + ' · · ·')
 
     def test_provenance_survives_rendering_preview_slicing_and_plain_fallback(self):
         from personal_agent.conversation_projection import terminal_text

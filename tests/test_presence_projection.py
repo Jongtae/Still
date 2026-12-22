@@ -106,12 +106,6 @@ class ProjectionTestCase(unittest.TestCase):
         with self.store.db() as db:
             db.execute('UPDATE jobs SET created=? WHERE id=?', (time.time() - seconds, job_id))
 
-    def old_card(self, job_id, message_id, state='queued'):
-        """A task card sent before #958, aged past the worker's cancel grace window."""
-        self.store.save_task_card(job_id, CHAT, message_id, state)
-        with self.store.db() as db:
-            db.execute('UPDATE telegram_task_cards SET created=? WHERE job_id=?', (time.time() - 60, job_id))
-
     def assistant_messages(self, job_id):
         with self.store.db() as db:
             return [row['content'] for row in db.execute(
@@ -145,14 +139,12 @@ class ShortWorkTests(ProjectionTestCase):
         # The kernel record is intact: Work succeeded, transcript rows exist, no card was ever sent.
         self.assertEqual(job['status'], 'succeeded')
         self.assertEqual(self.assistant_messages(job['id']), [self.text])
-        self.assertIsNone(self.store.task_card(job['id']))
         self.assertEqual(self.store.job(job['id'])['delivery'], 'sent')
 
     def test_no_acknowledgement_is_sent_for_work_that_finished_in_time(self):
         self.connect_model()
         job, _bubbles = self.turn('짧은 질문')
         self.assertEqual(self.service.acknowledge_long_work(now=time.time() + 10), [])
-        self.assertIsNone(self.store.task_card(job['id']))
 
 
 class LongWorkTests(ProjectionTestCase):
@@ -182,7 +174,6 @@ class LongWorkTests(ProjectionTestCase):
         self.assertEqual(self.outbound, [], 'no card, no buttons')
         self.assertEqual([body['reaction'][0]['emoji'] for body in self.reactions], ['👀'])
         self.assertEqual(self.service.acknowledge_long_work(), [], 'reacted once')
-        self.assertIsNone(self.store.task_card(job_id))
         self.service.run_one()
         self.service.deliver_one()
         job = self.store.job(job_id)
@@ -205,7 +196,6 @@ class LongWorkTests(ProjectionTestCase):
         self.age(job_id, 10)
         self.assertEqual(self.service.acknowledge_long_work(), [])
         self.assertEqual(self.outbound, [], 'no "요청을 처리하고 있어요" bubble')
-        self.assertIsNone(self.store.task_card(job_id))
 
     def test_only_this_owner_s_natural_language_work_is_acknowledged(self):
         other = self.store.enqueue('web request', 'web-1', channel='web')
@@ -227,30 +217,6 @@ class LongWorkTests(ProjectionTestCase):
         self.assertEqual(self.store.job(job_id)['status'], 'cancelled')
         self.assertFalse(self.service.run_one(), 'cancelled Work never runs')
         self.assertEqual(self.outbound, [], 'no card to edit')
-
-    def test_a_card_from_before_the_change_is_still_reconciled(self):
-        """Cards sent before #958 may still sit in the chat: their edits keep working."""
-        self.connect_model()
-        job_id = self.receive('긴 요청을 처리해 줘')
-        self.old_card(job_id, 909)
-        self.assertEqual(self.service.acknowledge_long_work(), [job_id], 'the 👀 does not depend on the card')
-        self.service.run_one()
-        self.service.deliver_one()
-        self.assertEqual(self.store.job(job_id)['status'], 'succeeded')
-        # This transport never confirms a delete, so the card stays and its terminal edit lands as before.
-        self.assertEqual(self.store.task_card(job_id)['state'], 'succeeded')
-        self.assertEqual([kind for kind, _text in self.outbound], ['edit', 'send'])
-        self.assertEqual(self.outbound[0][1], '요청을 처리했어요.')
-
-    def test_an_old_card_s_cancel_button_still_cancels_queued_work(self):
-        job_id = self.receive('오래 걸릴 요청')
-        self.old_card(job_id, 909)
-        self.service.ingest_callback({'id': 'cb-1', 'from': {'id': CHAT}, 'data': f'p7c:{job_id}',
-                                      'message': {'message_id': 909, 'chat': {'id': CHAT, 'type': 'private'}}},
-                                     GENERATION)
-        self.assertEqual(self.store.job(job_id)['status'], 'cancelled')
-        self.assertEqual(self.store.task_card(job_id)['state'], 'cancelled')
-        self.assertEqual(self.outbound, [('edit', '이 요청은 취소됨 상태예요.')])
 
 
 class BlockedTurnTests(ProjectionTestCase):

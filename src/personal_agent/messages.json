@@ -701,12 +701,6 @@
   "ja": "拒否",
   "zh": "拒绝"
  },
- "button.cancel_work": {
-  "ko": "작업 취소",
-  "en": "Cancel",
-  "ja": "キャンセル",
-  "zh": "取消"
- },
  "button.decline_schedule": {
   "ko": "예약 안 함",
   "en": "Don't schedule",
@@ -718,12 +712,6 @@
   "en": "Cancel reservation",
   "ja": "予約を取り消す",
   "zh": "取消预约"
- },
- "button.details": {
-  "ko": "상세",
-  "en": "Details",
-  "ja": "詳細",
-  "zh": "详情"
  },
  "button.keep": {
   "ko": "바꾸지 않음",
@@ -742,12 +730,6 @@
   "en": "Sign in on my phone",
   "ja": "スマートフォンでログイン",
   "zh": "在手机上登录"
- },
- "button.progress": {
-  "ko": "진행 보기",
-  "en": "Progress",
-  "ja": "進行状況",
-  "zh": "进度"
  },
  "button.retry": {
   "ko": "다시 시도",
@@ -772,42 +754,6 @@
   "en": "Undo",
   "ja": "元に戻す",
   "zh": "撤销"
- },
- "card.awaiting_connection": {
-  "ko": "필요한 연결을 기다리고 있어요. 연결이 확인되면 이 요청을 한 번만 이어서 처리해요.",
-  "en": "Waiting for a connection. Once it is confirmed, I will continue this request once.",
-  "ja": "必要な接続を待っています。確認できたら、この依頼を一度だけ続けます。",
-  "zh": "正在等待所需的连接。确认后会继续处理一次这个请求。"
- },
- "card.interrupted": {
-  "ko": "작업이 중단되었어요. 자동으로 다시 실행하지 않았어요.",
-  "en": "This was interrupted. I did not run it again automatically.",
-  "ja": "作業が中断されました。自動ではやり直していません。",
-  "zh": "任务中断了，没有自动重新执行。"
- },
- "card.queued": {
-  "ko": "요청을 받았어요. 곧 시작할게요.",
-  "en": "Got it. Starting shortly.",
-  "ja": "受け取りました。すぐに始めます。",
-  "zh": "收到，马上开始。"
- },
- "card.running": {
-  "ko": "요청을 처리하고 있어요.",
-  "en": "Working on it.",
-  "ja": "対応しています。",
-  "zh": "正在处理。"
- },
- "card.state": {
-  "ko": "이 요청은 {state} 상태예요.",
-  "en": "This request is {state}.",
-  "ja": "この依頼は「{state}」です。",
-  "zh": "这个请求的状态：{state}。"
- },
- "card.succeeded": {
-  "ko": "요청을 처리했어요.",
-  "en": "Done.",
-  "ja": "対応しました。",
-  "zh": "已处理。"
  },
  "compose.i_couldn_t_complete_this_request": {
   "ko": "이 요청은 완료하지 못했어요: {reason}",
@@ -1763,12 +1709,6 @@
   "ja": "AI がまだ接続されていないため、この依頼は処理できませんでした。",
   "zh": "还没有连接 AI，所以没能处理这个请求。"
  },
- "line.only_some_steps_were_completed_see": {
-  "ko": "일부 단계만 완료했어요. 아래 안내를 확인해 주세요.",
-  "en": "Only some steps were completed. See the note below.",
-  "ja": "一部の手順だけ完了しました。下の案内をご確認ください。",
-  "zh": "只完成了部分步骤，请看下面的说明。"
- },
  "main_ai.agentos_isolates_your_personal_codex_settings": {
   "ko": "Still은 Codex 개인 설정을 격리하므로 ~/.codex/config.toml의 모델은 쓰지 않아요. 비워 두면 CLI 기본 모델을 써요.",
   "en": "Still isolates your personal Codex settings, so the model in ~/.codex/config.toml is not used. Leave it empty to use the CLI default model.",
@@ -2699,18 +2639,6 @@
   "ja": "位置情報を受け取りました。続けます。",
   "zh": "收到位置，继续处理。"
  },
- "service.got_your_stop_a_step_already": {
-  "ko": "멈춤 요청을 받았어요. 이미 진행 중인 단계는 되돌리지 못하지만 다음 단계는 실행하지 않아요. 끝나면 실제 결과를 그대로 알려드릴게요.",
-  "en": "Got your stop. A step already running can't be undone, but no further step will run. I'll tell you exactly what happened when it ends.",
-  "ja": "停止のご依頼を受けました。すでに進行中の手順は戻せませんが、次の手順は実行しません。終わったら実際の結果をそのままお伝えします。",
-  "zh": "收到停止请求。正在进行的步骤无法撤回，但不会执行下一步。结束后我会如实告诉你结果。"
- },
- "service.i_can_t_find_this_task": {
-  "ko": "이 작업 카드를 찾을 수 없어요.",
-  "en": "I can't find this task card.",
-  "ja": "この作業カードが見つかりません。",
-  "zh": "找不到这张任务卡片。"
- },
  "service.i_could_not_confirm_that_the": {
   "ko": "로그인 창을 닫고 로그인 세션을 저장했는지 확인하지 못해 요청을 이어서 처리하지 않았어요. 다시 요청하면 필요할 때 로그인을 다시 요청해요.",
   "en": "I could not confirm that the login window was closed and the session saved, so the request was not resumed. If you request it again, I will ask you to sign in again if needed.",
@@ -2783,12 +2711,6 @@
   "ja": "ターミナルで `grok login` を実行してログインしてください。",
   "zh": "在终端运行 `grok login` 登录。"
  },
- "service.see_the_full_result_in_the": {
-  "ko": "전체 결과는 Still 웹에서 확인하세요.",
-  "en": "See the full result in the Still web app.",
-  "ja": "結果の全体は Still のウェブで確認してください。",
-  "zh": "完整结果请在 Still 网页上查看。"
- },
  "service.sign_in_skipped_i_will_finish": {
   "ko": "로그인을 건너뛰었어요. 요청은 지금까지의 결과로 마쳐요.",
   "en": "Sign-in skipped. I will finish with what I have so far.",
@@ -2824,18 +2746,6 @@
   "en": "State unknown",
   "ja": "状態不明",
   "zh": "状态未知"
- },
- "service.stopped_this_request_didn_t_run": {
-  "ko": "요청을 멈췄어요. 이 요청은 실행하지 않았어요.",
-  "en": "Stopped. This request didn't run.",
-  "ja": "依頼を止めました。この依頼は実行していません。",
-  "zh": "已停止，这个请求没有执行。"
- },
- "service.telegram_delivery_could_not_be_verified": {
-  "ko": "Telegram 전달 여부를 확인할 수 없어요. 자동으로 다시 보내지 않았어요. Still 웹 기록을 확인해 주세요.",
-  "en": "Telegram delivery could not be verified. The message was not resent automatically. Check the Still web history.",
-  "ja": "Telegramへの配信を確認できません。自動では再送していません。Stillのウェブ履歴を確認してください。",
-  "zh": "无法确认是否通过 Telegram 送达，没有自动重发。请查看 Still 网页记录。"
  },
  "service.the_login_session_was_not_saved": {
   "ko": "로그인 세션이 저장되지 않아 요청을 이어서 처리하지 않았어요.",
@@ -2885,12 +2795,6 @@
   "ja": "ログインの依頼時間が過ぎたので画面を閉じました。ここまでの結果で終えます。",
   "zh": "登录请求超时，窗口已关闭。将以目前的结果结束请求。"
  },
- "service.the_task_was_interrupted_by_a": {
-  "ko": "재시작으로 작업이 중단되었어요. 자동으로 다시 실행하지 않았어요.",
-  "en": "The task was interrupted by a restart. It was not retried automatically.",
-  "ja": "再起動により作業が中断されました。自動では再実行していません。",
-  "zh": "任务因重启而中断，没有自动重试。"
- },
  "service.there_are_no_saved_notes_try": {
   "ko": "저장된 메모가 없어요. /note 내용으로 기록해 보세요.",
   "en": "There are no saved notes. Try recording one with /note followed by its text.",
@@ -2914,12 +2818,6 @@
   "en": "Waiting for a connection choice",
   "ja": "接続の選択待ち",
   "zh": "等待选择连接"
- },
- "service.waiting_to_run": {
-  "ko": "실행을 기다리고 있어요.",
-  "en": "Waiting to run.",
-  "ja": "実行を待っています。",
-  "zh": "正在等待执行。"
  },
  "service.watching_has_stopped_no_more_updates": {
   "ko": "지켜보기를 멈췄어요. 더 알리지 않아요.",
@@ -3118,36 +3016,6 @@
    "en": "Settings change ({total}/{total})\n{part}\nReview everything sent above, then choose whether to apply it.",
    "ja": "設定の変更内容 ({total}/{total})\n{part}\n上に分けて送った内容をすべて確認してから、適用するか決めてください。",
    "zh": "设置更改内容 ({total}/{total})\n{part}\n请检查上方分段发送的全部内容后，再决定是否应用。"
- },
- "telegram_surface.job_status": {
-  "ko": "작업 상태: {status}",
-  "en": "Task status: {status}",
-  "ja": "タスクの状態: {status}",
-  "zh": "任务状态：{status}"
- },
- "telegram_surface.steps_processed": {
-  "ko": "필요한 단계를 {count}개 처리했어요.",
-  "en": "Processed {count} required steps.",
-  "ja": "必要な手順を {count} 件処理しました。",
-  "zh": "已处理 {count} 个必要步骤。"
- },
- "telegram_surface.agent_working": {
-  "ko": "에이전트가 작업을 처리하고 있어요.",
-  "en": "The agent is working on the task.",
-  "ja": "エージェントがタスクを処理しています。",
-  "zh": "智能体正在处理任务。"
- },
- "telegram_surface.waiting_connection": {
-  "ko": "필요한 연결을 기다리고 있어요. 아직 아무 작업도 실행하지 않았어요.",
-  "en": "Waiting for the required connection. No actions have run yet.",
-  "ja": "必要な接続を待っています。まだ何も実行していません。",
-  "zh": "正在等待必要的连接。尚未执行任何操作。"
- },
- "telegram_surface.delivery_cancelled": {
-  "ko": "Telegram 전달은 취소되었어요.",
-  "en": "Telegram delivery was cancelled.",
-  "ja": "Telegram への送信はキャンセルされました。",
-  "zh": "Telegram 发送已取消。"
  },
  "telegram_surface.check_ai": {
   "ko": "AI 연결을 확인하지 못했어요. AI 설정에서 상태를 확인하세요.",
@@ -4120,12 +3988,6 @@
   "en": "Restoring connection permissions requires confirmation of a settings draft. AI cannot restore them directly.",
   "ja": "接続権限の復元には設定変更の下書きの確認が必要です。AI が直接復元することはできません。",
   "zh": "恢复连接权限需要确认设置更改草稿。AI 无法直接恢复。"
- },
- "telegram_surface.cancelled_by_owner": {
-  "ko": "작업 카드에서 취소했어요.",
-  "en": "You cancelled it from its card.",
-  "ja": "タスクカードからキャンセルしました。",
-  "zh": "你已通过任务卡片取消。"
  },
  "phone_input.link": {
   "ko": "휴대폰에서 {label} 설정을 하는 링크예요. 이 링크를 연 휴대폰 한 대만 쓸 수 있고, 약 {minutes}분 뒤에 닫혀요. 중간에 이 화면을 닫았다면 새 링크를 요청해 주세요.\n{link}",

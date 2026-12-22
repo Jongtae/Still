@@ -113,7 +113,6 @@ class ConnectorHandoffs:
         guidance=notice+guidance
         with service.store.db() as db:
             service._record_connection_wait(db,job,guidance)
-        service.update_task_card(job,'awaiting_connection')
         return True
 
     def supersede_pending_handoffs(self, except_work_id=None, owner_id=None):
@@ -219,7 +218,6 @@ class ConnectorHandoffs:
                     notices.append((row['work_id'],owner,text,row.get('generation','')))
         for work_id,owner,text,generation in notices:
             job=service.store.job(work_id)
-            service.update_task_card(job,'failed')
             if service._surface_work(job):service._present_outcome(job,delivered=False,blocked=False)
             if owner and generation==service._owner_generation(owner):service._notify_owner(owner,text)
         return len(notices)
@@ -266,7 +264,6 @@ class ConnectorHandoffs:
                     lambda work_id,_reason:service._fail_waiting_work(work_id,refusal,status=terminal))
                 if changed:
                     current=service.store.job(job['id'])
-                    service.update_task_card(current,terminal)
                     if service._surface_work(current):
                         service._present_outcome(current,delivered=False,blocked=False)
                         service._notify_owner(owner,refusal)

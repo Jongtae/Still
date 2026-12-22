@@ -105,9 +105,6 @@ class SideSurface(ConversationSurface):
     def present(self, action, *args):
         return False, False
 
-    def show_draft(self, job, state, text, note=None):
-        return False
-
 
 class SurfaceBoundaryCase(unittest.TestCase):
     def setUp(self):

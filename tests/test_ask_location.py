@@ -28,7 +28,6 @@ from personal_agent.manifests import HOST_ACTIONS, WRITE_ACTIONS
 from personal_agent.quickstart_service import (CONTINUATION_EFFECT_NOTE_HEAD, LOCATION_NOT_CONTINUED_TEXT,
                                                LOCATION_RECEIVED_TEXT, UNATTENDED_APPROVAL_TEXT)
 from personal_agent.quickstart_store import QuickStore
-from personal_agent.telegram_presence import draft_id_for
 
 from test_preparations import CHAT, GENERATION, SECRET, _Case, call, finish
 
@@ -461,24 +460,6 @@ class Continuation(_LocationCase):
 
 
     # --- P2-1: a stopped or cancelled request is never revived ----------------
-
-    def test_stop_while_running_withdraws_the_request_and_the_answer_runs_nothing(self):
-        stops = []
-
-        def stop(_body):
-            [work] = [row['id'] for row in self.jobs()]
-            stops.append(self.service.ingest_stop({'chat': {'id': CHAT, 'type': 'private'},
-                                                   'draft_id': draft_id_for(work)}, GENERATION))
-            return {'content': '요청했어요.'}
-
-        self.script = [{'content': None, 'tool_calls': [call('1', 'ask_location', reason='현재 위치가 필요해요.')]}, stop]
-        work = self.receive(self.REQUEST)
-        self.assertEqual(stops, ['running'])
-        self.assertEqual(self.pending(), [])
-        self.now += 30
-        self.location()
-        self.assertEqual(self.continued(), [])
-        self.assertEqual([row['id'] for row in self.jobs()], [work])
 
     def test_a_stopped_or_cancelled_asking_work_is_not_continued_even_with_a_pending_request(self):
         for mark in ('stop', 'cancelled'):

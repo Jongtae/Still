@@ -5,21 +5,17 @@ for what a Work's reply says, ``telegram_presence`` for how it is shown).  It
 holds what used to live inside ``AgentService``:
 
 * **ingestion** - ``poll_telegram`` / ``receive_telegram`` read ``getUpdates``;
-  ``ingest_update`` turns one owner message into Work, ``ingest_reaction`` and
-  ``ingest_stop`` handle reactions and Stop;
+  ``ingest_update`` turns one owner message into Work and ``ingest_reaction`` handles reactions;
 * **callbacks** - ``ingest_callback``, ``ingest_settings_callback`` and
   ``ingest_engine_recovery_callback`` settle the owner's taps;
 * **delivery** - ``queue_notification`` / ``deliver_notification`` send the
-  queued notices, ``deliver_one`` the terminal reply, ``update_task_card`` and
-  ``task_progress_text`` the task card, ``deliver_conversation_notice`` one
-  conversation notice.
+  queued notices, ``deliver_one`` the terminal reply and
+  ``deliver_conversation_notice`` one conversation notice.
 
 #212: ``TelegramSurface`` is the first implementation of the channel-neutral
 ``conversation_surface.ConversationSurface``: its pairing (``pairing``,
 ``owns``), its declared capabilities and the presence primitives the core
-Presence code calls through the boundary (``source_message``, ``present``,
-``show_draft``) live here, so that code branches on capabilities rather than
-on Telegram.
+Presence code calls through the boundary (``source_message``, ``present``) live here.
 
 ``AgentService`` stays the composition root.  It keeps one entry point per
 moved method (each forwards here through ``AgentService.telegram_surface``), so
@@ -39,13 +35,12 @@ import json
 import threading
 import time
 
-from .telegram_presence import (CONTROL_RETRY, WaitState, draft_frame, draft_id_for, render_telegram_html, reply_controls_markup,
-                                rich_draft_blocks, without_consumed)
+from .telegram_presence import CONTROL_RETRY, render_telegram_html, reply_controls_markup, without_consumed
 from .providers import ProviderError
 from .conversation_handoff import TELEGRAM_UNSENT_BACKOFF_FIRST, TELEGRAM_UNSENT_BACKOFF_MAX, TelegramNotSent, TelegramRejected, transient_failure
 from .conversation_surface import (PRESENCE_REACT, PRESENCE_TYPING, ConversationSurface, SurfaceCapabilities, SurfacePairing,
                                    contains_quote_entities, notice_binding, notice_text)
-from .agent_runtime import MEMORY_OWNER, WORK_STOP_KEEP, WORK_STOP_KEY
+from .agent_runtime import MEMORY_OWNER
 from .messages import msg
 from .direct_message_surface import steer_if_owner_typed
 from . import owner_model as om
@@ -60,10 +55,6 @@ from .quickstart_service import (APPROVE_BUTTON, BROWSER_LOGIN_PHONE_ALERT, BROW
                                  MEMORY_CANDIDATES_EXPIRED_TEXT, MEMORY_CANDIDATES_OUTDATED_TEXT, MEMORY_PROMPT_KINDS,
                                  REACTION_EVENT, TELEGRAM_PHOTO_ALBUM_SETTLE_SECONDS,
                                  TELEGRAM_RECEIVE_GRACE_SECONDS, PREPARED_IDS_PREFIX, prepared_ids, truncated_owner_message)
-
-#: Buttons that only show a Work's details; a tap on them is not an owner act (#762).
-VIEW_CONTROLS = ('p7v:', 'p7d:')
-
 
 def tapped_label(message, data):
     """The label of the button carrying ``data`` on the tapped ``message`` ('' when not shown)."""
@@ -81,12 +72,7 @@ class TelegramSurface(ConversationSurface):
 
     name = 'telegram'
     channel_prefix = 'telegram:'
-    #: Telegram shows a reaction on the owner's message, ``typing…`` and inline buttons.  #1593 (owner
-    #: decision 2026-12-07): no live draft while Work runs.  Telegram clients hold or block the owner's
-    #: own send while a bot draft is up (intended behavior, bugs.telegram.org/c/62189), so a long Work kept
-    #: the owner's messages on the clock icon.  The draft's Stop goes with it; a message still stops Work.
-    capabilities = SurfaceCapabilities(reactions=True, typing=True, live_drafts=False, buttons=True, native_stop=False,
-                                       action_approvals=True)
+    capabilities = SurfaceCapabilities(reactions=True, typing=True, buttons=True, action_approvals=True)
 
     #: The Bot API client method behind each presence action.
     PRESENCE_METHODS = {PRESENCE_REACT: 'set_message_reaction', PRESENCE_TYPING: 'send_chat_action'}
@@ -98,7 +84,7 @@ class TelegramSurface(ConversationSurface):
     def pairing(self):
         """The paired private chat of the current bot generation, or None while unpaired.
 
-        #208: None while work mode is on, so presence (👀, typing, drafts) is not attempted.
+        #208: None while work mode is on, so presence (👀 and typing) is not attempted.
         """
         if work_mode.active(self.service.store):return None
         cfg=self.service.store.config('telegram',{})
@@ -183,7 +169,7 @@ class TelegramSurface(ConversationSurface):
             return True,False
         except Exception as exc:  # presentation only
             # INFO, so the owner-private log can tell a Telegram refusal of a
-            # reaction/typing/draft apart from code that never sent it (#581
+            # reaction or typing apart from code that never sent it (#581
             # live discrepancy).  Only the method, error class and Telegram
             # status code are logged - never the description, text or token.
             LOG.info('telegram presence %s failed: %s status=%s',method,type(exc).__name__,getattr(exc,'status',None))
@@ -191,82 +177,10 @@ class TelegramSurface(ConversationSurface):
             # (status='timeout') or a lost connection is not (#909 review).
             return False,isinstance(exc,TelegramRejected)
 
-    def show_draft(self, job, state, text):
-        """One Stop-able draft edit: the dots after any step line (#718/#835/#858).
-
-        First Telegram's animated thinking block (`sendRichMessageDraft`,
-        `rich_draft_blocks`: the thinking block holds `text`).  Once that is refused for
-        this Work (`state.rich_draft_failed`) the plain `sendMessageDraft`
-        carries the same text; a refusal there too is the caller's fallback
-        to typing.  The text is never empty (an empty draft is a blank bubble
-        on the owner's iOS client, #581).  The same `draft_id` maps Stop back
-        to the Work either way (``ingest_stop``, the ``native_stop`` capability).
-        """
-        text=ai_text(text or draft_frame('',0))
-        draft_id=draft_id_for(job['id'],state.said)
-        can_stop=self.capabilities.native_stop
-        if not state.rich_draft_failed:
-            sent,refused=self._attempt('send_rich_message_draft',job['chat_id'],draft_id,rich_draft_blocks(text),can_stop=can_stop)
-            state.rich_draft_retry=not sent and not refused
-            if sent:
-                return True
-            # #908 (live 2026-09-30 22:58): the first draft after a restart timed out and the
-            # whole Work fell back to the plain draft.  Only Telegram refusing the rich draft
-            # retires it for this Work; a timeout falls back this once and the next edit retries.
-            if refused:state.rich_draft_failed=True
-        return self._attempt('send_message_draft',job['chat_id'],draft_id,text,can_stop=can_stop)[0]
-
     def consume_control(self, chat_id, message_id, markup):
         """Make a used inline control visibly inert; fall back to removing it."""
         if self._attempt('edit_message_reply_markup',chat_id,message_id,markup)[0]:return
         self._attempt('edit_message_reply_markup',chat_id,message_id,without_consumed(markup))
-
-    def ingest_stop(self, stopped, generation):
-        """Reconcile Telegram's Stop on a draft with real Work state.
-
-        Stop ends further drafts at once.  Whether anything was *cancelled*
-        is decided by the existing `cancel_focused_work` state machine: queued
-        Work is cancelled and that is said; running Work is not cancellable
-        mid-turn, so the owner is told it continues - never that it stopped.
-        Finished Work gets nothing, because its one reply is the answer.
-        """
-        service=self.service
-        with service.lock:
-            cfg=service.store.config('telegram',{})
-            chat=stopped.get('chat',{}) if isinstance(stopped,dict) else {}
-            draft_id=stopped.get('draft_id') if isinstance(stopped,dict) else None
-            if not (cfg.get('enabled') and cfg.get('generation')==generation and isinstance(chat,dict)
-                    and chat.get('type')=='private' and isinstance(chat.get('id'),int)
-                    and chat.get('id')==cfg.get('user_id') and isinstance(draft_id,int)):
-                return None
-            with service.store.db() as db:
-                rows=db.execute(f"SELECT * FROM jobs WHERE channel=? AND chat_id=? AND status IN {ws.sql_in(ws.ACTIVE)}",
-                                (f"telegram:{generation}",chat['id'])).fetchall()
-            # #518: the draft id changes after each message the Work sent; any of them stops it.
-            job=next((dict(row) for row in rows
-                      if draft_id in {draft_id_for(row['id'],said) for said in range(service.store.interim_count(row['id'])+1)}),None)
-            if not job:return 'finished'
-            state=service.presence.setdefault(job['id'],WaitState())
-            # A repeated Stop update (double tap, redelivery) says nothing twice.
-            if state.stopped:return 'duplicate'
-            state.stopped=True
-            cancelled,_reason=service.cancel_focused_work(job,service.issuer_owner_id(job))
-            current=service.store.job(job['id'])
-            if cancelled:
-                service.presence.pop(job['id'],None)
-                text=service.STOP_CANCELLED_TEXT
-            elif current and current['status']=='running':
-                # #606 T1: durable, so the CLI's separate MCP bridge process
-                # refuses its next call too, not only this process's loop.
-                service.store.append_config_list(WORK_STOP_KEY,job['id'],WORK_STOP_KEEP)
-                # #774: a stopped Work's location request continues nothing.
-                if service.context_observations.cancel_work_requests(job['id']):service.store.remove_telegram_photo(job['id'])
-                text=service.STOP_RUNNING_TEXT
-            else:
-                return 'finished'
-            try:service.telegram.send_message(job['chat_id'],text,reply_to=service.telegram_turns.source(job['id']))
-            except ProviderError:pass
-            return 'cancelled' if cancelled else 'running'
 
     def deliver_conversation_notice(self, text):
         """The best-effort half: the same text to the paired Telegram chat."""
@@ -471,71 +385,6 @@ class TelegramSurface(ConversationSurface):
                 service.store.update_notification(notification['id'],'unknown')
         return True
 
-    def task_progress_text(self, job_id):
-        """Return safe operational evidence without request or tool payloads.
-
-        A card is also the owner-facing recovery surface.  In particular, do
-        not let a restart or a lost Telegram response look like work that is
-        still running or a result that was certainly delivered.
-        """
-        service=self.service
-        labels={'queued':msg('state.queued'),'running':msg('state.running'),'succeeded':msg('state.succeeded'),'partial':msg('label.partly_done'),
-                'failed':msg('state.failed'),'cancelled':msg('state.cancelled'),'interrupted':msg('state.interrupted'),'unknown':msg('state.unknown'),
-                'awaiting_connection':msg('label.waiting_for_a_connection')}
-        with service.store.db() as db:
-            job=db.execute('SELECT status,delivery FROM jobs WHERE id=?',(job_id,)).fetchone()
-            rows=db.execute('SELECT tool,status FROM tool_events WHERE job_id=? AND tool!=? ORDER BY id LIMIT 12',(job_id,'model')).fetchall()
-        if not job:return msg('service.i_can_t_find_this_task')
-        lines=[msg('telegram_surface.job_status', status=labels.get(job['status'], job['status']))]
-        if rows:
-            lines.append(msg('telegram_surface.steps_processed', count=len(rows)))
-        elif job['status']=='queued':
-            lines.append(msg('service.waiting_to_run'))
-        elif job['status']=='running':
-            lines.append(msg('telegram_surface.agent_working'))
-        elif job['status']=='interrupted':
-            lines.append(msg('service.the_task_was_interrupted_by_a'))
-        elif job['status']=='awaiting_connection':
-            lines.append(msg('telegram_surface.waiting_connection'))
-        else:
-            lines.append(msg('service.see_the_full_result_in_the'))
-        if job['delivery']=='unknown':
-            lines.append(msg('service.telegram_delivery_could_not_be_verified'))
-        elif job['delivery']=='cancelled':
-            lines.append(msg('telegram_surface.delivery_cancelled'))
-        return '\n'.join(lines)
-
-    def update_task_card(self, job, state):
-        """Reconcile a task card that still exists for this Work.
-
-        Nothing sends a new card since #958 (queued Work shows only the 👀;
-        running Work the draft with Stop).  Cards sent before that change may
-        still sit in the owner's chat, so a state change keeps editing them
-        (and `running` deletes them) exactly as before; a Work without a card
-        is a no-op here.
-        """
-        service=self.service
-        card=service.store.task_card(job['id'])
-        if not card or card['message_id']<1 or card['state']==state:return
-        if state=='running':
-            if not service.store.mark_task_card_deleting(job['id'],card['message_id']):return
-            try:
-                deleted=service.telegram.delete_message(card['chat_id'],card['message_id'])
-            except ProviderError:
-                return
-            if deleted is True:
-                service.store.delete_task_card(job['id'],card['message_id'])
-            return
-        markup=service.task_card_markup(job['id'],state)
-        try:
-            with service.store.db() as db:
-                service.store.require_read_checkpoint_writer(db,terminal=ws.is_terminal(state))
-            service.telegram.edit_message_text(card['chat_id'],card['message_id'],
-                                               service.task_card_text(job['message'],state),markup)
-            service.store.save_task_card(job['id'],card['chat_id'],card['message_id'],state)
-        except ProviderError:
-            pass
-
     def ingest_settings_callback(self, callback, generation):
         """#814: the owner's apply/cancel for one Work's settings drafts.
 
@@ -721,27 +570,9 @@ class TelegramSurface(ConversationSurface):
             data=callback.get('data','')
             authorized=service._callback_authorized(cfg,generation,sender,chat)
             changed=False
-            #: (text, show_alert) for this tap's answerCallbackQuery.  Detail is
-            #: shown as the tap's own alert (#581) instead of a new bubble.
+            #: (text, show_alert) for this tap's answerCallbackQuery.
             alert=None
-            if authorized and isinstance(data,str) and data[:4] in ('p7v:','p7d:'):
-                job_id=data[4:]
-                job=service.store.job(job_id)
-                card=service.store.task_card(job_id) if data.startswith('p7v:') else None
-                turn=service.telegram_turns.get(job_id) if data.startswith('p7d:') else None
-                exact_surface=((card and card['chat_id']==sender and card['message_id']==message.get('message_id'))
-                               or (turn and turn['chat_id']==sender and turn['reply_message_id']==message.get('message_id')))
-                if (job and exact_surface and job['channel']==f"telegram:{generation}" and job['chat_id']==sender):
-                    progress=service.task_progress_text(job_id)
-                    if len(progress)<=200:
-                        alert=(progress,True)
-                    else:
-                        # An alert holds 200 characters; never truncate a
-                        # truth line (unknown delivery) - send it instead.
-                        try:service.telegram.send_message(sender,progress)
-                        except ProviderError:pass
-                    changed=True
-            elif authorized and isinstance(data,str) and data.startswith('p7r:'):
+            if authorized and isinstance(data,str) and data.startswith('p7r:'):
                 job_id=data[4:]
                 job=service.store.job(job_id)
                 turn=service.telegram_turns.get(job_id)
@@ -755,26 +586,6 @@ class TelegramSurface(ConversationSurface):
                                               reply_controls_markup(job_id,(CONTROL_RETRY,),consumed=(CONTROL_RETRY,)))
                     else:
                         alert=(reason,True)
-            elif authorized and isinstance(data,str) and data.startswith('p7c:'):
-                job_id=data[4:]
-                with service.store.db() as db:
-                    db.execute('BEGIN IMMEDIATE')
-                    job=db.execute('SELECT * FROM jobs WHERE id=?',(job_id,)).fetchone()
-                    card=service.store.telegram.card_row(db,job_id)
-                    if (job and card and card['message_id']==-2 and isinstance(message.get('message_id'),int)
-                            and card['chat_id']==sender and job['channel']==f"telegram:{generation}"
-                            and job['chat_id']==sender and job['status']=='queued'):
-                        service.store.telegram.confirm_unknown_card(db,job_id,message['message_id'])
-                        card=service.store.telegram.card_row(db,job_id)
-                    if (job and card and card['chat_id']==sender and card['message_id']==message.get('message_id')
-                            and job['channel']==f"telegram:{generation}" and job['chat_id']==sender and job['status']=='queued'):
-                        db.execute("UPDATE jobs SET status='cancelled',error=?,delivery='cancelled' WHERE id=? AND status='queued'",(msg('telegram_surface.cancelled_by_owner'),job_id))
-                        changed=db.total_changes==1
-                        job=dict(job)
-                if changed:
-                    if service.context_observations.cancel_work_requests(job_id):service.store.remove_telegram_photo(job_id)
-                    service.update_task_card(job,'cancelled')
-                    service._clear_queued_presence(job)
             elif authorized and isinstance(data,str) and data.startswith('p7x:'):
                 choice=service.store.telegram_context_choice(data[4:])
                 exact=(choice and choice['state']=='offered' and choice['generation']==generation
@@ -1122,7 +933,7 @@ class TelegramSurface(ConversationSurface):
                             {'inline_keyboard':[]})
                         except ProviderError:pass
                         changed=True
-            if authorized and changed and isinstance(data,str) and data[:4] not in VIEW_CONTROLS:
+            if authorized and changed and isinstance(data,str):
                 # #762: the owner's act enters the conversation the next turn reads.
                 service.record_owner_tap(tapped_label(message,data),message.get('text') or message.get('caption'),
                                          f"telegram:{generation}")
@@ -1387,7 +1198,7 @@ class TelegramSurface(ConversationSurface):
                     service.offer_telegram_context_choices(task_id,sender,generation)
                 # An ordinary request gets no card: short Work answers in one
                 # bubble; queued Work shows only the 👀 on the owner's message
-                # and running Work gets native typing/draft presence
+                # and running Work gets native typing presence
                 # (`acknowledge_long_work`, #510/#581/#958).
             if authorized and task_id and not paired and not guided_context and not has_photo \
                     and service.is_natural_language(text):
@@ -1519,9 +1330,6 @@ class TelegramSurface(ConversationSurface):
             control=None
             if isinstance(update.get('callback_query'),dict):
                 control=lambda:service.ingest_callback(update['callback_query'],cfg['generation'])
-            elif isinstance(update.get('stopped_message_generation'),dict):
-                # #581: the owner pressed Stop on a draft.
-                control=lambda:service.ingest_stop(update['stopped_message_generation'],cfg['generation'])
             elif isinstance(update.get('message_reaction'),dict):
                 # #996: the owner's emoji on an assistant message.
                 control=lambda:service.ingest_reaction(update['message_reaction'],cfg['generation'])
