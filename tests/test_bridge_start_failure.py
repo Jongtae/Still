@@ -115,9 +115,18 @@ class RelayStartFailure(Harness):
             starts.append(1)
             raise OSError('address unavailable')
         self.script([plan('codex', 'Look it up.')])
-        with mock.patch.object(work_executor, 'BrowserRelay', refused):
+        failures = []
+        notice = self.service.work_executor._transport_fallback_notice
+
+        def seen(engine, meta):
+            failures.append(meta)
+            return notice(engine, meta)
+        with mock.patch.object(work_executor, 'BrowserRelay', refused), \
+                mock.patch.object(self.service.work_executor, '_transport_fallback_notice', seen):
             _job, row = self.run_work('알려줘')
         self.assertEqual(len(starts), 2, 'one retry')
+        # Not launched: the attempt is not-sent and an admitted cloud call is given back (#211).
+        self.assertEqual(failures[0]['launched'], False)
         self.assertEqual(self.engine.turns, [], 'no CLI turn without the relay')
         self.assertEqual(row['status'], 'failed')
         self.assertIn(bounded_execution.BRIDGE_UNAVAILABLE_TEXT, row['response'] or row['error'] or '')

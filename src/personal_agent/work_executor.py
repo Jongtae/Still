@@ -1766,9 +1766,11 @@ class WorkExecutor:
                     served.connector_approval_note=lambda arguments,job=job: service.connector_approval_note(job,arguments)
                 try:
                     # #2137: without the relay the CLI would run without the owner-state and browser tools; like a
-                    # bridge that cannot start (#1130), the turn stops with the reason instead of falling short.
+                    # bridge that cannot start (#1130), the turn stops with the reason instead of falling short.  The CLI
+                    # never launched, so an admitted cloud call is given back (#211).
                     if cli_browser and relay is None:
-                        raise ExecutionError(BRIDGE_UNAVAILABLE_TEXT,failure_class=BRIDGE_UNAVAILABLE,reason='relay-not-started')
+                        raise ExecutionError(BRIDGE_UNAVAILABLE_TEXT,failure_class=BRIDGE_UNAVAILABLE,reason='relay-not-started',
+                                             meta={'launched':False})
                     execution_options={'context':adapter_context}
                     if run.image_inputs:execution_options['images']=run.image_inputs
                     if work_model:execution_options['model']=work_model
