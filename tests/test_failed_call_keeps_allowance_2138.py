@@ -32,6 +32,19 @@ class FailedCallTests(unittest.TestCase):
         self.assertEqual(failed['history'][-1]['outcome'], 'failed')
         self.assertEqual(failed['rung'], trust.RUNGS[trust.RUNGS.index(rung) - 1])
 
+    def test_undoing_an_earlier_owner_change_keeps_a_later_failure_lowering(self):
+        trust.set_rung(self.store, self.target, 'mandate')
+        change = trust.set_operation(self.store, self.target, 'read_public', 'read')['revision']
+        trust.observe(self.store, self.target, 'list_notes', 'failed', 'work-1')
+        restored = trust.undo(self.store, self.target, change)
+        self.assertEqual(restored['rung'], 'approve')
+        self.assertNotIn('read_public', restored['operations'])
+
+    def test_undoing_an_owner_rung_change_still_restores_it(self):
+        trust.set_rung(self.store, self.target, 'mandate')
+        change = trust.set_rung(self.store, self.target, 'report')['revision']
+        self.assertEqual(trust.undo(self.store, self.target, change)['rung'], 'mandate')
+
     def test_an_owner_change_still_moves_the_revision(self):
         before = self.identity()
         trust.observe(self.store, self.target, 'list_notes', 'failed', 'work-1')

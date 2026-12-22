@@ -286,10 +286,17 @@ def undo_snapshot(record, change_id):
     """Only the current authority revision is exactly undoable; older changes cannot overwrite it."""
     if record['state'] != 'active' or not change_id or record['revision'] != change_id:
         raise ValueError(msg('trust_record.record_changed'))
-    entry = next((row for row in reversed(record['history']) if row.get('id') == change_id), {})
+    history = record['history']
+    index = next((index for index in range(len(history) - 1, -1, -1) if history[index].get('id') == change_id), None)
+    entry = history[index] if index is not None else {}
     if not isinstance(entry.get('before'), dict):
         raise ValueError(msg('trust_record.no_previous_record'))
-    return entry['before']
+    before = entry['before']
+    # #2138: a failure after the undone change lowered the rung without a new revision; undo keeps that lowering.
+    if any(row.get('change') == 'observed' and row.get('rung') for row in history[index + 1:]) \
+            and before.get('rung') in RUNGS and record['rung'] in RUNGS:
+        before = {**before, 'rung': min(before['rung'], record['rung'], key=RUNGS.index)}
+    return before
 
 
 def undo(store, name, change_id):
