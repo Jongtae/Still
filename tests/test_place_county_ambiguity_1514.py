@@ -7,7 +7,8 @@ tool, current-context store and capability path, with the fake geocoder of #1186
 import sqlite3
 import tempfile
 import unittest
-from pathlib import Path
+
+from personal_agent.quickstart_store import QuickStore
 
 from personal_agent.context_observations import ContextObservations
 from personal_agent.local_tools import PLACE_RESOLVER_REVISION
@@ -65,27 +66,19 @@ class OldKeptGeocodeTests(SavedPlaceResolutionTests):
 class StoreUpgradeTests(unittest.TestCase):
     def test_a_store_made_before_the_revision_gains_the_column_and_keeps_its_rows(self):
         with tempfile.TemporaryDirectory() as tmp:
-            path = Path(tmp) / 'old.db'
-            db = sqlite3.connect(path)
+            store = QuickStore(tmp)
+            db = sqlite3.connect(store.path)
             db.execute('CREATE TABLE place_resolutions(memory_id TEXT PRIMARY KEY, memory_key TEXT NOT NULL, '
                        'latitude REAL NOT NULL, longitude REAL NOT NULL, region_json TEXT NOT NULL, '
                        'resolved_at REAL NOT NULL)')
             db.execute("INSERT INTO place_resolutions VALUES ('m','profile.place.home',1,2,'{}',3)")
-            db.execute('CREATE TABLE memories(id TEXT PRIMARY KEY)')
             db.commit()
             db.close()
 
-            class Store:
-                def db(self):
-                    connection = sqlite3.connect(path)
-                    connection.row_factory = sqlite3.Row
-                    return connection
-
-            ContextObservations(Store())
-            db = sqlite3.connect(path)
+            ContextObservations(store)
+            db = sqlite3.connect(store.path)
             self.assertEqual(db.execute('SELECT memory_id, resolver FROM place_resolutions').fetchall(), [('m', None)])
             db.close()
-
 
 if __name__ == '__main__':
     unittest.main()
