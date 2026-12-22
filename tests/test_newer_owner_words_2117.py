@@ -299,6 +299,29 @@ class ConnectorInFlight(Mode, effects.EffectBoundary):
         self.assertFalse(connector_change_refused(self.store, self.job['id']))
         self.assertEqual(self.call()['behavior'], 'allow')
 
+    def test_a_stored_secret_in_the_steer_never_reaches_the_worker_2137(self):
+        # Codex review on #2163: the steer goes back to the worker's model, so known secrets are redacted,
+        # and a steer that cannot be redacted is not shown (fail closed), as the #2117 path does.
+        secret = 'secret-key-value-123456789'
+        save_slot(self.store, 'money', ['pay.test'], secret, money=True)
+        self.switch(True)
+        trust_record.set_money(self.store, self.target, True)
+        self.job = self.store.job(typed(self.store, 'Pay the invoice', 'owner-work'))
+        status(self.store, self.job['id'], 'running')
+        for key, broken in (('steer-secret', False), ('steer-unreadable', True)):
+            with self.subTest(broken=broken):
+                source = typed(self.store, f'Use {secret} instead', key, channel=self.job['channel'])
+                self.assertTrue(self.store.add_steer(self.job['id'], source, f'Use {secret} instead'))
+                if broken:
+                    with mock.patch.object(self.service, '_redact_known_secrets', side_effect=ValueError('no')):
+                        denied = self.call()
+                    self.assertIn(NEWER_WORDS_UNREADABLE, denied['message'])
+                else:
+                    denied = self.call()
+                    self.assertIn('Use ', denied['message'])
+                self.assertEqual(denied['behavior'], 'deny')
+                self.assertNotIn(secret, denied['message'])
+
 def test_a_condition_checks_own_order_never_waits(case):
     """No worker reads inside a check: a stop-loss it sends must not wait for one."""
     row = setup_check(case)

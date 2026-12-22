@@ -6166,7 +6166,8 @@ class AgentService:
             from .agent_runtime import line_rehearsal
             with self.store.db() as db:
                 if line_rehearsal(db,job['id']):return refused(msg('lines.rehearsal_not_sent'),rehearsal=True)
-            from .agent_runtime import STEER_EVENT, STEER_FIRST_TEXT, claim_newer_owner_words, claim_owner_steers
+            from .agent_runtime import (NEWER_WORDS_UNREADABLE, STEER_EVENT, STEER_FIRST_TEXT, claim_newer_owner_words,
+                                        claim_owner_steers)
             # #2137: what the owner typed into this running Work reaches its worker before a change, as on the
             # direct route and the bridge (#1801).  Like theirs, the call was not run and owes nothing: the
             # worker decides again with the owner's words, so no refused change is recorded.
@@ -6179,6 +6180,9 @@ class AgentService:
                 steer=claim_owner_steers(self.store,job['id'],handed)
                 if steer:
                     handed(STEER_EVENT,'call_not_run',json.dumps({'scope':'connector_permission'}))
+                    # Stored secrets never go back to the worker's model; unreadable words are not shown (#2117).
+                    try:steer=str(self._redact_known_secrets(steer))
+                    except Exception:steer=NEWER_WORDS_UNREADABLE
                     return {'behavior':'deny','message':f'{STEER_FIRST_TEXT}\n{steer}'}
             # #2117: a scheduled run reads what the owner typed since before it changes anything.
             newer=claim_newer_owner_words(self.store,job['id'],redact=self._redact_known_secrets,planned_at=asked_at)
