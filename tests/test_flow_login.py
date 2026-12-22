@@ -1327,7 +1327,7 @@ class LoginPromptAndThreads(LoginHarness):
     def test_a_recorded_sign_in_whose_cookies_are_gone_gets_the_note(self):
         self.store_cookie()
         self.service._record_owner_signin('fixture.test', None)
-        self.profile.jar.save_export({'fixture.test': []})
+        self.profile.jar.save_export({'fixture.test': []}, imported={'fixture.test'})
         _job_id, prompt, _buttons, _notification = self.login_work()
         self.assertIn(BROWSER_LOGIN_NO_SESSION_LINE, prompt['text'], 'signed out or deleted since: no claim of a session')
 

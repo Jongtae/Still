@@ -94,8 +94,6 @@ PARK_ORIGIN = -30000
 #: #936: the most page dialogs one step records, and how much of each it keeps.
 DIALOG_RECORDS = 5
 DIALOG_TEXT_LIMIT = 200
-#: #174: the declared step effects under which a page's own non-payment confirmation is accepted.
-CONFIRMING_EFFECTS = ('mutate', 'payment')
 
 #: #1082: how long a navigate answer waits for the page's presentation read; past it the values are null.
 PRESENTATION_READ_SECONDS = 1.0
@@ -2661,11 +2659,8 @@ class Worker:
         self.step_refused = self.refused_submits
         self.step_posted = self.posted_submits
         # #936: a page's own alert/confirm/prompt during this step is answered by its rule.
-        # #174: with the step's own declared effect (absent or unknown confirms nothing).
-        effect = command.get('effect')
         self.dialog_step = {'approved': command.get('dialog_approved') is True,
-                            'confirm_ok': command.get('confirm_ok') is True,
-                            'effect': effect if effect in CONFIRMING_EFFECTS else None, 'dialogs': []}
+                            'confirm_ok': command.get('confirm_ok') is True, 'dialogs': []}
         self._step_ident = ident
         self.report_step()   # #791: before any page script or native input
         # Only a step the parent consumed an owner approval for may let a

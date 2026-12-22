@@ -510,28 +510,6 @@ AUTHORITY_DEFAULT = 'default'
 #: select one (see ``_with_suggestion``).
 CONSEQUENTIAL_INTENTS = frozenset({INTENT_CALENDAR_CREATE})
 
-#: Routes that answer with the ordinary model conversation.  They never
-#: compete for ambiguity, because losing one costs the owner nothing.
-DEFAULT_ROUTE_INTENTS = frozenset({INTENT_CONVERSATION, INTENT_RESEARCH})
-
-
-INTENT_LABELS = {
-    INTENT_KNOWLEDGE: msg('conversation_handoff.knowledge'),
-    INTENT_SETTINGS: msg('conversation_handoff.settings'),
-    INTENT_WORKSPACE_SEARCH: msg('conversation_handoff.workspace_search'),
-    INTENT_NOTE_CREATE: msg('conversation_handoff.note_create'),
-    INTENT_NOTE_LIST: msg('conversation_handoff.note_list'),
-    INTENT_MAIN_AI: msg('conversation_handoff.main_ai'),
-    INTENT_DEVELOPER_MODE: msg('conversation_handoff.developer_mode'),
-    INTENT_CALENDAR_CREATE: msg('handoff.create_event'),
-    INTENT_MAIL_SEARCH: msg('projection.find_mail'),
-    INTENT_DRIVE_READ: msg('conversation_handoff.drive_read'),
-    INTENT_SAVED_CONTEXT: msg('conversation_handoff.saved_context'),
-    INTENT_RESEARCH: msg('conversation_handoff.research'),
-    INTENT_CONVERSATION: msg('conversation_handoff.conversation'),
-    INTENT_UNSUPPORTED: msg('conversation_handoff.unsupported'),
-}
-
 #: #705: the exact commands ``IntentClassifier.explicit`` takes, each with its
 #: owner-facing usage line.  The /help reply and a full ``settings_read`` both
 #: list these, so the owner and the owner's AI see the same commands.
@@ -2244,10 +2222,6 @@ class ConnectorHandoff:
             rows = {key: row for key, row in rows.items() if row != current}
             self.store.secret(CONVERSATION_RESUME_KEY, rows)
             return current['work_id']
-
-    def parked_for(self, owner_id):
-        """Distinct connector ids this owner has requests parked for; no content."""
-        return tuple(dict.fromkeys(row['connector_id'] for row in self.records(owner_id=owner_id)))
 
     def supersede(self, connector_id=None, owner_id=None, *, work_id=None, except_work_id=None):
         """Withdraw only the selected owner's Work(s), never unrelated waits."""

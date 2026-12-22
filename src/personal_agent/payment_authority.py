@@ -402,7 +402,7 @@ class PaymentAuthority:
         """The loss-cap state of a capped ``root``: ``(held, reached, day, lifted, loss_unknown, losses)``.
 
         ``held`` are its latched caps (written, or noted and being written) in the current windows, ``reached`` the
-        caps the ledger measured on ``db`` refuses now (``owner_roots.reached_caps``), ``day`` the settlement day's
+        caps the ledger measured on ``db`` refuses now (``owner_roots.loss_cap_state``), ``day`` the settlement day's
         window, ``lifted`` the caps the owner continued past for that day (#1849), and ``loss_unknown`` whether any
         configured cap lacks a measurement for any source. The last item is the underlying ledger measurement.
         """
@@ -619,11 +619,6 @@ class PaymentAuthority:
                                      notice_window=window,notice_at=created if isinstance(created,(int,float)) else 0)
         if not continued:return None
         return {'account':account,'delegation':delegation,'caps':list(dict.fromkeys(cap for _root,cap in continued))}
-
-    def _pending_latch(self, db, root_id, windows):
-        """The first noted but unwritten latch of ``root_id`` in ``windows``, or None (``_pending_latches``)."""
-        found=self._pending_latches(db,root_id,windows)
-        return found[0] if found else None
 
     def _pending_latches(self, db, root_id, windows):
         """Reached caps noted but not yet written (their dispatch's transaction is still open) hold as latches."""

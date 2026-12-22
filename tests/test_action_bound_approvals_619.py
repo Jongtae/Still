@@ -27,15 +27,8 @@ from test_owner_settings_conversation import _Case
 HOST, FakeApprovals, INPUT = code_secrets.HOST, code_secrets.FakeApprovals, connect_effects.INPUT
 
 
-class NeverJudged:
-    """A judgment surface that fails the test if a press is ever judged."""
-
-    def press_commits_payment(self, *args, **kwargs):
-        raise AssertionError('#619: no browser press is judged')
-
-
 def opened(approvals=None):
-    browser, driver = session(judgments=NeverJudged(), approvals=approvals or Approvals())
+    browser, driver = session(approvals=approvals or Approvals())
     browser.open({'url': ORIGIN + '/one-press', 'effect': 'navigate'})
     return browser, driver
 
@@ -127,13 +120,12 @@ class FormCheckUnknown(unittest.TestCase):
                          'Place order?', 'Buy now?', 'Would you like to order this item for $20?',
                          '注文してもよろしいですか? ¥2,000', '12,000원 주문하시겠습니까?', 'Place order ($20)?',
                          'Buy now for €5?', 'Reorder this item?', 'Cancel this order and pay $5?'):
-            for effect in ('read', 'navigate', 'mutate'):
-                with self.subTest(question=question, effect=effect):
-                    self.assertTrue(bs.commit_question(question))
-                    state = types.SimpleNamespace(owner_visible=False, dialog_step={
-                        'approved': False, 'confirm_ok': True, 'effect': effect, 'dialogs': []})
-                    self.assertIs(WORKER.js_dialog(state, 'confirm', question), False)
-                    self.assertEqual(state.dialog_step['dialogs'][0]['outcome'], 'declined_payment')
+            with self.subTest(question=question):
+                self.assertTrue(bs.commit_question(question))
+                state = types.SimpleNamespace(owner_visible=False, dialog_step={
+                    'approved': False, 'confirm_ok': True, 'dialogs': []})
+                self.assertIs(WORKER.js_dialog(state, 'confirm', question), False)
+                self.assertEqual(state.dialog_step['dialogs'][0]['outcome'], 'declined_payment')
             approved = types.SimpleNamespace(owner_visible=False, dialog_step={'approved': True, 'dialogs': []})
             self.assertIs(WORKER.js_dialog(approved, 'confirm', question), True, 'the owner approved that press')
 
@@ -145,7 +137,7 @@ class FormCheckUnknown(unittest.TestCase):
             with self.subTest(question=question):
                 self.assertTrue(bs.commit_question(question))
                 state = types.SimpleNamespace(owner_visible=False, dialog_step={
-                    'approved': False, 'confirm_ok': True, 'effect': 'mutate', 'dialogs': []})
+                    'approved': False, 'confirm_ok': True, 'dialogs': []})
                 self.assertIs(WORKER.js_dialog(state, 'confirm', question), False)
         self.assertFalse(hasattr(bs, 'WITHDRAW_QUESTION'))
 

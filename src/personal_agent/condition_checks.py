@@ -72,7 +72,7 @@ def failure_cooldown(streak, interval):
 
 
 def _state_acceptable(text):
-    """``write_check_state``'s own rule: empty (discard) or a JSON object of at most ``MAX_STATE_BYTES``."""
+    """``seal_check_state``'s own rule: empty (discard) or a JSON object of at most ``MAX_STATE_BYTES``."""
     if not text.strip():
         return True
     try:

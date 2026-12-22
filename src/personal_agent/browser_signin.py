@@ -1080,11 +1080,8 @@ class BrowserSignin:
         now=time.time() if now is None else now
         row=service._browser_login(work_id)
         if not row or row.get('state') not in ('offered','closing'):return None
-        if not row.get('window'):
-            # #749: a row an older version left waiting without its window id: nothing can close or
-            # settle that window, so it expires (never re-queued) and a later login page may ask again.
-            return service._settle_browser_login(work_id,row.get('nonce'),'expire',closed=False)
-        window,nonce=row['window'],row.get('nonce')
+        window,nonce=row.get('window'),row.get('nonce')
+        # A window this process did not open (or a row with none, #749) can never close or settle: it expires.
         if not service.browser_profile.login_window_known(window):
             return service._settle_browser_login(work_id,nonce,'expire',closed=False)
         outcome=service.browser_profile.login_window_outcome(window)

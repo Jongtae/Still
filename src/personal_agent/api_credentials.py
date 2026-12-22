@@ -290,7 +290,7 @@ class ApiCredentials:
         return ''
 
     def _state_strings(self, token, cipher=None):
-        """The redacted string values of one saved run-state ciphertext (``state_values``' rule).
+        """The redacted string values of one saved run-state ciphertext.
 
         #778: every long string except those under ``plain``; a plain value that also occurs
         elsewhere in the state is still redacted.
@@ -386,10 +386,6 @@ class ApiCredentials:
         """The check's saved state, or '' when none, unreadable or saved for other check code."""
         return self._read_bound(CHECK_STATE_PREFIX + check_id, {'check': check_id, 'digest': digest}, strict=strict)
 
-    def write_check_state(self, check_id, digest, text):
-        """Save the check's state under the same rules as a set's run state; False when refused."""
-        return self._write_bound(CHECK_STATE_PREFIX + check_id, lambda: {'check': check_id, 'digest': digest}, text)
-
     def seal_check_state(self, check_id, digest, text, work_plain=None):
         """The check's state, checked and encrypted for ``store_sealed``; raises like ``_seal``."""
         return self._seal(CHECK_STATE_PREFIX + check_id, lambda: {'check': check_id, 'digest': digest}, text,
@@ -422,15 +418,3 @@ class ApiCredentials:
         records = self.store.secret_items(CHECK_STATE_PREFIX) if callable(getattr(self.store, 'secret_items', None)) else {}
         return [key[len(CHECK_STATE_PREFIX):] for key in records]
 
-    def state_values(self):
-        """String values in every saved run state, for the redaction boundary (tokens, keys)."""
-        values = []
-        records = self.store.secret_items(STATE_PREFIX) if callable(getattr(self.store, 'secret_items', None)) else {}
-        if not records:
-            return ()
-        for token in records.values():
-            try:
-                values.extend(self._state_strings(token))
-            except Exception:
-                continue
-        return tuple(values)

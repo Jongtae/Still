@@ -276,27 +276,6 @@ def capped(root):
     return bool(root) and any(root.get(key) is not None for key in LOSS_CAPS)
 
 
-def loss_refusal(root, losses):
-    """#1832 (D3 A): ``(code, loss)``: why ``root``'s loss caps refuse a new state-changing action, or ``(None, None)``.
-
-    ``losses`` is ``LedgerService.losses_in`` for the root's line (``{source: {'day', 'cumulative'}}``), or None
-    when it could not be read.  Fail closed: a cap whose loss the ledger cannot measure (no source, or no value
-    the destination reported in the window) refuses.  Losses of several sources add up; a gain in one never
-    offsets a loss in another.  Nothing the AI declares and no terms target enters here, so neither can raise a
-    cap.  ``loss`` is the measured loss (a ``Decimal``) or None.
-    """
-    found = reached_caps(root, losses)
-    return found[0][:2] if found else (None, None)
-
-
-def reached_caps(root, losses):
-    """#1832: every cap of ``root`` that refuses now, as ``(code, loss, limit)``: reached caps, and ``LOSS_UNKNOWN``
-    for a cap whose loss cannot be measured.  Each cap is judged on its own, so a reached cumulative cap is found
-    (and latched) even while the day cap is also reached or unmeasurable (Codex P1 on #1845)."""
-    reached, _loss_unknown = loss_cap_state(root, losses)
-    return reached
-
-
 def _cap_measurements(losses, window):
     return [item[window] for item in (losses or {}).values()]
 
@@ -351,7 +330,16 @@ def measured_limits(root, losses):
 
 
 def loss_cap_state(root, losses):
-    """Return every reached window (or unknown loss), and whether any cap lacks data."""
+    """#1832: ``(reached, loss_unknown)``: every cap of ``root`` that refuses a new state-changing action now, as
+    ``(code, loss, limit)``, and whether any configured cap lacks a measurement.
+
+    ``losses`` is ``LedgerService.losses_in`` for the root's line (``{source: {'day', 'cumulative'}}``), or None
+    when it could not be read.  Fail closed: a cap whose loss the ledger cannot measure (no source, or no value
+    the destination reported in the window) refuses as ``LOSS_UNKNOWN``.  Losses of several sources add up; a
+    gain in one never offsets a loss in another.  Each cap is judged on its own, so a reached cumulative cap is
+    found (and latched) even while the day cap is also reached or unmeasurable (Codex P1 on #1845).  Nothing the
+    AI declares and no terms target enters here, so neither can raise a cap.
+    """
     found = []
     loss_unknown = False
     for code, window in CAP_WINDOWS.items():
@@ -404,11 +392,6 @@ def latch_holds(db, root_id, trip):
 def _wider(limit, earlier):
     """Whether ``limit`` allows more than ``earlier``; None is no limit."""
     return earlier is not None and (limit is None or limit > earlier)
-
-
-def tripped(db, root_id, windows):
-    """#1832: the reached cap whose latch holds for ``root_id`` (or a root it replaced) in ``windows``, or None."""
-    return next(iter(tripped_codes(db, root_id, windows)), None)
 
 
 def tripped_codes(db, root_id, windows):
@@ -800,14 +783,6 @@ def standing(db, now):
     return [_row(record) for record in db.execute(
         'SELECT * FROM owner_roots WHERE kind=? AND revoked_at IS NULL AND (ends_at IS NULL OR ends_at>?) '
         'ORDER BY created_at, id', (KIND_STANDING, now))]
-
-
-def covering_standing(db, now, kind, capability=None, amount=None):
-    """The first standing delegation that covers one action now, or None."""
-    for root in standing(db, now):
-        if refusal(root, now, kind, capability, amount) is None:
-            return root
-    return None
 
 
 def duplicate(db, now, root_id, key, preparation_id):

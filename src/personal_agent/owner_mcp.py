@@ -117,24 +117,12 @@ def set_confirmed(store, engine_id, names, *, transaction=None):
     return clean
 
 
-def revision(store, engine_id):
-    """Owner confirmation revision, including disconnect/reconnect with the same names."""
-    rows=store.config(CONFIRMED_KEY,{})
-    revisions=rows.get('_revisions',{}) if isinstance(rows,dict) else {}
-    return revisions.get(engine_id,'') if isinstance(revisions,dict) else ''
-
-
 def server_revision(store, engine_id, name):
     """#619: the confirmation revision of one server the owner confirmed ('' before its first change)."""
     rows = store.config(CONFIRMED_KEY, {})
     servers = rows.get('_server_revisions', {}) if isinstance(rows, dict) else {}
     engine = servers.get(engine_id) if isinstance(servers, dict) else None
     return str(engine.get(name, '')) if isinstance(engine, dict) else ''
-
-
-def all_confirmed(store):
-    """Every confirmed server name, across engines."""
-    return {name for engine_id in ENGINES for name in confirmed(store, engine_id)}
 
 
 def tool_server(tool_name):

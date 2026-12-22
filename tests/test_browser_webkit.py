@@ -92,7 +92,7 @@ class JarTests(unittest.TestCase):
         self.assertEqual([(row['site'], row['cookies'], row['last_used']) for row in sites],
                          [('news.test', 1, 1000.0), ('shop.test', 2, 1000.0)])
         self.assertNotIn(value, flat(sites))
-        self.assertIn(value, flat(self.jar.cookies()), 'the worker import gets the values back')
+        self.assertIn(value, flat(self.jar.import_rows()[1]), 'the worker import gets the values back')
 
     def test_last_used_moves_only_for_sites_this_worker_opened(self):
         self.jar.save_export({'shop.test': [cookie('shop.test')], 'news.test': [cookie('news.test')]}, hosts=[])
@@ -105,7 +105,7 @@ class JarTests(unittest.TestCase):
     def test_expired_rows_are_not_imported_and_remove_clear_work(self):
         self.jar.save_export({'shop.test': [cookie('shop.test', expires=500.0), cookie('shop.test', 'live', expires=5000.0)],
                               'news.test': [cookie('news.test')]})
-        self.assertEqual(sorted(row['name'] for row in self.jar.cookies()), ['live', 'sid'])
+        self.assertEqual(sorted(row['name'] for row in self.jar.import_rows()[1]), ['live', 'sid'])
         self.assertTrue(self.jar.remove('shop.test'))
         self.assertFalse(self.jar.remove('shop.test'))
         self.assertEqual([row['site'] for row in self.jar.sites()], ['news.test'])
@@ -119,7 +119,8 @@ class JarTests(unittest.TestCase):
         other = CookieJar(self.jar.path, MemoryKey(MemoryKey().create()), self.clock)
         self.assertEqual(other.state(), 'unreadable')
         self.assertEqual(other.sites(), [])
-        self.assertEqual(other.cookies(), [])
+        with self.assertRaises(JarError):
+            other.import_rows()
         with self.assertRaises(JarError):
             other.remove('shop.test')
         missing = CookieJar(self.jar.path, MemoryKey(), self.clock)
@@ -686,11 +687,11 @@ class DriverProtocolTests(unittest.TestCase):
             driver.goto('https://shop.test/hang', 1)
         self.assertFalse(driver.alive(), 'an unresponsive worker is killed')
         driver.goto('https://shop.test/ok', 3)
-        self.assertEqual(driver.restarts, 1)
+        self.assertEqual(driver.starts - 1, 1)
         with self.assertRaises(bs.WorkerError):
             driver.goto('https://shop.test/crash', 3)
         driver.goto('https://shop.test/again', 3)
-        self.assertEqual(driver.restarts, 2)
+        self.assertEqual(driver.starts - 1, 2)
         imports = [c for c in self.commands() if c['op'] == 'cookies_import']
         self.assertEqual(len(imports), 3, 'every (re)start imports the jar again')
 

@@ -52,7 +52,6 @@ INPUT_PATH = '/api/remote-login/input'
 DONE_PATH = '/api/remote-login/done'
 PUBLIC_PATHS = frozenset({PAGE_PATH, FRAME_PATH, INPUT_PATH, DONE_PATH})
 COOKIE_NAME = 'agentos_remote_login'
-INPUT_KINDS = ('tap', 'text', 'key', 'nav', 'dialog', 'layout')
 DIALOG_ANSWERS = ('ok', 'cancel')
 KEYS = ('Enter', 'Backspace', 'Tab')
 NAV_ACTIONS = ('back', 'reload')

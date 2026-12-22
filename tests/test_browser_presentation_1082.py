@@ -398,7 +398,7 @@ class FakeWorkerProcess(unittest.TestCase):
         with self.assertRaises(bs.WorkerError):
             driver.goto('https://shop.test/crash', 5)
         driver.goto('https://shop.test/b', 5)   # restarted on the next call
-        self.assertEqual(driver.restarts, 1)
+        self.assertEqual(driver.starts - 1, 1)
         self.assertEqual(self.starts(), [['--locale', 'ja-JP', '--timezone', 'Asia/Tokyo']] * 2)
         self.assertEqual(driver.presentation['locale'], 'ja-JP')
 

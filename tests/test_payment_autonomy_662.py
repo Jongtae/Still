@@ -50,7 +50,7 @@ class Mode:
 
     def browser(self, job):
         driver = FakeDriver()
-        browser = bs.BrowserSession(lambda: driver, work_id=job['id'], judgments=prior.NeverJudged(),
+        browser = bs.BrowserSession(lambda: driver, work_id=job['id'],
                                     approvals=self.service.browser_approvals_for(job))
         browser.open({'url': ORIGIN + '/one-press', 'effect': 'navigate'})
         return browser, driver

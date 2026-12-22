@@ -331,7 +331,7 @@ class FakeDriver:
             if target is not None:
                 self.values.setdefault(self.url, {})[target['index']] = value
 
-    def click(self, index, timeout, approved=False, confirm_ok=False, effect=None, *, payment_submit_scope=None):
+    def click(self, index, timeout, approved=False, confirm_ok=False, *, payment_submit_scope=None):
         """As the worker: a submit of a payment form is cancelled and held unless an approved
         step's allowance names that form (its own or its label's payment form, else any, #700)."""
         self.log.append(('click', index, timeout))
@@ -381,7 +381,7 @@ class FakeDriver:
         self._post(form, timeout)
         return {'navigated': True}
 
-    def type(self, index, text, timeout, approved=False, confirm_ok=False, effect=None, *, payment_submit_scope=None):
+    def type(self, index, text, timeout, approved=False, confirm_ok=False, *, payment_submit_scope=None):
         self.log.append(('type', index, text, timeout))
         self.approved.append(approved)
         self.values.setdefault(self.url, {})[index] = text
@@ -1445,18 +1445,6 @@ class LoginAndBudgetTests(unittest.TestCase):
                 self.assertNotIn('password@', flat(result))
                 self.assertFalse(any(key.startswith('_') for key in result))
 
-    def test_login_page_still_offers_to_an_older_approvals_signature(self):
-        """#340: a keyword rejected by an older surface must not swallow the offer."""
-        offers = []
-        class OfferingApprovals(Approvals):
-            def login_required(self, url, explicit=False):
-                offers.append((url, explicit))
-                return 'login offered'
-        sess, _ = session(approvals=OfferingApprovals())
-        result = sess.open({'url': ORIGIN + '/login?continue=%2Faccount', 'effect': 'navigate'})
-        self.assertEqual(offers, [(ORIGIN + '/login', False)])
-        self.assertEqual(result['next_step'], 'login offered')
-
     def test_redirected_login_offers_the_raw_driver_address(self):
         """#340: the window follows the landed page, including a query absent from the request."""
         offers = []
@@ -1493,7 +1481,7 @@ class LoginAndBudgetTests(unittest.TestCase):
                 super().__init__()
                 self.offers = []
 
-            def login_required(self, url, explicit=False):
+            def login_required(self, url, explicit=False, *, window_url=None):
                 self.offers.append((url, explicit))
                 return '소유자에게 로그인을 요청했습니다.'
         approvals = OfferingApprovals()
@@ -2296,7 +2284,7 @@ class ObservedStepTests(unittest.TestCase):
         for posted in (False, True):
             with self.subTest(posted=posted):
                 class Reporting(FakeDriver):
-                    def click(inner, index, timeout, approved=False, confirm_ok=False, effect=None):
+                    def click(inner, index, timeout, approved=False, confirm_ok=False):
                         FakeDriver.click(inner, index, timeout, approved, confirm_ok)
                         return {'navigated': False, 'posted': posted}
                 browser, driver = session(Reporting())
@@ -2314,7 +2302,7 @@ class ObservedStepTests(unittest.TestCase):
         for posted in (False, True, None):
             with self.subTest(posted=posted):
                 class TimingOut(FakeDriver):
-                    def click(inner, index, timeout, approved=False, confirm_ok=False, effect=None):
+                    def click(inner, index, timeout, approved=False, confirm_ok=False):
                         exc = TimeoutError('browser timeout')
                         if posted is not None:
                             exc.posted = posted
@@ -2333,7 +2321,7 @@ class ObservedStepTests(unittest.TestCase):
                              for posted in (False, True, None)]:
             with self.subTest(code=code, posted=posted):
                 class Refused(FakeDriver):
-                    def click(inner, index, timeout, approved=False, confirm_ok=False, effect=None):
+                    def click(inner, index, timeout, approved=False, confirm_ok=False):
                         exc = ToolError(bs.NAVIGATION_REFUSALS[code], code)
                         if posted is not None:
                             exc.posted = posted

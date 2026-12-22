@@ -726,13 +726,11 @@ class Worker(shared.Worker):
         entry = record.get('unvetted') if withdrawn else record['vetted']
         key = (str(entry.get('method') or '').lower(), bare_url(entry.get('action')), bool(entry.get('payment')))
         now = time.monotonic()
-        keep = shared.VETTED_SECONDS if key[2] else ORDINARY_VETTED_SECONDS
         self.vetted = [(k, t, doc) for k, t, doc in self.vetted if doc == self.document_generation and
                        now - t <= shared.VETTED_SECONDS and
                        not (withdrawn and k == key)]
         if not withdrawn and key[1]:
             self.vetted = (self.vetted + [(key, now, self.document_generation)])[-8:]
-        self.vetted_keep = keep
 
     def take_vetted(self, method, url):
         """Whether the guard let this submission through just before; a payment pass is used once."""
@@ -1537,14 +1535,6 @@ class Worker(shared.Worker):
                 self.popups.append(page)
             else:
                 page.close(run_before_unload=False)
-
-    def window_closed_by_owner(self):
-        self.end_remote()
-        self.close_popup()
-        self.owner_visible = False
-        self.park()
-        self.set_guard_off(False)
-        self.emit({'event': 'hidden'})
 
     def dialog(self, dialog, page=None):
         kind = dialog.type

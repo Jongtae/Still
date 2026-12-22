@@ -138,32 +138,6 @@ class ConnectorAuthority:
             calls.append(call)
         return service.cli_host_actions({**meta,'tool_calls':calls})==()
 
-    def record_connector_overlap(self, db, job_id, tool, detail):
-        """#970: observed connection use by overlapping Works, never an admission lock.
-
-        Reuse the effect ledger's target identity; keep only IDs, not call arguments.
-        The caller owns the event transaction so simultaneous observations cannot miss each other.
-        """
-        service=self.service
-        from .agent_runtime import _call_target, TARGET_API, TARGET_CONNECTION
-        try:detail=json.loads(detail) if isinstance(detail,str) else detail
-        except (TypeError,ValueError):return
-        target=_call_target(tool,detail)
-        if not target or target[0] not in (TARGET_API,TARGET_CONNECTION):return
-        peers=set()
-        for row in db.execute("SELECT e.job_id,e.tool,e.detail FROM tool_events e JOIN jobs j ON j.id=e.job_id "
-                              "WHERE j.status='running' AND e.status='succeeded' AND e.job_id!=?",(job_id,)):
-            try:other=_call_target(row['tool'],json.loads(row['detail']))
-            except (TypeError,ValueError):continue
-            if other and other[:2]==target[:2]:peers.add(row['job_id'])
-        for peer in sorted(peers):
-            receipt={'other_work_id':peer,'kind':target[0],'identity':target[1]}
-            encoded=json.dumps(receipt,sort_keys=True)
-            if not db.execute("SELECT 1 FROM tool_events WHERE job_id=? AND tool='connector_overlap' AND detail=?",
-                              (job_id,encoded)).fetchone():
-                db.execute('INSERT INTO tool_events(job_id,tool,status,detail,created) VALUES (?,?,?,?,?)',
-                           (job_id,'connector_overlap','observed',encoded,time.time()))
-
     def record_connector_calls(self, job_id, calls, engine=None):
         """Record the AI-side calls a worker's own stream shows, and fail closed on one Still never allowed.
 
@@ -213,7 +187,6 @@ class ConnectorAuthority:
                 observed.append(detail)
                 event=db.execute('INSERT INTO tool_events(job_id,tool,status,detail,created) VALUES (?,?,?,?,?)',
                                  (job_id,'connector_read',call['status'],json.dumps(detail,ensure_ascii=False),time.time()))
-                if call['status']=='succeeded':service.record_connector_overlap(db,job_id,'connector_read',detail)
                 if decided:observations.append((event.lastrowid,detail,call['status']))
                 if call['status']=='succeeded' and not decided:
                     undecided.append(detail['evidence'])

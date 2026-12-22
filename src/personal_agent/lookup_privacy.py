@@ -674,12 +674,6 @@ OUTBOUND_TEXT_MAX=1000
 #: The source label of a value this Work wrote to a private store that is not current Memory (audit only, #818).
 WRITTEN_SOURCE='work_write'
 
-#: #245: the comparison bounds a call's Evidence names when it was cut off by them, so the
-#: information-use view can say what was not compared (``outbound_comparison_cut``).
-COMPARISON_CUT_MEMORY='memory_rows'
-
-COMPARISON_CUT_TEXT='text_chars'
-
 #: #245: when an overlap the #605 matcher finds counts as carrying a held value.  The #605 matcher
 #: withholds any shared 2+ character span, which is right for keeping a value out of a lookup but
 #: names everyday words (``생일``, ``저녁``, ``marathon``) as held values in the information-use

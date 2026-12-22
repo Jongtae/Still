@@ -5,7 +5,7 @@ import unittest
 
 from personal_agent.attempt_identity import (
     TOOLS_KEEP, canonical_json, instructions_digest, normalize_tool,
-    offered_tools_identity, short_digest, tool_digest, unavailable,
+    offered_tools_identity, short_digest, unavailable,
 )
 
 
@@ -17,11 +17,14 @@ class AttemptIdentityTests(unittest.TestCase):
     def identity(self, tools):
         return offered_tools_identity(tools, representation='still-host')
 
+    def digest(self, tool):
+        return self.identity([tool])['tools'][0]['digest']
+
     def test_key_order(self):
         original = self.tool()
         reordered = {'parameters': {'properties': {'query': {'type': 'string'}}, 'type': 'object'},
                      'description': original['description'], 'name': original['name']}
-        self.assertEqual(tool_digest(original), tool_digest(reordered))
+        self.assertEqual(self.digest(original), self.digest(reordered))
         self.assertEqual(self.identity([original]), self.identity([reordered]))
 
     def test_schema_and_description_changes(self):
@@ -31,7 +34,7 @@ class AttemptIdentityTests(unittest.TestCase):
         description_changed = dict(original, description='Search everything')
         for changed in (schema_changed, description_changed):
             with self.subTest(changed=changed):
-                self.assertNotEqual(tool_digest(original), tool_digest(changed))
+                self.assertNotEqual(self.digest(original), self.digest(changed))
                 self.assertNotEqual(self.identity([original])['digest'], self.identity([changed])['digest'])
 
     def test_tool_order_and_duplicates(self):
@@ -41,8 +44,8 @@ class AttemptIdentityTests(unittest.TestCase):
         self.assertEqual([tool['name'] for tool in result['tools']], ['a', 'a', 'z'])
         self.assertEqual(result['count'], 3)
         self.assertNotEqual(result['digest'], self.identity(tools[:2])['digest'])
-        self.assertEqual(result['tools'][0]['digest'], tool_digest(tools[1])
-                         if tool_digest(tools[1]) < tool_digest(tools[2]) else tool_digest(tools[2]))
+        self.assertEqual(result['tools'][0]['digest'], self.digest(tools[1])
+                         if self.digest(tools[1]) < self.digest(tools[2]) else self.digest(tools[2]))
 
     def test_supported_shapes(self):
         tool = self.tool()
@@ -52,20 +55,20 @@ class AttemptIdentityTests(unittest.TestCase):
                   SimpleNamespace(name=tool['name'], description=tool['description'], inputSchema=tool['parameters'])]
         for shape in shapes:
             with self.subTest(shape=shape):
-                self.assertEqual(tool_digest(shape), tool_digest(tool))
+                self.assertEqual(self.digest(shape), self.digest(tool))
 
     def test_defaults_and_non_identity_keys(self):
         self.assertEqual(normalize_tool({'name': 'empty'}),
                          {'name': 'empty', 'description': '', 'parameters': {}})
         original = dict(self.tool(), type='function')
         decorated = dict(original, cache_control={'type': 'ephemeral'}, strict=False, annotations={})
-        self.assertEqual(tool_digest(original), tool_digest(decorated))
+        self.assertEqual(self.digest(original), self.digest(decorated))
         # MCP behaviour hints change what a CLI may auto-approve, so they are part of the identity.
         read_only = dict(original, annotations={'readOnlyHint': True})
-        self.assertNotEqual(tool_digest(read_only), tool_digest(dict(original, annotations={'readOnlyHint': False})))
+        self.assertNotEqual(self.digest(read_only), self.digest(dict(original, annotations={'readOnlyHint': False})))
         for shape in (dict(original, strict=True), read_only,
                       {'type': 'function', 'function': dict(self.tool(), strict=True)}):
-            self.assertNotEqual(tool_digest(original), tool_digest(shape))
+            self.assertNotEqual(self.digest(original), self.digest(shape))
         self.assertTrue(normalize_tool(dict(original, strict=True))['strict'])
 
     def test_a_definition_that_cannot_be_canonicalised_is_reported_not_raised(self):
