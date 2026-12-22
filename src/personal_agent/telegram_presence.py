@@ -67,7 +67,6 @@ from .telegram_locale import Text, ai_text
 import hashlib
 import html
 import re
-import sqlite3
 import time
 from dataclasses import dataclass, field
 
@@ -785,17 +784,7 @@ class TelegramTurnAddressing:
             db.execute('CREATE TABLE IF NOT EXISTS telegram_turns(job_id TEXT PRIMARY KEY, chat_id INTEGER NOT NULL, '
                        'source_message_id INTEGER, reply_message_id INTEGER, created REAL NOT NULL, '
                        'reply_to_message_id INTEGER)')
-            if 'reply_to_message_id' not in self._columns(db):
-                try:
-                    db.execute('ALTER TABLE telegram_turns ADD COLUMN reply_to_message_id INTEGER')
-                except sqlite3.OperationalError:
-                    # Another process may have added it between the read and the ALTER.
-                    if 'reply_to_message_id' not in self._columns(db):
-                        raise
-
-    @staticmethod
-    def _columns(db):
-        return {row[1] for row in db.execute('PRAGMA table_info(telegram_turns)')}
+        store.add_missing_columns('telegram_turns', (('reply_to_message_id', 'INTEGER'),))
 
     def record_source(self, job_id, chat_id, message_id, db=None, reply_to=None):
         if not isinstance(message_id, int) or not isinstance(chat_id, int):

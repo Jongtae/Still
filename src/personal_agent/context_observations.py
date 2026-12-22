@@ -212,9 +212,8 @@ class ContextObservations:
               id TEXT PRIMARY KEY, job_id TEXT NOT NULL, chat_id INTEGER NOT NULL, generation TEXT NOT NULL,
               context_epoch INTEGER NOT NULL, created REAL NOT NULL, expires REAL NOT NULL, state TEXT NOT NULL);
             ''' + CLAIMS_DDL)
-            # #1514: a store made before the resolver revision was recorded.
-            if 'resolver' not in {row[1] for row in db.execute('PRAGMA table_info(place_resolutions)')}:
-                db.execute('ALTER TABLE place_resolutions ADD COLUMN resolver INTEGER')
+        # #1514: a store made before the resolver revision was recorded.
+        store.add_missing_columns('place_resolutions', (('resolver', 'INTEGER'),))
 
     # --- settings ---------------------------------------------------------
 
