@@ -40,7 +40,9 @@ INPUTS = {
     'connector_effect': ({'tool_name', 'argument_names', 'owner_request'}, {'target', 'form_method'}),  # #1066: target = a browser press's role, name, form fields; #1192: its form's method
     'status_projection': ({'facts'}, set()),
     'owner_act_answer': ({'act', 'items'}, {'target'}),
-    'goal_reached': ({'request', 'observations', 'answer'}, {'failed_steps', 'conversation', 'owner_context', 'plan_reading'}),
+    'goal_reached': ({'request', 'observations', 'answer'}, {'failed_steps', 'conversation', 'owner_context', 'plan_reading',
+                      # #2107: Still's own records of the schedule and of the state changes, as the Work's judgment reads them.
+                      'schedule', 'recorded_changes'}),
     # #926: current_context and prepared are the shipped plan's other sections, given as text.
     'orchestration_plan': ({'request'}, {'conversation', 'owner_context', 'current_context', 'prepared'}),
     'orchestration_escalation': ({'request', 'answer', 'observations', 'failed'}, {'conversation'}),
@@ -184,8 +186,32 @@ def _validate_input(role, values):
                 if (any(not isinstance(item[k], str) for k in item if k != 'answers')
                         or not isinstance(item['answers'], list) or any(not isinstance(v, str) for v in item['answers'])):
                     raise CaseError('Invalid open item')
+        elif key == 'schedule':
+            # #2107: the rows, not their wording: ``schedule_text`` says them in the measured revision's own words.
+            if not isinstance(value, list) or not value:
+                raise CaseError('Missing schedule rows')
+            for row in value:
+                _keys(row, {'shape', 'id', 'state', 'next', 'end'}, {'goal', 'run'})
+                if row['shape'] not in SCHEDULE_SHAPES or (row['shape'] == 'run') != ('run' in row) \
+                        or (row['shape'] == 'set_up') != ('goal' in row):
+                    raise CaseError('Invalid schedule row')
         elif not isinstance(value, str):
             raise CaseError(f'Expected text: {key}')
+
+
+#: The lines Still's schedule record is made of (``PreparationsService.work_schedule_fact``).
+SCHEDULE_SHAPES = {'run': 'preparations.schedule_run', 'set_up': 'preparations.schedule_set_up'}
+SCHEDULE_WORK_LINE = 'preparations.schedule_set_up_work'
+
+
+def schedule_text(rows):
+    """A case's schedule rows in the measured revision's shipped lines, always in Korean as ``work_schedule_fact``
+    says them.  What a row does is said where that revision says it: not in a revision without that line, and not
+    for a Work that is itself a run."""
+    from personal_agent.messages import catalog, msg
+    told = SCHEDULE_WORK_LINE in catalog() and all(row['shape'] == 'set_up' for row in rows)
+    return '\n'.join(msg(SCHEDULE_WORK_LINE if told else SCHEDULE_SHAPES[row['shape']],
+                         **{k: v for k, v in row.items() if k != 'shape'}) for row in rows)
 
 
 def _entries(cases):
@@ -300,15 +326,18 @@ def _call(case, cases, judgments, engine, policy, keep_text, *, delivery=None):
             # The current harness also measures older src checkouts. Inspect
             # the caller before forwarding the new optional fact; never retry
             # a judgment after TypeError (it may already have made a call).
-            reading = inputs.pop('plan_reading', '')
+            optional = {name: inputs.pop(name) for name in ('plan_reading', 'schedule', 'recorded_changes') if name in inputs}
+            if 'schedule' in optional:
+                optional['schedule'] = schedule_text(optional['schedule'])
             parameters = inspect.signature(judgments.goal_reached).parameters
-            accepts_reading = ('plan_reading' in parameters and parameters['plan_reading'].kind
-                               in (inspect.Parameter.POSITIONAL_OR_KEYWORD, inspect.Parameter.KEYWORD_ONLY)
-                               or any(p.kind == inspect.Parameter.VAR_KEYWORD for p in parameters.values()))
-            if reading and accepts_reading:
-                inputs['plan_reading'] = reading
-                if delivery is not None:
-                    delivery['plan_reading_delivered'] = True
+            for name, fact in optional.items():
+                accepts = (name in parameters and parameters[name].kind
+                           in (inspect.Parameter.POSITIONAL_OR_KEYWORD, inspect.Parameter.KEYWORD_ONLY)
+                           or any(p.kind == inspect.Parameter.VAR_KEYWORD for p in parameters.values()))
+                if fact and accepts:
+                    inputs[name] = fact
+                    if name == 'plan_reading' and delivery is not None:
+                        delivery['plan_reading_delivered'] = True
         result = getattr(judgments, role)(**inputs)
     if role == 'connector_effect':
         # #717: this existing ordinary-Work rubric still measures mutation,

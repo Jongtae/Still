@@ -1232,7 +1232,8 @@ class ConversationJudgments:
                                     uncut=('owner_request', 'reply', 'recent_conversation', 'continues', 'owner_context',
                                            'observations')
                                     # #1760: caller-bounded (``RECORDED_CHANGES_CHARS``), never cut mid-record.
-                                    + (('recorded_changes',) if 'recorded_changes' in facts else ()))
+                                    # #2107: so is the schedule record (``SCHEDULE_CHARS``), which now says what is booked.
+                                    + tuple(name for name in ('recorded_changes', 'schedule') if name in facts))
             # #1451: the same one judgment, which also says what is missing when the answer is no.
             method = getattr(self.engine, 'judge_explained', None)
             decision = (method or self.engine.judge)(context, GOAL_REACHED_PROPOSITION)

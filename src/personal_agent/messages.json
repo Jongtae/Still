@@ -2207,6 +2207,12 @@
   "ja": "このWorkが準備 {id} を作成しました（状態 {state}）。次の開始: {next}；予定終了: {end}。その実行と検査はこの予定がStillとともに担います。",
   "zh": "此 Work 创建了准备事项 {id}（状态 {state}）。下次开始：{next}；计划结束：{end}。其运行和检查属于此计划，由 Still 维持。"
  },
+ "preparations.schedule_set_up_work": {
+  "ko": "이 Work가 준비 {id}를 만들었어요 (상태 {state}). 하는 일: {goal} | 다음 시작: {next}; 일정 종료: {end}. 그 실행과 검사는 이 일정이 Still과 함께 맡아요.",
+  "en": "This Work set up preparation {id} (state {state}). What it does: {goal} | Next start: {next}; schedule ends: {end}. Its runs and checks are this schedule's, kept by Still.",
+  "ja": "このWorkが準備 {id} を作成しました（状態 {state}）。行うこと: {goal} | 次の開始: {next}；予定終了: {end}。その実行と検査はこの予定がStillとともに担います。",
+  "zh": "此 Work 创建了准备事项 {id}（状态 {state}）。要做的事：{goal} | 下次开始：{next}；计划结束：{end}。其运行和检查属于此计划，由 Still 维持。"
+ },
  "preparations.brief_label": {
   "ko": "매번 실행할 때 맡길 내용",
   "en": "What each run is asked to do",
