@@ -180,10 +180,10 @@
   "zh": "补丁和更新后的检查状态都必须是最多 16 KiB 的 JSON 对象。"
  },
  "checks.update_scope": {
-  "ko": "이 작업의 준비 또는 같은 실행 조각 트리에 속한 준비의 검사 상태만 변경할 수 있어요.",
-  "en": "This Work can update a check only in its own preparation or piece tree.",
-  "ja": "この作業は、自分の準備または同じ実行ツリー内のチェックだけを更新できます。",
-  "zh": "此任务只能更新自身的准备事项或同一执行树中的检查。"
+  "ko": "이 작업의 준비 또는 같은 실행 조각 트리에 속한 준비의 검사 상태만 변경할 수 있어요. 지정한 검사는 바뀌지 않았어요. 그 검사의 상태와 실행 기록은 settings_read preparations에 있어요.",
+  "en": "This Work can update a check only in its own preparation or piece tree. The named check was not changed; its state and record are in settings_read preparations.",
+  "ja": "この作業は、自分の準備または同じ実行ツリー内のチェックだけを更新できます。指定したチェックは変更されていません。その状態と実行記録はsettings_read preparationsにあります。",
+  "zh": "此任务只能更新自身的准备事项或同一执行树中的检查。指定的检查没有改变；其状态和运行记录在 settings_read preparations 中。"
  },
  "checks.update_target_needed": {
   "ko": "이 작업에는 변경할 수 있는 검사가 하나가 아니에요. preparation_id를 아래 목록에서 골라 주세요: {targets}",
@@ -12126,6 +12126,12 @@
   "en": "{id} ({title}), which this preparation replaces, will not run again. Say in one line of the reply, by name, what was stopped and what replaced it.",
   "ja": "この準備が置き換える {id}（{title}）はもう実行されません。何を止めて何に替えたかを、その名前で返答に一行で伝えてください。",
   "zh": "此准备取代的 {id}（{title}）将不再运行。请在回复中用一行按名称说明停止了什么、换成了什么。"
+ },
+ "preparations.checks_left": {
+  "ko": "교체한 준비와 함께 만든 조건 검사는 이전 요청대로 계속돼요: {checks}. 새 준비는 이 검사에 계획을 넘길 수 없어요. 새 계획에도 검사가 필요하면 지금 이 작업에서 replaces에 그 검사의 id를 넣어 다시 만드세요.",
+  "en": "Condition checks set up with the replaced preparation keep running under the earlier request: {checks}. The new preparation cannot hand its plan to them. If the new plan needs a check, set it up again in this Work with replaces naming that check's id.",
+  "ja": "置き換えた準備と一緒に作った条件チェックは、以前の依頼のまま続きます: {checks}。新しい準備はこのチェックに計画を渡せません。新しい計画にもチェックが必要なら、この作業でreplacesにそのチェックのidを入れて作り直してください。",
+  "zh": "与被替换的准备一起创建的条件检查仍按之前的请求继续运行：{checks}。新的准备无法把计划交给它们。如果新计划也需要检查，请在此任务中用 replaces 指定该检查的 id 重新创建。"
  },
  "preparations.still_active": {
   "ko": "다른 활성 예약은 still_active에 있어요. 같은 일을 하는 예약이 아직 남아 있으면, 멈췄다고 하지 말고 남아 있다고 답에서 말하세요.",

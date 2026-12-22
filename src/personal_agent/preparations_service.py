@@ -749,6 +749,10 @@ class PreparationsService:
                 self.withdraw_cancelled_location(service.preparations.get(revised['preparation_id']) or {'state':None})
                 result['revised']=revised
                 result['next_step']+=' '+msg('preparations.reconcile_revised',id=revised['preparation_id'],title=revised['title'])
+            left=self.checks_left(replaces if stopped else revised['preparation_id'] if revised else None,row)
+            if left:
+                result['checks_left']=left
+                result['next_step']+=' '+msg('preparations.checks_left',checks=json.dumps(left,ensure_ascii=False))
             # #1616: the earlier brief is kept for an exact undo, and the earlier row's report promises carry over.
             versioned=revised or (result.get('replaced') if result.get('replaced',{}).get('brief_version') else None)
             if versioned:
@@ -786,6 +790,20 @@ class PreparationsService:
                 if terms.get('report_times'):result['report_times']=terms['report_times']
             return result
         return schedule
+
+    def checks_left(self, replaced_id, row):
+        """#2131: the checks set up beside a replaced row that still run, which its replacement cannot address.
+
+        A check acts under the command of the Work that set it up, so a row of a later Work never hands it a
+        plan.  The Work that replaces the row is told, while it can still set the check up again as its own.
+        """
+        replaced=self.service.preparations.get(replaced_id) if replaced_id else None
+        if not replaced or not replaced.get('line_id') or replaced['created_from'] in (None,row['created_from']):return []
+        return [{'preparation_id':other['id'],'title':prep.owner_title(other)}
+                for other in self.line_rows(replaced['line_id'])
+                if other.get('check_spec') and other['created_from']==replaced['created_from']
+                and other['id'] not in (replaced['id'],row['id'])
+                and other['state'] in (prep.STATE_SCHEDULED,prep.STATE_RUNNING,prep.STATE_PAUSED)]
 
     def offer_line_resume(self, job, line_id, fields, channel):
         """#1027: make an offer through #659 without scheduling or changing the line."""
