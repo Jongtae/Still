@@ -17,12 +17,25 @@ from .manifests import validate
 FORMAT = "agentos-owner-state-v1"
 ROOT = "agentos-owner-state"
 DB_RELATIVE = "private/quickstart.db"
-#: Runtime-bound rows a portable copy never carries. Each messenger's pairing (#2139: iMessage has no
-#: token, so its pairing row alone made a restored copy look paired) and the retired copies of settings
-#: drafts (confirmation material) and selected Drive files.
-_RESET_CONFIG = ("telegram", "telegram_status", "imessage", "imessage_status", "slack", "slack_status",
-                 "mattermost", "mattermost_status", "terminal", "terminal_status",
-                 "retired_family_657", "retired_drive_739", "model", "model_test", "model_draft_test", "subscription_engine", "tool_run", "file_roots", "file_workspace", "file_workspace_document_jobs", "capability_registry", "connector_contract_state", "connector_pending_work", "a2a_peers", CHROME_HISTORY_GRANTS_KEY)
+#: #2139: each messenger's pairing. iMessage keeps no token, so its row alone made a restored copy look
+#: paired. Only the owner's work-mode approval survives, as a disconnect keeps it.
+_PAIRING_CONFIG = ("imessage", "slack", "mattermost", "terminal")
+#: Runtime-bound rows a portable copy never carries, including each messenger's status row and the retired
+#: copy of family settings drafts (confirmation material, #2139).
+_RESET_CONFIG = ("telegram", "telegram_status", "imessage_status", "slack_status", "mattermost_status",
+                 "terminal_status", "retired_family_657", "model", "model_test", "model_draft_test", "subscription_engine", "tool_run", "file_roots", "file_workspace", "file_workspace_document_jobs", "capability_registry", "connector_contract_state", "connector_pending_work", "a2a_peers", CHROME_HISTORY_GRANTS_KEY)
+
+def _unpair(db):
+    """Remove runtime-bound rows; on export and again on restore, so an archive made before a key was listed is cleaned too."""
+    db.executemany("DELETE FROM config WHERE key=?", ((key,) for key in _RESET_CONFIG))
+    for key in _PAIRING_CONFIG:
+        row = db.execute("SELECT value FROM config WHERE key=?", (key,)).fetchone()
+        if row is None:
+            continue
+        try: approved = json.loads(row[0]).get("company_approved") is True
+        except (AttributeError, TypeError, ValueError): approved = False
+        if approved: db.execute("UPDATE config SET value=? WHERE key=?", (json.dumps({"company_approved": True}), key))
+        else: db.execute("DELETE FROM config WHERE key=?", (key,))
 
 def _sha256(path):
     digest = hashlib.sha256()
@@ -61,7 +74,7 @@ def _portable_db_scrub(source, target, redaction):
         if 'work_read_results' in tables:copy.execute("DELETE FROM work_read_results")
         # #307: the page index's segments are rebuilt from its (now empty) rows, so no term remains.
         if 'read_pages_search' in tables:copy.execute("INSERT INTO read_pages_search(read_pages_search) VALUES('rebuild')")
-        copy.executemany("DELETE FROM config WHERE key=?", ((key,) for key in _RESET_CONFIG))
+        _unpair(copy)
         # Grants and result paths are valid only in the original runtime. Keep
         # durable result IDs/provenance as owner work evidence, but detach each
         # path so a restored runtime must reconnect folders before it can read
@@ -332,7 +345,7 @@ def restore_owner_state(archive, data):
             # #1526: an archived file may carry WAL mode; the restore's deletions and VACUUM must land in the file itself.
             db.execute("PRAGMA journal_mode=DELETE")
             if not db.execute("SELECT name FROM sqlite_master WHERE type='table' AND name='config'").fetchone(): raise ValueError("Invalid owner-state database.")
-            db.execute("DELETE FROM config WHERE key=?", (CHROME_HISTORY_GRANTS_KEY,))
+            _unpair(db)
             if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='work_read_results'").fetchone():
                 if db.execute("DELETE FROM work_read_results").rowcount:
                     if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='read_pages_search'").fetchone():
