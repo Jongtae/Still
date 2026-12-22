@@ -280,6 +280,25 @@ class ConnectorInFlight(Mode, effects.EffectBoundary):
         self.assertEqual(self.call()['behavior'], 'allow')
 
 
+    def test_the_owners_running_work_reads_their_steer_before_a_connector_change_2137(self):
+        # #2137: the direct route and the bridge hand a waiting steer to the worker before a change (#1801);
+        # an AI-connector change checked newer words only for scheduled runs, so "not that one" typed into
+        # the owner's own running Work could arrive after the change (with payment autonomy on, a payment).
+        self.switch(True)
+        trust_record.set_money(self.store, self.target, True)
+        self.job = self.store.job(typed(self.store, 'Pay the invoice', 'owner-work'))
+        status(self.store, self.job['id'], 'running')
+        source = typed(self.store, 'Not that one, stop', 'steer', channel=self.job['channel'])
+        self.assertTrue(self.store.add_steer(self.job['id'], source, 'Not that one, stop'))
+        denied = self.call()
+        self.assertEqual(denied['behavior'], 'deny')
+        self.assertIn('Not that one, stop', denied['message'])
+        self.assertEqual(self.store.claim_steers(self.job['id']), [], 'handed to the worker once')
+        # The call was not run and owes nothing: a worker that follows the steer has not fallen short.
+        from personal_agent.effect_ledger import connector_change_refused
+        self.assertFalse(connector_change_refused(self.store, self.job['id']))
+        self.assertEqual(self.call()['behavior'], 'allow')
+
 def test_a_condition_checks_own_order_never_waits(case):
     """No worker reads inside a check: a stop-loss it sends must not wait for one."""
     row = setup_check(case)
