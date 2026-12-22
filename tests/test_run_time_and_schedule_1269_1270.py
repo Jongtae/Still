@@ -213,3 +213,21 @@ def test_a_run_that_started_late_is_told_the_next_live_slot(case):
     run = c.store.job(current(c, row)['last_run_job_id'])
     start = c.service.preparation_next_start(run)
     assert start['at'] == row['due_at'] + 600 == prep.next_window_slot(current(c, row), c.clock[0])
+
+
+def test_a_long_schedule_record_does_not_make_the_judgment_too_large():
+    # Codex review on #2114: sharing the fixed allowance, a full record beside other facts was refused unasked.
+    from personal_agent.orchestrator import FAILURE_CHARS
+    from personal_agent.orchestrator import AWAITING_OWNER_CHARS, SCHEDULE_CHARS
+    seen = []
+
+    class Engine:
+        def judge(self, context, _proposition):
+            seen.append(context)
+            raise LookupError
+
+    with pytest.raises(LookupError):
+        ConversationJudgments(Engine()).goal_reached(
+            'Book these', 'none', 'f' * FAILURE_CHARS, answer='Booked.', awaiting_owner='a' * AWAITING_OWNER_CHARS,
+            schedule='s' * SCHEDULE_CHARS, recorded_changes='r' * 2000)
+    assert not seen[0].too_large() and 's' * SCHEDULE_CHARS in seen[0].render()

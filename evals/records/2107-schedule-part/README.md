@@ -108,3 +108,7 @@ plan's reading, so most reached Works are judged `no` in both arms.
 
 The narrowed change is adopted. It helps a Work that sets something up for the owner. It does nothing for scheduled runs, which are the
 larger group in the live counts above. Merge, installation and live effect are not part of this result.
+
+After the comparisons, a Codex review of the pull request found that a long schedule record could push the judgment over its size
+limit, so that it was refused unasked. The record now widens the limit by its own length. The text the judgment reads is unchanged,
+so the results above still describe it.
