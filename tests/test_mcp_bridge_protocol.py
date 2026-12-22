@@ -1,4 +1,4 @@
-"""Protocol-version negotiation for both stdio MCP bridges.
+"""Protocol-version negotiation for the stdio MCP bridge.
 
 REUSE-R2 (#426): the advertised revision comes from the ``mcp_types`` registry,
 not a hand-maintained literal, so SDK protocol drift is visible instead of silent.
@@ -23,12 +23,11 @@ from mcp_types.version import (
     MODERN_PROTOCOL_VERSIONS,
 )
 
-from personal_agent import isolated_engine_mcp_bridge, mcp_bridge
+from personal_agent import mcp_bridge
 from personal_agent.code_run import find_node
 from personal_agent.quickstart_store import QuickStore
 
 
-BRIDGES = (mcp_bridge, isolated_engine_mcp_bridge)
 #: #1380: ``code_run`` is listed only where Node.js can start the sandbox.
 CODE_RUN = ["code_run"] if find_node() is not None else []
 
@@ -41,19 +40,19 @@ def _refused(reply):
 
 class ProtocolVersionRegistryTests(unittest.TestCase):
     def test_registry_handshake_set_is_the_reviewed_one(self):
-        """Pin the registry the bridges were reviewed against.
+        """Pin the registry the bridge was reviewed against.
 
         LATEST_HANDSHAKE_VERSION is HANDSHAKE_PROTOCOL_VERSIONS[-1], and the
         registry is additive, so a minor SDK release that appends a
-        handshake-era revision silently changes what both bridges advertise
+        handshake-era revision silently changes what the bridge advertises
         at the isolation boundary - to a revision nobody implemented or
         reviewed.
 
         Every other assertion in this file is written in terms of
         LATEST_HANDSHAKE_VERSION or HANDSHAKE_PROTOCOL_VERSIONS, so they move
         with the SDK and cannot detect that. Simulating a 2.3.0 that appends
-        one revision leaves this whole suite green while both bridges
-        advertise it.
+        one revision leaves this whole suite green while the bridge
+        advertises it.
 
         Retiring the hardcoded literal made backward drift visible. Without
         this pin it made forward drift *less* visible than before, because
@@ -61,7 +60,7 @@ class ProtocolVersionRegistryTests(unittest.TestCase):
         is no lockfile.
 
         A failure here is not a bug: it means the SDK added a revision and a
-        human must decide whether these bridges implement it.
+        human must decide whether the bridge implements it.
         """
         from mcp_types.version import HANDSHAKE_PROTOCOL_VERSIONS
 
@@ -71,45 +70,40 @@ class ProtocolVersionRegistryTests(unittest.TestCase):
         )
 
     def test_no_bridge_hardcodes_a_protocol_revision(self):
-        """The literal both bridges used to carry must not come back."""
-        for module in BRIDGES:
-            source = inspect.getsource(module)
-            for revision in HANDSHAKE_PROTOCOL_VERSIONS + MODERN_PROTOCOL_VERSIONS:
-                with self.subTest(module=module.__name__, revision=revision):
-                    self.assertNotIn(revision, source)
+        """The literal the bridge used to carry must not come back."""
+        source = inspect.getsource(mcp_bridge)
+        for revision in HANDSHAKE_PROTOCOL_VERSIONS + MODERN_PROTOCOL_VERSIONS:
+            with self.subTest(revision=revision):
+                self.assertNotIn(revision, source)
 
     def test_known_offer_is_echoed_back(self):
-        for module in BRIDGES:
-            for offered in HANDSHAKE_PROTOCOL_VERSIONS:
-                with self.subTest(module=module.__name__, offered=offered):
-                    self.assertEqual(module.negotiated_protocol_version(offered), offered)
+        for offered in HANDSHAKE_PROTOCOL_VERSIONS:
+            with self.subTest(offered=offered):
+                self.assertEqual(mcp_bridge.negotiated_protocol_version(offered), offered)
 
     def test_absent_or_unknown_offer_counter_offers_latest_handshake(self):
-        for module in BRIDGES:
-            for offered in (None, "", "zzz", "9999-01-01", 20241105, 2.0, True, {"a": 1}, ["2024-11-05"]):
-                with self.subTest(module=module.__name__, offered=offered):
-                    self.assertEqual(
-                        module.negotiated_protocol_version(offered), LATEST_HANDSHAKE_VERSION
-                    )
+        for offered in (None, "", "zzz", "9999-01-01", 20241105, 2.0, True, {"a": 1}, ["2024-11-05"]):
+            with self.subTest(offered=offered):
+                self.assertEqual(
+                    mcp_bridge.negotiated_protocol_version(offered), LATEST_HANDSHAKE_VERSION
+                )
 
     def test_stateless_modern_revision_is_not_echoed(self):
-        """These bridges implement the initialize handshake, not the 2026 per-request envelope."""
+        """The bridge implements the initialize handshake, not the 2026 per-request envelope."""
         self.assertNotIn(LATEST_PROTOCOL_VERSION, HANDSHAKE_PROTOCOL_VERSIONS)
-        for module in BRIDGES:
-            for revision in MODERN_PROTOCOL_VERSIONS:
-                with self.subTest(module=module.__name__, revision=revision):
-                    negotiated = module.negotiated_protocol_version(revision)
-                    self.assertEqual(negotiated, LATEST_HANDSHAKE_VERSION)
-                    self.assertNotEqual(negotiated, revision)
+        for revision in MODERN_PROTOCOL_VERSIONS:
+            with self.subTest(revision=revision):
+                negotiated = mcp_bridge.negotiated_protocol_version(revision)
+                self.assertEqual(negotiated, LATEST_HANDSHAKE_VERSION)
+                self.assertNotEqual(negotiated, revision)
 
     def test_negotiated_result_is_always_a_registry_member(self):
         """An engine-supplied string is never reflected verbatim to the peer."""
-        for module in BRIDGES:
-            for offered in ("../../etc/passwd", "2024-11-05\n\rinjected", "x" * 500, None):
-                with self.subTest(module=module.__name__, offered=offered):
-                    self.assertIn(
-                        module.negotiated_protocol_version(offered), HANDSHAKE_PROTOCOL_VERSIONS
-                    )
+        for offered in ("../../etc/passwd", "2024-11-05\n\rinjected", "x" * 500, None):
+            with self.subTest(offered=offered):
+                self.assertIn(
+                    mcp_bridge.negotiated_protocol_version(offered), HANDSHAKE_PROTOCOL_VERSIONS
+                )
 
 
 class SubscriptionBridgeWireTests(unittest.TestCase):

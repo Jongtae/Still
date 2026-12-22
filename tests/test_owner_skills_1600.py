@@ -144,7 +144,6 @@ def test_the_tool_is_offered_with_skills_and_on_the_trusted_local_route(store):
     offered = {item['function']['name'] for item in caps(store, work).definitions()}
     assert 'skill_save' in offered
     assert 'skill_save' in CLI_PROFILES[BOUNDED_PROFILE]['actions']
-    assert 'skill_save' not in CLI_PROFILES['isolated-agentos-mcp']['actions']
 
 
 def test_a_delegated_specialist_cannot_save_an_owner_skill(store):

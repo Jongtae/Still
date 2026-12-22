@@ -12,7 +12,7 @@ Evidence classes, named separately:
   exact per-turn command Still writes) and the service-side browser relay,
   with the fake page driver: mediation, the label-independent payment guard
   and its approvals (web decision and Telegram ``p7w:`` buttons), the repeat
-  key, the loopback refusal; strict and isolated routes offer no browser;
+  key, the loopback refusal; the strict profile offers no browser;
 * one integration through the same bridge with the real embedded WebKit
   worker (macOS with PyObjC only).
 
@@ -40,10 +40,9 @@ from personal_agent import mcp_bridge
 from personal_agent.agent_runtime import (model_facing_text, BROWSER_ACTIONS, EFFECT_NONE, ENGINE_UNMEDIATED, HISTORY_PREFIX, OWNER_CONVERSATION,
                                           WORK_SOURCES_KEY, base_label, record_effect)
 from personal_agent.bounded_execution import (AgentOSMcpTools, BoundedExecutionAdapter, ExecutionResult,
-                                              ReadOnlyAgentOSMcpTools, StrictIsolatedAgentOSMcpTools, BOUNDED_PROFILE,
+                                              StrictIsolatedAgentOSMcpTools, BOUNDED_PROFILE,
                                               STRICT_PROFILE, profile_actions)
 from personal_agent.cli_browser_relay import BrowserRelay, RelayClient
-from personal_agent.isolated_mcp_proxy import TaskCapabilityRegistry
 from personal_agent.portable_state import export_owner_state
 from personal_agent.providers import ModelAdapter
 from personal_agent.quickstart_service import AgentService
@@ -199,7 +198,7 @@ BRIDGE_SEARCH = {'web_search'}
 class HistoryNeverTurnsNativeSearchOff(unittest.TestCase):
     """#705/#826 (owner decisions): owner-private material never turns the CLI's own search off.
 
-    Only the strict or isolated profile and a remembered CLI refusal do.
+    The strict profile and a remembered CLI refusal still turn it off.
     Since #826 neither this turn's own splices nor any history does, and the
     private-read bridge tools are offered beside the CLI's own search.  The
     #605 history labels still reach the bridge and the turn record, where
@@ -340,7 +339,7 @@ class HistoryNeverTurnsNativeSearchOff(unittest.TestCase):
                 _job, record = self.run_turn(service, '오늘 서울 날씨 알려줘')
                 self.assert_off(engine, record, 'refused')
 
-    def test_strict_and_isolated_profiles_never_enable_it_whatever_the_history(self):
+    def test_strict_profile_never_enables_it_whatever_the_history(self):
         test = self
 
         class Cli:
@@ -348,38 +347,23 @@ class HistoryNeverTurnsNativeSearchOff(unittest.TestCase):
                 test.seen['native'] = tools.native_search
                 return ExecutionResult('engine answer', engine, 0)
 
-        class Sidecar:
-            def issue_task_token(self, **kwargs):
-                import secrets
-                return secrets.token_urlsafe(32)
-
-            def execute(self, **kwargs):
-                test.seen['sidecar'] = True
-                return 'engine answer'
-
-        for isolated in (False, True):
-            with self.subTest(isolated=isolated):
-                tmp = tempfile.TemporaryDirectory()
-                self.addCleanup(tmp.cleanup)
-                self.store = QuickStore(Path(tmp.name) / 'state')
-                self.seen = {}
-                options = {'isolated_engine_adapter': Sidecar(), 'isolated_mcp_registry': TaskCapabilityRegistry()} if isolated else {}
-                service = AgentService(self.store, subscription_engines=SubscriptionEngines(finder=lambda _: '/runtime/codex', clock=lambda: 1),
-                                       execution_adapter=Cli(), browser_profile=bs.BrowserProfile(Path(tmp.name) / 'b', available=lambda: False),
-                                       **options)
-                self.store.put('subscription_engine', {'id': 'codex', 'connected_at': 0})
-                if not isolated:
-                    self.store.put('subscription_isolation', {'profile': STRICT_PROFILE, 'qualified': {}})
-                self.seed(ENGINE_UNMEDIATED)
-                job = self.store.enqueue('오늘 서울 날씨 알려줘', 'k-strict')
-                self.assertTrue(service.run_one())
-                record = self.store.turn_provenance(job)
-                self.assertEqual(record.get('native_search_reason'), 'strict_profile')
-                self.assertEqual(record.get('cli_native_tools'), [])
-                self.assertTrue(self.seen.get('sidecar') if isolated else self.seen['native'] is False)
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.store = QuickStore(Path(tmp.name) / 'state')
+        self.seen = {}
+        service = AgentService(self.store, subscription_engines=SubscriptionEngines(finder=lambda _: '/runtime/codex', clock=lambda: 1),
+                               execution_adapter=Cli(), browser_profile=bs.BrowserProfile(Path(tmp.name) / 'b', available=lambda: False))
+        self.store.put('subscription_engine', {'id': 'codex', 'connected_at': 0})
+        self.store.put('subscription_isolation', {'profile': STRICT_PROFILE, 'qualified': {}})
+        self.seed(ENGINE_UNMEDIATED)
+        job = self.store.enqueue('오늘 서울 날씨 알려줘', 'k-strict')
+        self.assertTrue(service.run_one())
+        record = self.store.turn_provenance(job)
+        self.assertEqual(record.get('native_search_reason'), 'strict_profile')
+        self.assertEqual(record.get('cli_native_tools'), [])
+        self.assertFalse(self.seen['native'])
         service = self.service('codex')
-        for profile, isolated in ((STRICT_PROFILE, False), (BOUNDED_PROFILE, True)):
-            self.assertEqual(service.cli_native_search('codex', profile, isolated), (False, 'strict_profile'))
+        self.assertEqual(service.cli_native_search('codex', STRICT_PROFILE), (False, 'strict_profile'))
         adapter = BoundedExecutionAdapter(finder=lambda name: '/runtime/' + name)
         config = Path(tempfile.mkdtemp()) / 'agentos-mcp.json'
         self.addCleanup(lambda: config.unlink(missing_ok=True))
@@ -741,8 +725,8 @@ class BrowserThroughTheBridge(_BridgeHarness):
             live.close()
 
 
-class NoBrowserOffStrictOrIsolated(unittest.TestCase):
-    """Fix 3 negative: strict-isolated and isolated routes never offer or relay a browser tool."""
+class NoBrowserOnStrict(unittest.TestCase):
+    """Fix 3 negative: the strict-isolated profile never offers or relays a browser tool."""
 
     def test_the_strict_bridge_lists_no_browser_even_when_handed_a_relay(self):
         tmp = tempfile.TemporaryDirectory()
@@ -771,9 +755,8 @@ class NoBrowserOffStrictOrIsolated(unittest.TestCase):
             self.assertFalse(BROWSER_ACTIONS & set(names), profile)
             self.assertIn('error', replies[3], profile)
 
-    def test_the_adapter_never_hands_the_strict_bridge_a_relay_and_isolated_declares_none(self):
+    def test_the_adapter_never_hands_the_strict_bridge_a_relay(self):
         self.assertFalse(BROWSER_ACTIONS & set(profile_actions(STRICT_PROFILE)))
-        self.assertFalse(BROWSER_ACTIONS & set(profile_actions(ReadOnlyAgentOSMcpTools.PROFILE)))
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         seen = {}
@@ -972,7 +955,7 @@ class PromptEnvelopeStorage(unittest.TestCase):
 class SettingsAgency(unittest.TestCase):
     """Fix 4: each Main AI route says whether its own search and the browser tools are available, and why not."""
 
-    def service(self, available=True, isolated=False):
+    def service(self, available=True):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         store = QuickStore(Path(tmp.name) / 'state')
@@ -980,8 +963,6 @@ class SettingsAgency(unittest.TestCase):
                                     available=(lambda: True) if available else (lambda: False))
         service = AgentService(store, subscription_engines=SubscriptionEngines(finder=lambda _: '/runtime/codex', clock=lambda: 1),
                                browser_profile=profile)
-        if isolated:
-            service.isolated_engine_adapter = object()
         return service, store
 
     def routes(self, service):
@@ -1004,9 +985,6 @@ class SettingsAgency(unittest.TestCase):
         self.assertEqual((codex['search']['available'], codex['search']['reason']), (False, 'strict_profile'))
         self.assertEqual((codex['browser']['available'], codex['browser']['reason']), (False, 'strict_profile'))
         self.assertTrue(codex['browser']['reason_text'])
-        service, _store = self.service(isolated=True)
-        codex = self.routes(service)['codex']['agency']
-        self.assertEqual((codex['search']['reason'], codex['browser']['reason']), ('isolated', 'isolated'))
         service, _store = self.service(available=False)
         codex = self.routes(service)['codex']['agency']
         self.assertFalse(codex['browser']['available'])

@@ -182,7 +182,7 @@ class AcpEngineWork(unittest.TestCase):
 
     def test_settings_says_what_the_work_turn_gets_for_the_engines_own_web_search(self):
         from personal_agent.bounded_execution import BOUNDED_PROFILE
-        self.assertEqual(self.service.cli_native_search('grok', BOUNDED_PROFILE, False), (True, ''))
+        self.assertEqual(self.service.cli_native_search('grok', BOUNDED_PROFILE), (True, ''))
         search = {row['id']: row for row in self.service.main_ai.status()['routes']}['grok']['agency']['search']
         self.assertEqual((search['available'], search['reason']), (True, ''))
 

@@ -58,6 +58,13 @@ class Case(unittest.TestCase):
 
 
 class Entries(Case):
+    def test_dns_hostname_canonicalizes_names_and_rejects_invalid_syntax(self):
+        self.assertEqual(intranet._dns_hostname(" API.Example.Test. "), "api.example.test")
+        self.assertEqual(intranet._dns_hostname("login.example.test"), "login.example.test")
+        for name in ("*.example.test", "https://api.example.test", "127.0.0.1", "bad_name"):
+            with self.subTest(name=name), self.assertRaises(ValueError):
+                intranet._dns_hostname(name)
+
     def test_only_an_exact_host_name_with_an_optional_port_is_an_entry(self):
         self.assertEqual(intranet.parse('Wiki.Corp.Internal.'), ('wiki.corp.internal', None))
         self.assertEqual(intranet.parse('gitlab.corp.example:8443'), ('gitlab.corp.example', 8443))

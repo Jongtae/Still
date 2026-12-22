@@ -726,15 +726,6 @@ class ServiceWork(unittest.TestCase):
             reply = db.execute("SELECT content FROM messages WHERE role='assistant' ORDER BY id DESC LIMIT 1").fetchone()
         self.assertIn('AWS_BEARER_TOKEN_BEDROCK', reply['content'])
 
-    def test_the_isolated_deployment_refuses_a_cloud_profile(self):
-        engine = _Engine()
-        service = self.service(engine)
-        self.configure(service)
-        run = type('Run', (), {})()
-        with self.assertRaises(ValueError) as caught:
-            service.work_cloud_profile(run, 'claude-code', isolated=True)
-        self.assertIn('격리 런타임', str(caught.exception))
-
     def test_a_codex_cloud_profile_can_be_selected_without_a_personal_login(self):
         tmp = Path(self.tmp.name)
         (tmp / 'codex-home').mkdir()

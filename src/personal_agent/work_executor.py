@@ -28,11 +28,10 @@ from .cloud_engines import BUDGET_EXCEEDED as CLOUD_BUDGET_EXCEEDED, NOT_CONFIGU
 from .conversation_projection import BLOCKER_CLOUD_PROFILE, BLOCKER_MODEL_UNVERIFIED, BLOCKER_NO_AI_ROUTE, TERMINAL_FAILED_HEADER, BlockedTurn, context_message, answer_note, owner_cause, report_statement, verified_portion
 from .bounded_execution import reported_usage, BRIDGE_UNAVAILABLE, BRIDGE_UNAVAILABLE_TEXT, NO_FINAL_TEXT, ACP_ENGINES, STALLED, StallWatch, engine_transport
 from .bounded_execution import ACP_FALLBACK_REASONS, ENGINE_NAMES, ENGINE_TRANSPORT_FALLBACK
-from .bounded_execution import ReadOnlyAgentOSMcpTools, ExecutionError, ExecutionResult, MAX_PROMPT_BYTES, BOUNDED_PROFILE, profile_actions, profile_status, route_unavailable
+from .bounded_execution import ExecutionError, MAX_PROMPT_BYTES, BOUNDED_PROFILE, profile_actions, profile_status, route_unavailable
 from .orchestrator import (GAP_CHARS, MIN_ATTEMPT_SECONDS, clear_usage_limit, model_refused, remember_model_refusal, remember_usage_limit, usage_cooldowns,
                            cut_profile_fact, read_text_block)
 from .orchestrator import NOT_JUDGED, NOT_REACHED, OWNER_NEEDED, REACHED, UNJUDGED, stall_window
-from .isolated_engine_gateway import EngineGatewayError
 from .file_workspace import FileWorkspace
 from .gmail import GMAIL_CONNECTOR_ID
 from .conversation_handoff import JUDGMENT_YES, FOLLOWUP_CANCEL, FOLLOWUP_CORRECTION, FOLLOWUP_REFERENCE, FOLLOWUP_RETRY, ConnectorHandoff, AUTHORITY_OWNER, AUTHORITY_RULE, INTENT_CONVERSATION, IntentDecision, INTENT_GREETING, INTENT_KNOWLEDGE, INTENT_MAIL_SEARCH, INTENT_MAIN_AI, INTENT_DEVELOPER_MODE, INTENT_NOTE_CREATE, INTENT_NOTE_LIST, INTENT_SETTINGS, INTENT_SAVED_CONTEXT, INTENT_WORKSPACE_SEARCH
@@ -1443,32 +1442,25 @@ class WorkExecutor:
         """One attempt on a subscription CLI worker (the selected engine through its Still bridge)."""
         service=self.service
         job=run.job
-        # The selected CLI runs only through the narrow MCP
-        # facade; it never gets this store, model key, or roots.
-        isolated=bool(service.isolated_engine_adapter)
         # #211: the engine's cloud provider profile, resolved once per Work, so a
         # Settings change applies from the next Work; an unfinished profile stops here.
-        cloud=service.work_cloud_profile(run,run.subscription['id'],isolated)
-        # Public lookup preflight remains Still-owned.  The
-        # isolated bearer facade below still exposes only its
-        # restricted profile and rejects direct web_search calls.
+        cloud=service.work_cloud_profile(run,run.subscription['id'])
         # #604: the bounded route's actions are its declared
         # profile (bounded_execution.CLI_PROFILES).
         # #616: the host route runs the owner-selected trust profile.
-        facade,facade_options=(ReadOnlyAgentOSMcpTools,{}) if isolated else service.subscription_facade(run.subscription['id'])
+        facade,facade_options=service.subscription_facade(run.subscription['id'])
         allowed_tools=set(profile_actions(facade.PROFILE))|{'web_search'}
         # #701: the trusted-local CLI reaches the owner-logged-in browser
-        # profile through this service (``cli_browser_relay``); the strict
-        # and isolated profiles never get it.
-        cli_browser=(not isolated and facade.PROFILE==BOUNDED_PROFILE)
+        # profile through this service (``cli_browser_relay``).
+        cli_browser=facade.PROFILE==BOUNDED_PROFILE
         # #795: on trusted-local Still does not confine the CLI's own tools.
-        run.unmediated_turn=not isolated and facade.PROFILE==BOUNDED_PROFILE
-        # #961: skills reach a trusted-local CLI through its bridge; the isolated and
-        # strict profiles never read the owner store, so they get none (#960 section 3).
-        cli_skills=run.skill_binding if not isolated and facade.PROFILE==BOUNDED_PROFILE else None
+        run.unmediated_turn=facade.PROFILE==BOUNDED_PROFILE
+        # #961: skills reach a trusted-local CLI through its bridge; the
+        # strict profile does not read the owner store, so it gets none (#960 section 3).
+        cli_skills=run.skill_binding if facade.PROFILE==BOUNDED_PROFILE else None
         run.capabilities=Capabilities(service.store,None,{},'',job['id'],run.record,network=service.local_tools,
                                   earlier_read_rows=getattr(run,'earlier_read_rows',()),
-                                  document_access=not isolated,packages=service.runtime_packages(),skills=cli_skills,
+                                  document_access=True,packages=service.runtime_packages(),skills=cli_skills,
                                   allowed_tools=allowed_tools,inherited_provenance=set(run.turn_provenance)|run.work_private,
                                   current_packages=service.runtime_packages,budget=run.work_budget,
                                   current_context=service.current_state,
@@ -1545,7 +1537,7 @@ class WorkExecutor:
                                      surface=getattr(service.surface_claiming(job),'name',None))
                 # Host CLIs get standing instructions separately; owner data
                 # and the request count against the prompt limit.
-                return context,render_turn_prompt(context,include_instructions=not (run.subscription['id'] in ('claude-code','codex') and not isolated))
+                return context,render_turn_prompt(context,include_instructions=run.subscription['id'] not in ('claude-code','codex'))
             context,sent_text=build(sections)
             if len(sent_text.encode())>MAX_PROMPT_BYTES:
                 # #217 review: the fixed sections alone can pass the limit; cut the least needed
@@ -1553,7 +1545,7 @@ class WorkExecutor:
                 sections,cut=cut_to_fit(sections,len(sent_text.encode())-MAX_PROMPT_BYTES,keep={'skills':len(chosen)})
                 context,sent_text=build(sections)
                 context['cut_to_fit']=cut
-            prompt_text=sent_text if run.subscription['id']=='codex' and not isolated else render_turn_prompt(context)
+            prompt_text=sent_text if run.subscription['id']=='codex' else render_turn_prompt(context)
             adapter=context
             if len(sent_text.encode())>MAX_PROMPT_BYTES:
                 # The shared envelope cannot fit next to a request this
@@ -1571,7 +1563,7 @@ class WorkExecutor:
         # #678/#705/#826: the CLI's own web search is decided before the
         # prompt is built, from the profile and a remembered refusal only;
         # owner-private material in the turn never turns it off.
-        native_search,native_reason=service.cli_native_search(run.subscription['id'],facade.PROFILE,isolated)
+        native_search,native_reason=service.cli_native_search(run.subscription['id'],facade.PROFILE)
         # #211: a cloud provider turn uses the bridge's search (Bedrock has no WebSearch).
         if cloud is not None and native_search:native_search,native_reason=False,'cloud_provider'
         engine_context,engine_prompt,adapter_context,sent,shown_sources=cli_context(native_search)
@@ -1583,14 +1575,14 @@ class WorkExecutor:
         # #605 F1: a trusted-local CLI may read host files Still never
         # labels, so its reply is never permitted public context for a
         # later Work.  The bridge skips this label for this Work itself.
-        if not isolated:run.work_sources.add(ENGINE_UNMEDIATED)
+        run.work_sources.add(ENGINE_UNMEDIATED)
         # Recorded before model use: the bridge process rehydrates it.
         service.record_work_sources(job['id'],run.work_sources)
         mode=profile_status(facade.PROFILE)['mode']
         # Record exactly what reached the CLI: host CLIs
         # get the instructions as their own argv element, and the
         # bare-request fallback sends no instructions at all.
-        separate=run.subscription['id'] in ('claude-code','codex') and not isolated and adapter_context is not None
+        separate=run.subscription['id'] in ('claude-code','codex') and adapter_context is not None
         # AX-11 (#603): the tool names this route actually offers the
         # CLI, from the same facade class that serves it below.
         listing=facade(run.capabilities);listing.native_search=native_search
@@ -1613,12 +1605,12 @@ class WorkExecutor:
                           if run.image_inputs else None)
         # #825: this attempt's input identity, from the listing above (discovery runs once here).
         # What the bridge actually serves is a separate computation in its own process: the
-        # host bridge records it at ``tools/list``; the isolated sidecar's is not observable.
+        # host bridge records it at ``tools/list``.
         attempt_input={'attempt':run.attempt.number if run.attempt is not None else 1,
-                       'route':'isolated' if isolated else 'subscription','engine':run.subscription['id'],
+                       'route':'subscription','engine':run.subscription['id'],
                        'recall_selector':run.recall_selector,
-                       'offered':attempt_identity.identity_or_unavailable(offered,representation=('isolated-mcp' if isolated else 'still-host-mcp')+':parent-listing'),
-                       'served':attempt_identity.unavailable('isolated-mcp:sidecar','served inside the isolated sidecar; not observed by Still') if isolated else None,
+                       'offered':attempt_identity.identity_or_unavailable(offered,representation='still-host-mcp:parent-listing'),
+                       'served':None,
                        # Still decides only whether the CLI's own web search is on; its other
                        # built-in tools follow its launch flags (the recorded argv).
                        'native':{**attempt_identity.unavailable('cli-native',"the CLI's own tools; their definitions are not visible to Still"),
@@ -1674,116 +1666,90 @@ class WorkExecutor:
         reply_evidence={}
         run.reply_source='worker'
         try:
-            if isolated:
-                if run.image_inputs:
-                    service.record_photo_attempt(job['id'],attempt_id=photo_attempt_id,status='unsupported',
-                                              count=len(run.image_inputs),route='isolated-agentos-mcp',
-                                              engine=run.subscription['id'])
-                    raise ExecutionError(msg('quickstart_service.isolated_photos_unsupported'),
-                                         failure_class='unsupported-image-input')
-                # #679: the sidecar's closed contract carries no model; a Work
-                # model stored before isolation was configured is refused, not
-                # silently replaced by the CLI default.
-                if service.main_ai.subscription_model(run.subscription['id']):
-                    raise ExecutionError(msg('quickstart_service.isolated_work_model_unsupported'),
-                                         failure_class='invalid-configuration')
-                tools=ReadOnlyAgentOSMcpTools(run.capabilities)
-                token=service.isolated_engine_adapter.issue_task_token(
-                    prompt=engine_prompt, engine_id=run.subscription['id'], task_id=job['id'])
-                service.isolated_mcp_registry.register(job['id'], tools, token=token)
+            served=facade(run.capabilities,**facade_options)
+            # #1430: this turn's progress clock, armed only while a re-plan could follow.
+            served.stall_watch=self._stall_watch(run)
+            # #1475, #1554: this CLI's transport (its pinned ACP adapter unless the owner stored the CLI path).
+            served.engine_transport=engine_transport(service.store,run.subscription['id'])
+            # #211: the profile this Work resolved, not a later Settings change; already admitted above.
+            served.cloud_profile=cloud
+            served.cloud_admitted=cloud is not None
+            served.native_search=native_search
+            served.native_search_reason=native_reason or ''
+            # #744, owner choice 2026-11-17: only authority-changing calls
+            # wait for their own start observation. Enabling search alone
+            # is not intake. The real CLI adapter activates the barrier.
+            from .bounded_execution import NativeIntakeBarrier
+            barrier=NativeIntakeBarrier(service.connector_input_digest,
+                lambda tool,work_id=job['id'],engine=run.subscription['id']:
+                    service.store.mark_outside_content(work_id,{'category':'native-search-barrier',
+                        'operation':tool,'engine':engine,'reason':'start-event-timeout'}),
+                marked=lambda:bool(service.store.outside_content_sources(job['id'])))
+            served.native_intake_barrier=barrier
+            service.__dict__.setdefault('_native_intake_barriers',{})[job['id']]=barrier
+            served.connector_input_digest=service.connector_input_digest
+            served.native_search_observed=lambda step,work_id=job['id'],engine=run.subscription['id']:\
+                service.record_cli_native_intake(work_id,engine,step)
+            # #718: the CLI's own search items update live Work status.
+            served.progress=lambda step,work_id=job['id']:service._observe_cli_step(work_id,step)
+            # #701: the browser tools run here, in this service, for exactly
+            # this turn; the bridge only relays them.
+            relay=None
+            for attempt in (1,2) if cli_browser else ():
                 try:
-                    self._commit_profile_shown(run,engine_context)
-                    dispatched=True
-                    content=service.isolated_engine_adapter.execute(
-                        prompt=engine_prompt, engine_id=run.subscription['id'], token=token, task_id=job['id'])
-                finally:
-                    service.isolated_mcp_registry.revoke(token)
-                run.result=ExecutionResult(content,run.subscription['id'],0)
-            else:
-                served=facade(run.capabilities,**facade_options)
-                # #1430: this turn's progress clock, armed only while a re-plan could follow.
-                served.stall_watch=self._stall_watch(run)
-                # #1475, #1554: this CLI's transport (its pinned ACP adapter unless the owner stored the CLI path).
-                served.engine_transport=engine_transport(service.store,run.subscription['id'])
-                # #211: the profile this Work resolved, not a later Settings change; already admitted above.
-                served.cloud_profile=cloud
-                served.cloud_admitted=cloud is not None
-                served.native_search=native_search
-                served.native_search_reason=native_reason or ''
-                # #744, owner choice 2026-11-17: only authority-changing calls
-                # wait for their own start observation. Enabling search alone
-                # is not intake. The real CLI adapter activates the barrier.
-                from .bounded_execution import NativeIntakeBarrier
-                barrier=NativeIntakeBarrier(service.connector_input_digest,
-                    lambda tool,work_id=job['id'],engine=run.subscription['id']:
-                        service.store.mark_outside_content(work_id,{'category':'native-search-barrier',
-                            'operation':tool,'engine':engine,'reason':'start-event-timeout'}),
-                    marked=lambda:bool(service.store.outside_content_sources(job['id'])))
-                served.native_intake_barrier=barrier
-                service.__dict__.setdefault('_native_intake_barriers',{})[job['id']]=barrier
+                    # #722: a judgment inside a relayed call belongs to this Work (decisions, budget, Stop).
+                    relay=BrowserRelay(served,scope=lambda work_id=job['id'],budget=run.work_budget:
+                                       service.work_decision_scope(work_id,budget))
+                    break
+                except OSError:
+                    LOG.warning('cli browser relay could not start job=%s attempt=%s',job['id'],attempt)
+            if relay is not None:
+                served.browser_relay=relay.address
+                run.capabilities.download_worker_closed=lambda:relay.closed
+                # #774: the relay serves the owner-state tools too; browser tools
+                # are listed only while the browser profile is available.
+                served.relay_browser=run.capabilities.browser is not None
+                # #1197: the owner's AI connections for this turn (owner instance, owner opt-in).
+                served.ai_connections=service.ai_connections_enabled()
+                # #1296: the owner's confirmed MCP servers per engine (decided per call).
+                served.owner_mcp_servers={engine_id:owner_mcp.confirmed(service.store,engine_id)
+                                          for engine_id in owner_mcp.ENGINES}
                 served.connector_input_digest=service.connector_input_digest
-                served.native_search_observed=lambda step,work_id=job['id'],engine=run.subscription['id']:\
-                    service.record_cli_native_intake(work_id,engine,step)
-                # #718: the CLI's own search items update live Work status.
-                served.progress=lambda step,work_id=job['id']:service._observe_cli_step(work_id,step)
-                # #701: the browser tools run here, in this service, for exactly
-                # this turn; the bridge only relays them.
-                relay=None
-                for attempt in (1,2) if cli_browser else ():
-                    try:
-                        # #722: a judgment inside a relayed call belongs to this Work (decisions, budget, Stop).
-                        relay=BrowserRelay(served,scope=lambda work_id=job['id'],budget=run.work_budget:
-                                           service.work_decision_scope(work_id,budget))
-                        break
-                    except OSError:
-                        LOG.warning('cli browser relay could not start job=%s attempt=%s',job['id'],attempt)
-                if relay is not None:
-                    served.browser_relay=relay.address
-                    run.capabilities.download_worker_closed=lambda:relay.closed
-                    # #774: the relay serves the owner-state tools too; browser tools
-                    # are listed only while the browser profile is available.
-                    served.relay_browser=run.capabilities.browser is not None
-                    # #1197: the owner's AI connections for this turn (owner instance, owner opt-in).
-                    served.ai_connections=service.ai_connections_enabled()
-                    # #1296: the owner's confirmed MCP servers per engine (decided per call).
-                    served.owner_mcp_servers={engine_id:owner_mcp.confirmed(service.store,engine_id)
-                                              for engine_id in owner_mcp.ENGINES}
-                    served.connector_input_digest=service.connector_input_digest
-                    served.connector_configuration=lambda definitions,job=job,engine=run.subscription['id']: service.record_connector_configuration(job,engine,definitions)
-                    served.connector_observed=lambda calls,work_id=job['id'],engine=run.subscription['id']: service.record_connector_calls(work_id,calls,engine=engine)
-                    def connector_permission(arguments,job=job,engine=run.subscription['id']):
-                        if not isinstance(arguments,dict):return service.connector_permission(job,arguments)
-                        with barrier.call(arguments.get('tool_name'),arguments.get('input')):
-                            return service.connector_permission(job,{**arguments,'engine':engine},native_intake_wait=barrier.wait)
-                    served.connector_permission=connector_permission
-                    served.connector_approval_note=lambda arguments,job=job: service.connector_approval_note(job,arguments)
-                try:
-                    # #2137: without the relay the CLI would run without the owner-state and browser tools; like a
-                    # bridge that cannot start (#1130), the turn stops with the reason instead of falling short.  The CLI
-                    # never launched, so an admitted cloud call is given back (#211).
-                    if cli_browser and relay is None:
-                        raise ExecutionError(BRIDGE_UNAVAILABLE_TEXT,failure_class=BRIDGE_UNAVAILABLE,reason='relay-not-started',
-                                             meta={'launched':False})
-                    execution_options={'context':adapter_context}
-                    if run.image_inputs:execution_options['images']=run.image_inputs
-                    if work_model:execution_options['model']=work_model
-                    # #1434: the reasoning effort the plan chose for that model.
-                    if work_effort:execution_options['effort']=work_effort
-                    self._commit_profile_shown(run,engine_context)
-                    dispatched=True
-                    run.result=service.execution_adapter.execute(run.subscription['id'],engine_prompt,served,**execution_options)
-                    run.reply_notice+=self._transport_fallback_notice(run.subscription['id'],getattr(run.result,'meta',None))
-                    if run.image_inputs:
-                        service.record_photo_attempt(job['id'],attempt_id=photo_attempt_id,status='included-in-request',
-                                                  count=len(run.image_inputs),route='subscription',engine=run.subscription['id'])
-                finally:
-                    # #718: a live CLI step ends with its attempt.
-                    service.live_steps.pop(job['id'],None)
-                    service.live_agents.pop(job['id'],None)
-                    if relay is not None:relay.close()
-                    service.__dict__.get('_native_intake_barriers',{}).pop(job['id'],None)
-                    # The Work's browser session ends with the run (as on the direct route).
-                    run.capabilities.close_browser()
+                served.connector_configuration=lambda definitions,job=job,engine=run.subscription['id']: service.record_connector_configuration(job,engine,definitions)
+                served.connector_observed=lambda calls,work_id=job['id'],engine=run.subscription['id']: service.record_connector_calls(work_id,calls,engine=engine)
+                def connector_permission(arguments,job=job,engine=run.subscription['id']):
+                    if not isinstance(arguments,dict):return service.connector_permission(job,arguments)
+                    with barrier.call(arguments.get('tool_name'),arguments.get('input')):
+                        return service.connector_permission(job,{**arguments,'engine':engine},native_intake_wait=barrier.wait)
+                served.connector_permission=connector_permission
+                served.connector_approval_note=lambda arguments,job=job: service.connector_approval_note(job,arguments)
+            try:
+                # #2137: without the relay the CLI would run without the owner-state and browser tools; like a
+                # bridge that cannot start (#1130), the turn stops with the reason instead of falling short.  The CLI
+                # never launched, so an admitted cloud call is given back (#211).
+                if cli_browser and relay is None:
+                    raise ExecutionError(BRIDGE_UNAVAILABLE_TEXT,failure_class=BRIDGE_UNAVAILABLE,reason='relay-not-started',
+                                         meta={'launched':False})
+                execution_options={'context':adapter_context}
+                if run.image_inputs:execution_options['images']=run.image_inputs
+                if work_model:execution_options['model']=work_model
+                # #1434: the reasoning effort the plan chose for that model.
+                if work_effort:execution_options['effort']=work_effort
+                self._commit_profile_shown(run,engine_context)
+                dispatched=True
+                run.result=service.execution_adapter.execute(run.subscription['id'],engine_prompt,served,**execution_options)
+                run.reply_notice+=self._transport_fallback_notice(run.subscription['id'],getattr(run.result,'meta',None))
+                if run.image_inputs:
+                    service.record_photo_attempt(job['id'],attempt_id=photo_attempt_id,status='included-in-request',
+                                              count=len(run.image_inputs),route='subscription',engine=run.subscription['id'])
+            finally:
+                # #718: a live CLI step ends with its attempt.
+                service.live_steps.pop(job['id'],None)
+                service.live_agents.pop(job['id'],None)
+                if relay is not None:relay.close()
+                service.__dict__.get('_native_intake_barriers',{}).pop(job['id'],None)
+                # The Work's browser session ends with the run (as on the direct route).
+                run.capabilities.close_browser()
             run.response=run.result.content
             if (getattr(run.result,'meta',None) or {}).get('final_text')=='absent':
                 # #890: only Still's completed calls of this attempt support a receipt;
@@ -1797,9 +1763,9 @@ class WorkExecutor:
                 run.reply_source='still_receipt'
                 reply_evidence={'final_text':'absent','reply':'recorded-effects'}
                 if saved_content:reply_evidence['reply_content']='saved-record'
-        except (ExecutionError,EngineGatewayError) as exc:
+        except ExecutionError as exc:
             # #1554: a turn that fell back to the CLI path and then failed still tells the owner once.
-            if not isolated:run.reply_notice+=self._transport_fallback_notice(run.subscription['id'],getattr(exc,'meta',None))
+            run.reply_notice+=self._transport_fallback_notice(run.subscription['id'],getattr(exc,'meta',None))
             # #825: an attempt whose CLI never launched was a failed preflight, not sent input.
             # #1475: an ACP prompt result that arrived shows the input was received, whatever the answer was.
             service.record_attempt_input(job['id'],input_ref,'not-sent' if not dispatched or (getattr(exc,'meta',None) or {}).get('launched') is False
@@ -1809,7 +1775,7 @@ class WorkExecutor:
             if cloud is not None and (getattr(exc,'meta',None) or {}).get('launched') is False:
                 try:service.cloud_engines.release(cloud)
                 except Exception:LOG.warning('cloud call reservation not released job=%s',job['id'])
-            diagnostics=exc.diagnostics() if isinstance(exc,ExecutionError) else {}
+            diagnostics=exc.diagnostics()
             if run.image_inputs and diagnostics.get('failure_class')=='unsupported-image-input':
                 service.record_photo_attempt(job['id'],attempt_id=photo_attempt_id,status='unsupported',
                                           count=len(run.image_inputs),route='subscription',engine=run.subscription['id'])
@@ -1822,7 +1788,7 @@ class WorkExecutor:
                                           status='unknown' if launched and not definitely_no_prompt else 'not-sent',
                                           count=len(run.image_inputs),route='subscription',engine=run.subscription['id'])
             # #678: searches the CLI reported before it failed are still observed.
-            if not isolated:service.record_cli_native_searches(job['id'],run.subscription['id'],getattr(exc,'meta',None),run.record,native_search)
+            service.record_cli_native_searches(job['id'],run.subscription['id'],getattr(exc,'meta',None),run.record,native_search)
             # #729: a bridge call the CLI never saw completed is a typed failure.
             service.close_incomplete_bridge_calls(job['id'],run.attempt_start,run.record)
             # #735: a model the CLI refused for this account is not offered again.
@@ -1838,7 +1804,7 @@ class WorkExecutor:
             # strongest login evidence we have; show it (#571).
             # #211: a cloud provider that refused its credentials says nothing about the CLI login.
             cloud_launch=bool((getattr(exc,'meta',None) or {}).get('cloud_provider'))
-            if not isolated and diagnostics.get('failure_class')=='auth' and not cloud_launch:
+            if diagnostics.get('failure_class')=='auth' and not cloud_launch:
                 service._remember_engine_login(run.subscription['id'],'signed-out','run')
             # #1426: the subscription rests until its stated reset, so the next Works go to another connected AI.
             if diagnostics.get('failure_class')=='usage-limit' and not cloud_launch:
@@ -1886,14 +1852,14 @@ class WorkExecutor:
         # #1426: a run that answered ends its subscription's usage-limit cooldown.
         if run.result.exit_code==0:
             with service.lock:clear_usage_limit(service.store,run.subscription['id'])
-        if not isolated and run.result.exit_code==0 and (service.store.config('engine_login',{}) or {}).get(run.subscription['id'],{}).get('state')!='signed-in':
+        if run.result.exit_code==0 and (service.store.config('engine_login',{}) or {}).get(run.subscription['id'],{}).get('state')!='signed-in':
             service._remember_engine_login(run.subscription['id'],'signed-in','run')
         run.provider,run.model='subscription',run.result.engine
         run.engine_meta=getattr(run.result,'meta',None)
         # #678: the CLI's own searches become web_search evidence.  #1009: their
         # result URLs are candidates the search returned, not sources the answer
         # used, so they stay in the Work's evidence and are not listed under it.
-        if not isolated:service.record_cli_native_searches(job['id'],run.subscription['id'],getattr(run.result,'meta',None),run.record,native_search)
+        service.record_cli_native_searches(job['id'],run.subscription['id'],getattr(run.result,'meta',None),run.record,native_search)
         # #606 T3: a zero exit says the CLI ended, not that the
         # request was satisfied; the Work's own events decide.
         run.outcome,cli_refusals=service.cli_work_outcome(job['id'],run.capabilities.tools,since=run.attempt_start)

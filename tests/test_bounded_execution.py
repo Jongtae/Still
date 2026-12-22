@@ -11,7 +11,6 @@ from personal_agent.bounded_execution import (
     AgentOSMcpTools,
     BoundedExecutionAdapter,
     ExecutionError,
-    ReadOnlyAgentOSMcpTools,
 )
 from personal_agent.code_run import find_node
 from personal_agent.quickstart_service import AgentService
@@ -1223,21 +1222,6 @@ class BoundedExecutionPreservedBoundaryTests(unittest.TestCase):
                     'codex', 'hello', AgentOSMcpTools(_Capabilities()))
 
     # --- Grant mediation -----------------------------------------------------
-    def test_read_only_facade_exposes_only_the_approved_read_tool(self):
-        caps = _Capabilities()
-        tools = ReadOnlyAgentOSMcpTools(caps)
-        self.assertEqual([tool['name'] for tool in tools.definitions()], ['list_notes'])
-        self.assertEqual(tools.call('list_notes', {}), {'ok': True})
-        for name, arguments in (('save_note', {'content': 'x'}),
-                                ('web_search', {'query': 'x'}),
-                                ('list_notes', {'unexpected': 1}),
-                                ('read_file', {'path': '/etc/passwd'})):
-            with self.subTest(tool=name):
-                with self.assertRaises(ExecutionError):
-                    tools.call(name, arguments)
-        # Exactly one mediated call reached Still capabilities.
-        self.assertEqual(caps.calls, [('list_notes', {})])
-
     def test_tool_definitions_cannot_be_mutated_by_the_engine_facade(self):
         caps = _Capabilities()
         tools = AgentOSMcpTools(caps)

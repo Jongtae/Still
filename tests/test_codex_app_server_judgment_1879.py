@@ -277,7 +277,7 @@ def harness(tmp_path, monkeypatch):
     monkeypatch.setattr(bounded_execution.BoundedExecutionAdapter, 'native_cli_binary',
                         lambda self, *args: str(binary))
     owner_audit = []
-    service = SimpleNamespace(store=store, execution_adapter=execution, isolated_engine_adapter=False,
+    service = SimpleNamespace(store=store, execution_adapter=execution,
                               record_decision=owner_audit.append,
                               main_ai=SimpleNamespace(current=lambda: 'codex'))
     routes = DecisionRoutes(service)

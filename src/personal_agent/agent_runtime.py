@@ -4294,7 +4294,7 @@ class Capabilities:
   return self._from_private('owner-folder-names',{'roots':roots}) if roots else {'roots':roots}
 
  # Provenance is taken here, on success, rather than left to `run_agent`'s
- # `capabilities.evidence.append`.  `AgentOSMcpTools`/`ReadOnlyAgentOSMcpTools`
+ # `capabilities.evidence.append`.  `AgentOSMcpTools`
  # call `execute` directly for a subscription engine whose `allowed_tools`
  # are its route profile (`bounded_execution.CLI_PROFILES`), so run_agent never sees those reads and
  # the evidence list stays empty while the engine holds the owner's notes.

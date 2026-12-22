@@ -36,11 +36,9 @@ from .google_calendar import GoogleCalendar
 from .quickstart_service import (AgentService, CALENDAR_CONNECT_PATH, DRIVE_CONNECT_PATH, DRIVE_CALLBACK_PATH,
                                  GMAIL_MODIFY_CONNECT_PATH, GMAIL_MODIFY_CALLBACK_PATH,
                                  GMAIL_CONNECT_PATH, LOCAL_ADDRESS_HOST, OwnerLocalRequired)
-from .subscription_engines import SubscriptionEngines
 from .conversation_handoff import ConnectorHandoff, ConversationHandoffError, local_refusal_text
 from .plugins import PluginRegistry
 from .providers import ProviderError
-from .isolated_engine_gateway import IsolatedEngineGateway
 from .connector_contract import ConnectorRegistry
 from . import remote_login
 from . import phone_input
@@ -51,7 +49,6 @@ from .gmail import (GMAIL_CONNECTOR, EncryptedGmailSecretStore, GmailConnector,
 from cryptography.fernet import Fernet
 
 WEB=Path(__file__).parent/'web'
-ISOLATED_MCP_PATH='/internal/isolated-engine/mcp'
 
 #: #594 item 10: request headers that only a proxy or tunnel adds.  A browser
 #: on this Mac talking to the loopback port sends none of them, so their
@@ -395,17 +392,8 @@ def local_gmail_secret_values(store, environ):
 
 
 def configured_service(store, environ=None):
-    """Build the service with an explicitly configured isolated gateway."""
+    """Build the service from the owner-local configuration."""
     environ=os.environ if environ is None else environ
-    endpoint=environ.get('AGENTOS_ISOLATED_ENGINE_URL','')
-    isolated_engine=IsolatedEngineGateway(endpoint) if endpoint else None
-    # The configured sidecar is itself the Codex installation boundary.  Do
-    # not inspect the Still container/host PATH for a CLI that intentionally
-    # lives only in the isolated engine service.  The sidecar contract supports
-    # Codex only, so other engines remain unavailable in this mode.
-    isolated_engines=(SubscriptionEngines(
-        finder=lambda command: '/isolated-engine/codex' if command=='codex' else None
-    ) if isolated_engine else None)
     connector_registry=None
     gmail=None
     gmail_exchange=None
@@ -499,9 +487,7 @@ def configured_service(store, environ=None):
             # Registering again here was dead code: removing it changed
             # nothing observable, which is how the mutation found it.
             connector_registry=calendar_registry
-    service=AgentService(store,subscription_engines=isolated_engines,
-                         isolated_engine_adapter=isolated_engine,
-                         connector_registry=connector_registry,gmail=gmail,gmail_modify_oauth=gmail_modify_oauth,
+    service=AgentService(store,connector_registry=connector_registry,gmail=gmail,gmail_modify_oauth=gmail_modify_oauth,
                          calendar_factory=calendar_factory,calendar_oauth=calendar_oauth)
     service.calendar_token_exchange=calendar_exchange
     service.gmail_token_exchange=gmail_exchange
@@ -1087,27 +1073,6 @@ def make_handler(service, public_hosts=(), public_access_token=''):
             if self.remote_login_gate(parts.path) or self.phone_input_gate(parts.path):return
             if parts.path in remote_login.PUBLIC_PATHS:return self.remote_login_route('POST',parts)
             if parts.path in phone_input.PUBLIC_PATHS:return self.phone_input_route('POST',parts)
-            if parts.path==ISOLATED_MCP_PATH:
-                # This is an internal engine callback, not a browser API.  A
-                # session cookie never authorizes it and public tunnel hosts
-                # cannot route it even when the bearer itself is valid.
-                if parts.query or parts.fragment or self.public_host() or self.headers.get('Origin'):
-                    return self.reply(403,{'error':msg('quickstart.isolated_engine_only')})
-                if self.headers.get('Content-Type','').split(';')[0].strip().lower()!='application/json':
-                    return self.reply(415,{'error':msg('quickstart.json_required')})
-                authorization=self.headers.get('Authorization','')
-                prefix='Bearer '
-                token=authorization[len(prefix):] if authorization.startswith(prefix) else ''
-                task_id=self.headers.get('X-Still-Task-ID','')
-                if not token or not task_id:
-                    return self.reply(401,{'error':msg('quickstart.isolated_engine_auth_required')})
-                try:
-                    length=int(self.headers.get('Content-Length','0'))
-                    if not 0<length<=65536:raise ValueError
-                    raw=self.rfile.read(length)
-                except (TypeError,ValueError):
-                    return self.reply(400,{'error':msg('quickstart.invalid_request_size')})
-                return self.reply(200,service.isolated_mcp_proxy.handle(raw,token=token,task_id=task_id))
             origin=self.headers.get('Origin')
             if origin and (urlsplit(origin).netloc!=self.headers.get('Host') or urlsplit(origin).scheme not in ('http','https')):
                 return self.reply(403,{'error':msg('quickstart.cross_site_refused')})

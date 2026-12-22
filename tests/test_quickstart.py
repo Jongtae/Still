@@ -1020,6 +1020,33 @@ finally:
             self.assertNotIn('test-only-key',str(self.service.settings()))
             self.assertEqual(transport.call_args.args[1]['code_challenge_method'],'S256')
 
+    def test_subscription_connection_api_requires_a_local_cli(self):
+        import personal_agent.subscription_engines as engines
+
+        service = configured_service(self.store, {})
+        with ThreadingHTTPServer(('127.0.0.1', 0), make_handler(service)) as server:
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            client = build_opener(HTTPCookieProcessor(CookieJar()))
+            base = f'http://127.0.0.1:{server.server_port}'
+            try:
+                with client.open(Request(base + '/api/claim', b'{}',
+                                         {'Content-Type': 'application/json'}), timeout=3) as response:
+                    self.assertEqual(response.status, 200)
+                request = Request(base + '/api/subscription-engines/connect',
+                                  b'{"engine":"codex","officially_authenticated":true}',
+                                  {'Content-Type': 'application/json'})
+                with patch.dict(os.environ, {'PATH': ''}), patch.object(engines, 'INSTALL_DIRS', ()):
+                    with self.assertRaises(HTTPError) as error:
+                        client.open(request, timeout=3)
+                with error.exception as response:
+                    self.assertEqual(response.code, 400)
+                    self.assertIn('CLI', json.load(response)['error'])
+                self.assertEqual(self.store.config('subscription_engine', {}), {})
+            finally:
+                server.shutdown()
+                thread.join(timeout=1)
+
     def test_optional_password_local_http(self):
         self.service.start()
         server=ThreadingHTTPServer(('127.0.0.1',0),make_handler(self.service))

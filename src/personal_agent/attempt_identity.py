@@ -10,8 +10,7 @@ hands its provider adapter (complete: a direct call has no provider-side
 tools).  ``still-host-mcp:parent-listing`` is the host's own listing for a CLI
 turn and ``still-host-mcp:bridge`` what the bridge process actually answered
 ``tools/list`` with; the two are separate computations, so both are kept.
-A CLI's vendor-native tools and an isolated sidecar's served list are
-``unavailable``: Still cannot observe their definitions and claims no identity.
+A CLI's vendor-native tools are ``unavailable``: Still cannot observe their definitions and claims no identity.
 """
 
 import hashlib

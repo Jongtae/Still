@@ -1727,18 +1727,6 @@
   "ja": "このコンピューターで CLI が見つからないため実行できません",
   "zh": "在这台电脑上找不到该 CLI，无法运行"
  },
- "main_ai.the_isolated_runtime_deployment_does_not": {
-  "ko": "격리 런타임 배포는 작업 모델 지정을 지원하지 않아 CLI 기본 모델을 써요.",
-  "en": "The isolated runtime deployment does not support choosing a work model, so the CLI default model is used.",
-  "ja": "隔離ランタイムの配備は作業モデルの指定に対応していないため、CLI の既定モデルを使います。",
-  "zh": "隔离运行时部署不支持指定工作模型，因此使用 CLI 默认模型。"
- },
- "main_ai.the_isolated_runtime_deployment_offers_neither": {
-  "ko": "격리 런타임 배포에서는 CLI 자체 웹 검색과 브라우저 도구를 제공하지 않아요",
-  "en": "the isolated runtime deployment offers neither the CLI's own web search nor the browser tools",
-  "ja": "隔離ランタイム構成では CLI 内蔵のウェブ検索とブラウザツールを提供しません",
-  "zh": "隔离运行时部署不提供 CLI 自带的网页搜索和浏览器工具"
- },
  "main_ai.the_strict_isolated_profile_does_not": {
   "ko": "엄격 격리 실행 프로필에서는 브라우저 도구를 제공하지 않아요",
   "en": "the strict-isolated profile does not offer the browser tools",
@@ -8435,12 +8423,6 @@
   "ja": "選択する実行プロファイルを確認してください。",
   "zh": "请确认要选择的执行配置方案。"
  },
- "quickstart_service.sidecar_profile": {
-  "ko": "격리 사이드카 경로는 자체 제한 프로필을 사용해요. 현재 프로필은 그대로 유지돼요.",
-  "en": "The isolated sidecar uses its own restricted profile. The current profile is unchanged.",
-  "ja": "隔離サイドカーは独自の制限プロファイルを使用します。現在のプロファイルは変わりません。",
-  "zh": "隔离边车使用自身的受限配置方案。当前方案保持不变。"
- },
  "quickstart_service.connect_engine_for_isolation": {
   "ko": "엄격 격리를 검증할 구독 엔진을 먼저 연결해 주세요. 현재 프로필은 그대로 유지돼요.",
   "en": "Connect a subscription engine before verifying strict isolation. The current profile is unchanged.",
@@ -9341,12 +9323,6 @@
   "ja": "クラウドプロバイダーの設定が必要",
   "zh": "需要设置云服务提供商"
  },
- "decision_routes.isolated_judgment_unavailable": {
-  "ko": "격리 런타임 배포에서는 구독 AI를 판단 AI로 쓸 수 없어요.",
-  "en": "Subscription AI cannot serve as Judgment AI in an isolated runtime deployment.",
-  "ja": "分離ランタイム環境では、サブスクリプション AI を判断 AI として使用できません。",
-  "zh": "隔离运行时部署中无法将订阅 AI 用作判断 AI。"
- },
  "decision_routes.check_start_failed": {
   "ko": "판단 AI 확인을 시작하지 못했어요.",
   "en": "Could not start the Judgment AI check.",
@@ -9665,12 +9641,6 @@
   "ja": "推論強度を確認してください。",
   "zh": "请检查推理强度。"
  },
- "decision_routes.isolated_interpretation_unavailable": {
-  "ko": "격리 런타임 배포에서는 구독 AI를 대화 해석에 아직 사용할 수 없어요.",
-  "en": "Subscription AI cannot yet be used for conversation interpretation in an isolated runtime deployment.",
-  "ja": "分離ランタイム環境では、サブスクリプション AI を会話解釈にまだ使用できません。",
-  "zh": "隔离运行时部署中尚无法使用订阅 AI 进行对话解析。"
- },
  "decision_routes.not_signed_in": {
   "ko": "{name}에 로그인되어 있지 않아요.",
   "en": "Not signed in to {name}.",
@@ -9772,12 +9742,6 @@
   "en": "Select a route to view its model list.",
   "ja": "モデル一覧を表示するルートを選択してください。",
   "zh": "请选择要查看模型列表的路径。"
- },
- "decision_routes.isolated_list_unavailable": {
-  "ko": "격리 런타임 배포에서는 구독 AI 모델 목록을 읽지 않아요.",
-  "en": "Subscription AI model lists are not read in an isolated runtime deployment.",
-  "ja": "分離ランタイム環境ではサブスクリプション AI のモデル一覧を読み取りません。",
-  "zh": "隔离运行时部署中不读取订阅 AI 模型列表。"
  },
  "decision_routes.codex_missing": {
   "ko": "Codex CLI를 찾지 못했어요.",
@@ -10954,18 +10918,6 @@
   "en": "Path not found.",
   "ja": "パスが見つかりません。",
   "zh": "未找到路径。"
- },
- "quickstart.isolated_engine_only": {
-  "ko": "격리 엔진 전용 경로예요.",
-  "en": "This path is reserved for isolated engines.",
-  "ja": "隔離エンジン専用のパスです。",
-  "zh": "此路径仅供隔离引擎使用。"
- },
- "quickstart.isolated_engine_auth_required": {
-  "ko": "격리 엔진 인증이 필요해요.",
-  "en": "Isolated engine authentication is required.",
-  "ja": "隔離エンジンの認証が必要です。",
-  "zh": "需要隔离引擎身份验证。"
  },
  "quickstart.cross_site_refused": {
   "ko": "다른 사이트에서의 요청은 허용하지 않아요.",
@@ -14070,12 +14022,6 @@
   "en": "it has not been connected with Check and use",
   "ja": "「確認して使用」で接続したことがありません",
   "zh": "尚未通过“确认并使用”连接"
- },
- "main_ai.together_isolated": {
-  "ko": "격리 런타임 배포는 기본 AI 하나만 실행해요",
-  "en": "the isolated runtime deployment runs only the Main AI",
-  "ja": "隔離ランタイム構成ではメイン AI だけを実行します",
-  "zh": "隔离运行时部署只运行主 AI"
  },
  "main_ai.together_refused": {
   "ko": "{name}은(는) 함께 쓸 수 없어요: {reason}. 아무것도 바꾸지 않았어요.",
