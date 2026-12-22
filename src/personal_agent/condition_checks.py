@@ -670,7 +670,7 @@ class ConditionChecks:
         return msg('checks.update_target_needed', targets=json.dumps(targets)) if targets else msg('checks.update_none')
 
     def _actionable(self, exc, preparation):
-        """#1693: an inactive or stale check refusal names what the Work can address now (its own tree only)."""
+        """#1693, #2131: a refusal names what the Work can address now (its own tree only)."""
         from .agent_runtime import ToolError, not_run
 
         return not_run(ToolError(f'{exc} {self._targets_message(self.state_targets(preparation))}', exc.code))
@@ -712,7 +712,9 @@ class ConditionChecks:
                 except EffectAncestryError:
                     allowed = False
                 if not allowed:
-                    raise not_run(ToolError(msg('checks.update_scope'), 'check_outside_preparation_tree'))
+                    # #2131: names what this Work can address instead, so the plan is not offered to the same check again.
+                    refusal = ToolError(msg('checks.update_scope'), 'check_outside_preparation_tree')
+                    raise self._actionable(refusal, preparation) if preparation else not_run(refusal)
                 target = db.execute('SELECT state, check_spec FROM preparations WHERE id=?', (check_id,)).fetchone()
                 if target and target['state'] in (prep.STATE_SCHEDULED, prep.STATE_RUNNING) and not target['check_spec']:
                     return {'state': 'skipped', 'reason': 'no_check',

@@ -107,6 +107,41 @@ def test_a_row_without_the_checks_line_and_origin_cannot_update_it(keyed, relati
     assert json.loads(saved(c, check)) == {'count': 1}
 
 
+def test_replacing_a_planning_row_names_the_check_it_leaves_behind(keyed):
+    """#2131: a later command replaces the planning row only; the check stays under the earlier command, and is told."""
+    c = keyed
+    line_id = line(c)
+    check = prepared(c, line=line_id)
+    planning = plain(c, c.owner, line_id)
+    run(c, '{"count":1}')
+    later = c.store.enqueue('Revise the plan', 'owner-2', owner_typed=True)
+
+    def replace(target, work):
+        return c.service.preparation_scheduler(c.store.job(work), '')({
+            'offer': 'Plan the next step', 'kind': 'prepare', 'goal': 'Plan the revised step', 'replaces': target,
+            'due': datetime.fromtimestamp(c.clock[0] + 60, timezone.utc).isoformat(), 'line': line_id})
+    result = replace(planning['id'], later)
+    assert result['replaced']['preparation_id'] == planning['id']
+    assert [item['preparation_id'] for item in result['checks_left']] == [check['id']]
+    assert check['id'] in result['next_step']
+
+    # The later command's run never reaches the earlier command's check, and the refusal says what it can do instead.
+    row = c.preps.get(result['preparation_id'])
+    work = planning_run(c, row)
+    with pytest.raises(runtime.ToolError) as exc:
+        update(c, work, check, {'calls': [CALL]})
+    assert exc.value.code == 'check_outside_preparation_tree'
+    assert msg('checks.update_scope') in str(exc.value) and msg('checks.update_none') in str(exc.value)
+    assert json.loads(saved(c, check)) == {'count': 1}
+
+    # Replaced within the Work that set both up, or with the check already ended, nothing is left behind.
+    beside = plain(c, c.owner, line_id, goal='Plan another step')
+    assert 'checks_left' not in replace(beside['id'], c.owner)
+    c.preps.cancel(check['id'])
+    ended = plain(c, c.owner, line_id, goal='Plan a third step')
+    assert 'checks_left' not in replace(ended['id'], c.store.enqueue('Revise again', 'owner-3', owner_typed=True))
+
+
 def test_own_work_updates_next_check_and_preserves_bookkeeping(keyed):
     c = keyed
     row = prepared(c)
