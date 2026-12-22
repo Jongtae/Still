@@ -1149,7 +1149,7 @@ class QuickStore:
                 db.execute('UPDATE work_steers SET delivered_at=? WHERE job_id=? AND delivered_at IS NULL',(time.time(),job_id))
         return [row['content'] for row in rows]
 
-    def newer_owner_messages(self, job_id, db=None):
+    def newer_owner_messages(self, job_id, db=None, *, since_start=False):
         """``[(source Work, text)]``: what the owner typed that scheduled run ``job_id``'s worker has not read (#2117).
 
         A scheduled run is outside the owner's conversation, so no message there is judged to steer it
@@ -1157,19 +1157,20 @@ class QuickStore:
         earlier ones a Work is still handling, whose changes the run's own instructions may not carry yet.
         A message is unread until it is handed to the run's current attempt (``claim_newer_owner_messages``);
         a withdrawn or forgotten one is left out.  Empty for a Work the owner's own message started.
+        ``since_start`` keeps only those typed since the run was set going.
         """
         if db is None:
-            with self.db() as conn:return self.newer_owner_messages(job_id,db=conn)
+            with self.db() as conn:return self.newer_owner_messages(job_id,db=conn,since_start=since_start)
         from .preparations import preparation_of
         run=db.execute('SELECT request_key,created FROM jobs WHERE id=?',(job_id,)).fetchone()
         if run is None or preparation_of(run['request_key']) is None:return []
         rows=db.execute(
             f"SELECT id,message,owner_typed,owner_words,channel FROM jobs WHERE owner_typed=1 AND id!=? "
-            f"AND (created>? OR status IN {ws.sql_in(ws.ACTIVE)}) AND status!='cancelled' "
+            f"AND (created>? OR (? AND status IN {ws.sql_in(ws.ACTIVE)})) AND status!='cancelled' "
             f"AND NOT {forgotten_turn('user')} "
             # A message judged to steer this very run reaches it as a steer (#999).
             'AND NOT EXISTS (SELECT 1 FROM work_steers s WHERE s.source_job_id=jobs.id AND s.job_id=?) '
-            'ORDER BY created,rowid',(job_id,run['created'],job_id)).fetchall()
+            'ORDER BY created,rowid',(job_id,run['created'],not since_start,job_id)).fetchall()
         rows=[row for row in rows if owner_words_work(dict(row)) and (row['message'] or '').strip()]
         if not rows:return []
         # A new attempt is a new worker: what an earlier one was handed is unread again.

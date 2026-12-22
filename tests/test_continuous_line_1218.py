@@ -410,8 +410,6 @@ def test_replacement_cannot_extend_today_standing(case, today_row, window):
 @pytest.mark.parametrize('in_flight', [False, True])
 def test_payment_dispatch_after_today_standing_ends(case, today_row, monkeypatch, in_flight):
     end = case.preps.owner_day_end(case.clock[0])
-    with case.store.db() as db:  # the owner's setup message is handled; an unhandled one is read first (#2117)
-        db.execute("UPDATE jobs SET status='succeeded' WHERE owner_typed=1")
     job = start(case, today_row)
     switch(case, True)
     api = money_api(case, job, lambda *_a, **_kw: pytest.fail('sent after the cutoff'))

@@ -77,7 +77,9 @@ def test_an_earlier_message_counts_only_while_a_work_still_handles_it(store, sta
     message = typed(store)
     status(store, message, state)
     time.sleep(0.01)
-    assert bool(store.newer_owner_messages(scheduled(store))) is unread
+    run = scheduled(store)
+    assert bool(store.newer_owner_messages(run)) is unread
+    assert store.newer_owner_messages(run, since_start=True) == []  # the dispatch hold is for words typed mid-run
 
 
 def test_only_the_owners_own_standing_words_count(store):

@@ -5459,8 +5459,9 @@ class AgentService:
                     if code:return None
                 if kwargs.get('dispatch') and not kwargs.get('protective_observation'):
                     # #2117: a call begun before the owner's newer words sends no payment until its worker read
-                    # them.  A protective order only limits a loss, so it never waits.
-                    if service.store.newer_owner_messages(job['id'],db=kwargs.get('db')):
+                    # them.  Earlier words were there when the run began, so its worker read them before its first
+                    # change.  A protective order only limits a loss, so it never waits.
+                    if service.store.newer_owner_messages(job['id'],db=kwargs.get('db'),since_start=True):
                         from .agent_runtime import STEER_FIRST_CODE
                         raise not_run(ToolError(msg('payment_autonomy.newer_words'),STEER_FIRST_CODE))
                 authorization=service._authorize_payment_autonomy(job,binding,description,capability=capability,
