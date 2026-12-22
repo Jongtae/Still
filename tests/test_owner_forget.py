@@ -35,7 +35,7 @@ class MemoryForget(unittest.TestCase):
         return self.store.save_memory(key, content, MEMORY_OWNER, work_id='w-source', **kwargs)
 
     def current(self):
-        return {row['memory_key']: row['content'] for row in self.memory.list_memories(MEMORY_OWNER)['memories']}
+        return {row['memory_key']: row['content'] for row in self.store.memories(MEMORY_OWNER)}
 
     def searched(self, term):
         return [row['content'] for row in self.memory.search_memories(MEMORY_OWNER, term)['memories']]
@@ -113,8 +113,7 @@ class MemoryForget(unittest.TestCase):
         store = QuickStore(self.root)
         later = Clock(self.clock.now + UNDO_SECONDS + 1)
         again = OwnerForget(store, clock=later)
-        memories = MemoryService(store, private_read_sink=MemoryService.NO_EGRESS_GUARD)
-        self.assertNotIn('city', {r['memory_key'] for r in memories.list_memories(MEMORY_OWNER)['memories']})
+        self.assertNotIn('city', {r['memory_key'] for r in store.memories(MEMORY_OWNER)})
         self.assertEqual(again.purge_due(), 0, 'nothing is ever due')
         with store.db() as db:
             kept = db.execute('SELECT state,content FROM memories WHERE id=?', (row['id'],)).fetchone()
@@ -122,7 +121,7 @@ class MemoryForget(unittest.TestCase):
         self.assertEqual((kept['state'], kept['content'], settled['state']), ('forgotten', '서울', 'forgotten'))
         self.assertEqual([entry['receipt'] for entry in again.undoable(MEMORY_OWNER)], [receipt['receipt']])
         self.assertEqual(again.undo(MEMORY_OWNER, receipt['receipt'])['state'], 'undone')
-        self.assertIn('city', {r['memory_key'] for r in memories.list_memories(MEMORY_OWNER)['memories']})
+        self.assertIn('city', {r['memory_key'] for r in store.memories(MEMORY_OWNER)})
 
     def test_a_forget_written_before_367_is_undoable_after_its_old_window(self):
         """A receipt that still carries the pre-#367 ``undo_until`` is not refused as expired."""

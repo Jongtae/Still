@@ -52,9 +52,6 @@ ROOT = Path(__file__).resolve().parents[1]
 OWNER_PASSWORD = 'a-long-wu4-owner-password'
 MODEL_ANSWER = '방금 이야기만 정리했습니다.'
 
-#: A prompt that is deliberately *not* an explicit owner memory request, so
-#: `explicit_memory_request` issues no approval for the turn and a model
-#: `save_memory` call can only become a MemoryCandidate.
 NO_SAVE_PROMPT = '이건 기억하지 마. 그냥 방금 이야기만 정리해 줘'
 CANDIDATE_KEY = 'inferred-preference'
 CANDIDATE_CONTENT = '모델이 추론한 값'

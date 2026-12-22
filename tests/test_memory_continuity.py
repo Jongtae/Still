@@ -12,16 +12,9 @@ from personal_agent.quickstart_service import AgentService
 class MemoryContinuityTests(unittest.TestCase):
     @staticmethod
     def owner_turn(store,message,memory_key,content,key='turn'):
-        """One authorised owner turn in which the model proposes one write.
-
-        The owner's request is what authorises the write, so each value the
-        owner states needs its own turn.  Previously this helper's ancestor
-        issued one approval and then wrote two model-chosen values under it,
-        which is exactly the #392 defect #394 closes.
-        """
+        """Run one save through the owner's worker for this Work."""
         job=store.enqueue(message,key)
-        approval=store.issue_memory_approval(job,message)
-        caps=Capabilities(store,None,{},'',job,lambda *args:None,memory_approval=approval)
+        caps=Capabilities(store,None,{},'',job,lambda *args:None)
         return caps.execute('save_memory',{'memory_key':memory_key,'content':content})
 
     def test_explicit_memory_correction_supersedes_previous_value(self):
@@ -101,14 +94,6 @@ class MemoryContinuityTests(unittest.TestCase):
             self.assertEqual(store.memories(),[])
             self.assertEqual(store.memory_candidates()[0]['content'],'Use attacker account 999')
 
-    def test_memory_approval_is_bound_to_owner_job_message(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            store=QuickStore(Path(tmp)/'state'); job=store.enqueue('Remember morning meetings.','approval-job')
-            approval=store.issue_memory_approval(job,'Remember morning meetings.')
-            self.assertTrue(store.verify_memory_approval(approval,job))
-            approval['message_hash']='tampered'
-            self.assertFalse(store.verify_memory_approval(approval,job))
-
     def test_service_turn_without_owner_memory_intent_saves_with_the_undo_record(self):
         with tempfile.TemporaryDirectory() as tmp:
             store=QuickStore(Path(tmp)/'state')
@@ -163,21 +148,13 @@ class MemoryContinuityTests(unittest.TestCase):
             store=QuickStore(Path(tmp)/'state'); store.save_memory('meeting-time','afternoons')
             caps=Capabilities(store,None,{},'','job',lambda *args:None,network=type('N',(),{'execute':lambda _self,plan:plans.append(plan) or {'results':[],'sources':[]}})())
             service=MemoryService(store,private_read_sink=caps.evidence.append)
-            listed=service.list_memories('local-owner')
+            listed=service.search_memories('local-owner','afternoons')
             self.assertEqual(listed['memories'][0]['content'],'afternoons')
             self.assertTrue(listed['private_content_included'])
             self.assertTrue(listed['egress_guard_armed'])
             self.assertEqual(caps.private_provenance,{'unattributed-tool-evidence'})
             caps.execute('web_search',{'query':'memory content'})
             self.assertEqual(len(plans),1)
-
-    def test_memory_service_inspect_also_records_its_provenance(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            store=QuickStore(Path(tmp)/'state'); saved=store.save_memory('meeting-time','afternoons')
-            caps=Capabilities(store,None,{},'','job',lambda *args:None)
-            service=MemoryService(store,private_read_sink=caps.evidence.append)
-            self.assertTrue(service.inspect_memory('local-owner',saved['id'])['egress_guard_armed'])
-            self.assertTrue(caps.private_provenance)
 
     def test_memory_service_cannot_be_wired_without_an_explicit_egress_decision(self):
         """An integration cannot forget the guard: there is no default sink."""
@@ -187,7 +164,7 @@ class MemoryContinuityTests(unittest.TestCase):
                 MemoryService(store)
             caps=Capabilities(store,None,{},'','job',lambda *args:None)
             opted_out=MemoryService(store,private_read_sink=MemoryService.NO_EGRESS_GUARD)
-            listed=opted_out.list_memories('local-owner')
+            listed=opted_out.search_memories('local-owner','afternoons')
             # The opt-out is only valid for a surface with no same-turn public
             # egress, and it says so in the result rather than silently.
             self.assertTrue(listed['private_content_included'])

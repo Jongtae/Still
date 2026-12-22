@@ -682,7 +682,7 @@ CLI_PROFILES = {
         # relayed by the bridge; offered only while the profile is available.
         # #774: the owner-state actions (Memory, calendar, preparations, location request) are
         # relayed the same way and run under the service's unchanged gates:
-        # #597 memory approval, calendar previews, #659 preparation acceptance.
+        # MemoryCandidate review, calendar previews, #659 preparation acceptance.
         # #826 (owner decision 2026-09-28): the owner's connected-folder documents and
         # public pages are offered here too, within the existing folder grants the tools
         # themselves enforce (``Capabilities.roots``, ``resolve_file``); they run in the

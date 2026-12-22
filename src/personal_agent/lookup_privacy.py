@@ -645,22 +645,6 @@ def owner_stated_profile(memory_key, result):
  return (str(memory_key or '').startswith(PROFILE_PREFIX) and isinstance(result,dict)
          and result.get('state')=='current' and not result.get('requires_owner_approval'))
 
-def work_saved_values(store, job_id):
- """Audit input, never a redaction set: this Work's saved candidates, memories and notes."""
- import hashlib
- with store.db() as db:
-  # Accepted profile facts are covered by the current-Memory audit query.
-  written=[row['content'] for row in db.execute('SELECT content,memory_key,state FROM memory_candidates WHERE work_key=?',(store._work_binding(job_id),))
-           if not (row['state']=='accepted' and str(row['memory_key'] or '').startswith(PROFILE_PREFIX))]
-  # Retain every state: superseded/retracted values can still occur in outbound text.
-  written.extend(row['content'] for row in db.execute("SELECT content,memory_key FROM memories WHERE work_key=?",(store._work_binding(job_id),))
-                 if not str(row['memory_key'] or '').startswith(PROFILE_PREFIX))
-  # A note this Work saved: `/note` stores it under the Work id, `save_note`
-  # under sha256(Work id + content).  Survives a restarted bridge (#605 N2).
-  for row in db.execute('SELECT id,content FROM notes'):
-   if row['id']==job_id or row['id']==hashlib.sha256((job_id+str(row['content'])).encode()).hexdigest():written.append(row['content'])
-  return written
-
 def lookup_sources(store, job_id):
  """Check a running Work binding and return its current request; raise if it stopped."""
  job=store.job(job_id) if isinstance(job_id,str) and job_id else None

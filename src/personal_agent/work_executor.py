@@ -738,7 +738,6 @@ class WorkExecutor:
             if asking:
                 run.retry_note=service.retry_effect_note(asking,head=CONTINUATION_EFFECT_NOTE_HEAD,
                                                   ignore=('ask_location',))
-        run.owner_memory_request=None if replayed or answered or unattended else service.owner_memory_approval(job,run.prompt)
         # Routing decision, made by Still before any capability is
         # touched.  `decision.authority` records whether the owner
         # said it literally or an Still rule derived it; a
@@ -1484,10 +1483,10 @@ class WorkExecutor:
                                       'browser_unavailable':service.browser_profile.unavailable_message()}
                                      if cli_browser else {}),
                                   # #774: the owner-state actions the trusted-local bridge relays run
-                                  # here under the direct route's gates: #597 memory approval, the
-                                  # calendar connector and its previews, #659 preparation acceptance,
+                                  # here under the direct route's gates: the calendar connector
+                                  # and its previews, #659 preparation acceptance,
                                   # the paired Telegram chat for ask_location.
-                                  **({'memory_request':run.owner_memory_request,'calendar':service.calendar_for(job),
+                                  **({'calendar':service.calendar_for(job),
                                       'calendar_owner':service.issuer_owner_id(job),
                                       'drive':service.drive_for(job),'mail':service.mail_for(job),
                                       'history_reader':service.chrome_history.search,
@@ -2019,7 +2018,7 @@ class WorkExecutor:
         shown_sources=service.shown_history_provenance(run.history_rows[:-1][-len(shown):] if shown else [],run.document_jobs)
         run.capabilities=Capabilities(service.store,service.adapter,runtime_config,run.key,job['id'],run.record,network=service.local_tools,packages=service.runtime_packages(),skills=run.skill_binding,
                                   earlier_read_rows=getattr(run,'earlier_read_rows',()),
-                                  memory_request=run.owner_memory_request,inherited_provenance=set(run.turn_provenance)|shown_sources|run.work_private,calendar=service.calendar_for(job),calendar_owner=service.issuer_owner_id(job),drive=service.drive_for(job),mail=service.mail_for(job),history_reader=service.chrome_history.search,connections=lambda job=job:service.connection_slots(job),current_packages=service.runtime_packages,
+                                  inherited_provenance=set(run.turn_provenance)|shown_sources|run.work_private,calendar=service.calendar_for(job),calendar_owner=service.issuer_owner_id(job),drive=service.drive_for(job),mail=service.mail_for(job),history_reader=service.chrome_history.search,connections=lambda job=job:service.connection_slots(job),current_packages=service.runtime_packages,
                                   budget=run.work_budget,
                                   # #656: the owner-logged-in browser profile and its per-step approvals.
                                   browser=service.browser_profile.driver_factory(job['id'],check=run.work_budget.check,wait_seconds=BROWSER_WAIT_SECONDS if service.work_lanes>1 else 0),browser_approvals=service.browser_approvals_for(job),

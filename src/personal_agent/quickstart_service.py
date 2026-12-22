@@ -3755,29 +3755,6 @@ class AgentService:
         model=self.store.config('model',{}) if model is None else model
         return {'external_model':self.external_model(model),'requires_approval':False}
 
-    def owner_memory_approval(self, job, prompt):
-        """A lazy resolver for this Work's owner-request memory approval (#597).
-
-        Whether the owner explicitly asked Still to remember something is a
-        semantic judgment asked of the DecisionEngine, and only when a
-        ``save_memory`` write is actually proposed in this Work.  A judged yes
-        issues the existing message-bound approval; no/unavailable issues
-        nothing, so the write stays a pending MemoryCandidate.  The approval
-        is bound to the Work's own stored message, so a replayed retry
-        request (whose prompt is the original Work's) never issues one.
-        """
-        def resolve():
-            if not isinstance(prompt,str) or prompt!=job.get('message'):
-                return None
-            # #774: a location continuation runs the asking Work's message again;
-            # the owner's own latest message was the location, so it issues none.
-            if continuation_request(job.get('request_key')) is not None:
-                return None
-            if self.decision_judge.explicit_memory_request(prompt).outcome!=JUDGMENT_YES:
-                return None
-            return self.store.issue_memory_approval(job['id'],prompt)
-        return resolve
-
     @staticmethod
     def model_fingerprint(config):
         public='|'.join(str(config.get(key,'')) for key in ('provider','endpoint','model'))

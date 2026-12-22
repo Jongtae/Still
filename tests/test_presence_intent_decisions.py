@@ -1,26 +1,19 @@
-"""PRESENCE-INTENT-01 / #597: capability-need and explicit-remember judgments.
+"""PRESENCE-INTENT-01 / #597: capability-need judgments.
 
-Both are asked of the provider-neutral DecisionEngine instead of a cue table
-or regex.  These tests pin the Still side of that seam: what context is
-sent, which turns are never sent, how policy reduces each answer, and that
-an unavailable or unsure engine produces no handoff and no Memory write.
+The tests cover what context reaches the DecisionEngine, which turns skip
+it, and how Still handles an unavailable or uncertain answer.
 
 Evidence class: deterministic unit tests with ``FixtureDecisionEngine``.
 No live provider judgment is claimed.
 """
-import tempfile
 import unittest
-from pathlib import Path
 
-from personal_agent.agent_runtime import Capabilities
 from personal_agent.conversation_handoff import (CAPABILITY_JUDGMENT_MAX_CHARS, CAPABILITY_NEEDS,
                                                  INTENT_CONVERSATION,
                                                  INTENT_MAIL_SEARCH, INTENT_NOTE_CREATE, INTENT_UNSUPPORTED,
-                                                 JUDGMENT_NO, JUDGMENT_UNAVAILABLE, JUDGMENT_YES,
                                                  ConversationJudgments, IntentClassifier)
-from personal_agent.decision import (OUTCOME_DECIDED, OUTCOME_TIMEOUT, BinaryDecision, FixtureDecisionEngine,
+from personal_agent.decision import (OUTCOME_DECIDED, OUTCOME_TIMEOUT, FixtureDecisionEngine,
                                      SelectionDecision, UnavailableDecisionEngine, fixture_confidence)
-from personal_agent.quickstart_store import QuickStore
 
 
 def choosing(answers, probability=1.0):
@@ -109,55 +102,6 @@ class CapabilityNeedTests(unittest.TestCase):
         engine = choosing({})
         self.assertEqual(classifier(engine).classify('집주인 연락처 메모해줘').intent, INTENT_CONVERSATION)
         self.assertEqual(capability_messages(engine), ['집주인 연락처 메모해줘'])
-
-
-class ExplicitMemoryRequestTests(unittest.TestCase):
-    def judge(self, answer, probability=1.0):
-        engine = FixtureDecisionEngine(judge=lambda context, proposition: BinaryDecision(
-            OUTCOME_DECIDED, answer, fixture_confidence(probability)))
-        return engine, ConversationJudgments(engine)
-
-    def test_policy_reduces_the_judgment_to_yes_no_or_unavailable(self):
-        self.assertEqual(self.judge(True)[1].explicit_memory_request('잊지 마: 오후 회의').outcome, JUDGMENT_YES)
-        self.assertEqual(self.judge(False)[1].explicit_memory_request('기억하지 마').outcome, JUDGMENT_NO)
-        self.assertEqual(self.judge(True, 0.5)[1].explicit_memory_request('잊지 마').outcome, JUDGMENT_UNAVAILABLE)
-        self.assertEqual(ConversationJudgments().explicit_memory_request('remember: tea').outcome,
-                         JUDGMENT_UNAVAILABLE)
-        engine, judgments = self.judge(True)
-        judgments.explicit_memory_request('keep in mind I like tea')
-        [(_kind, context, _proposition)] = engine.asked
-        self.assertEqual((context.purpose, context.facts), ('explicit-memory-request',
-                                                           {'owner_message': 'keep in mind I like tea'}))
-
-
-class LazyMemoryApprovalTests(unittest.TestCase):
-    """``Capabilities`` asks for the owner-request approval once, only on a proposed write."""
-
-    def setUp(self):
-        temp = tempfile.TemporaryDirectory()
-        self.addCleanup(temp.cleanup)
-        self.store = QuickStore(Path(temp.name) / 'data')
-        self.job = self.store.enqueue('keep in mind that I like green tea', 'k1')
-        self.asked = 0
-
-    def capabilities(self, approve):
-        def resolve():
-            self.asked += 1
-            return self.store.issue_memory_approval(self.job, 'keep in mind that I like green tea') if approve else None
-        return Capabilities(self.store, None, {}, '', self.job, lambda *a, **k: None, memory_request=resolve)
-
-    def test_a_judged_request_covers_only_the_owner_stated_value(self):
-        tools = self.capabilities(True)
-        self.assertEqual(self.asked, 0, 'nothing is judged before a write is proposed')
-        self.assertIsNone(tools.memory_write_refusal('drink', 'green tea'))
-        self.assertEqual(tools.memory_write_refusal('drink', 'coffee'), 'value-not-in-owner-request')
-        self.assertEqual(self.asked, 1, 'judged once per Work')
-
-    def test_no_judged_request_means_every_write_stays_a_candidate(self):
-        tools = self.capabilities(False)
-        self.assertEqual(tools.memory_write_refusal('drink', 'green tea'), 'no-owner-memory-request')
-        self.assertEqual(tools.memory_write_refusal('drink', 'green tea'), 'no-owner-memory-request')
-        self.assertEqual(self.asked, 1)
 
 
 if __name__ == '__main__':

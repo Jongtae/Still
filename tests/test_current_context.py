@@ -14,6 +14,7 @@ from datetime import datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
+from personal_agent.owner_forget import OwnerForget
 from personal_agent.agent_runtime import MEMORY_OWNER
 from personal_agent.context_observations import FRESHNESS_SECONDS, RETENTION_SECONDS, ContextObservations
 from personal_agent.current_context import (SITUATION, SITUATION_CHARS, SITUATION_KIND, SITUATION_SECONDS, CLOCK_KEYS, CLOCK_LEGEND, SNAPSHOT_BYTES, SNAPSHOT_ENTRIES, ContextRefusal,
@@ -380,7 +381,7 @@ class ExpiryAndControls(ContextCase):
             self.assertEqual(unknown.exception.code, 'location_ref_unknown')
         # Deleting the anchor (existing Memory deletion) revokes its ref.
         home = next(r for r in self.store.memories(PROFILE_OWNER) if r['memory_key'] == 'profile.place.home')
-        self.memory.delete(PROFILE_OWNER, home['id'])
+        OwnerForget(self.store).forget(PROFILE_OWNER, 'memory:' + home['id'], delete=True)
         with self.assertRaises(ContextRefusal):
             self.context.resolve_location(job, 'profile:place.home')
 

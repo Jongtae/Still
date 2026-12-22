@@ -9,9 +9,7 @@ deterministic code validates only the key shape.
 Three surfaces are exercised:
 
 - **conversation**: the existing ``save_memory`` tool through the shipped
-  worker, with the existing ``explicit_memory_request`` judgment (a fixture
-  DecisionEngine) and the value-coverage rules deciding canonical row versus
-  MemoryCandidate;
+  worker and its record of saved Memory;
 - **Settings API**: list / add / correct on ``/api/personal-space/profile``
   and delete on the existing type-bound Memory delete;
 - **Settings UI**: the 프로필 group renderer, run in Node against a DOM stub.
@@ -31,7 +29,6 @@ from pathlib import Path
 from personal_agent import owner_model as om
 from personal_agent.context_observations import ContextObservations
 from personal_agent.agent_runtime import API_TOOL_GUIDANCE, DEFINITIONS, model_facing_text
-from personal_agent.conversation_handoff import MEMORY_REQUEST_PROPOSITION
 from personal_agent.decision import OUTCOME_DECIDED, BinaryDecision, FixtureDecisionEngine, fixture_confidence
 from personal_agent.memory_service import PROFILE_KEY_GUIDANCE, PROFILE_SNAPSHOT_CHARS, MemoryService
 from test_pa1_memory_candidate_owner_path import _OwnerSurface
@@ -39,33 +36,18 @@ from test_pa1_memory_candidate_owner_path import _OwnerSurface
 WEB = Path(__file__).resolve().parents[1] / 'src' / 'personal_agent' / 'web'
 
 
-def judging(answer):
-    """A DecisionEngine that answers only the explicit-memory judgment."""
+def judging_completion():
+    """A DecisionEngine that answers only the completion judgment."""
     def judge(context, proposition):
         if context.purpose == 'goal-reached':
             # #657: the stored row the claim cites is judged as the request fulfilled.
             return BinaryDecision(OUTCOME_DECIDED, True, fixture_confidence())
-        if context.purpose != 'explicit-memory-request':
-            return None
-        if answer is None:
-            return None
-        return BinaryDecision(OUTCOME_DECIDED, answer, fixture_confidence())
+        return None
     return FixtureDecisionEngine(judge=judge)
 
 
 class ProfileJudgmentAndGuidance(unittest.TestCase):
     """What the model is told; the judgment itself stays the model's."""
-
-    def test_the_memory_proposition_covers_asserted_first_person_facts_and_excludes_hedged_ones(self):
-        """#658: one clause, for the judge, not a regex.  A scripted fixture
-        cannot show how a live judge reads it; this pins the text that is
-        sent."""
-        self.assertIn('in the first person and without hedging', MEMORY_REQUEST_PROPOSITION)
-        self.assertIn('an allergy or dietary restriction', MEMORY_REQUEST_PROPOSITION)
-        self.assertIn('where they live or work', MEMORY_REQUEST_PROPOSITION)
-        self.assertIn('even without the word "remember"', MEMORY_REQUEST_PROPOSITION)
-        self.assertIn('hedged, uncertain or hypothetical rather than asserted', MEMORY_REQUEST_PROPOSITION)
-        self.assertIn('This judgment does not write anything.', MEMORY_REQUEST_PROPOSITION)
 
     def test_save_memory_and_the_tool_guidance_name_the_profile_namespace(self):
         [save_memory] = [tool['function'] for tool in DEFINITIONS if tool['function']['name'] == 'save_memory']
@@ -79,7 +61,7 @@ class ProfileJudgmentAndGuidance(unittest.TestCase):
         self.assertIn('owner profile section', API_TOOL_GUIDANCE)
 
     def test_save_memory_asks_the_ai_to_save_what_the_owner_states(self):
-        """#804: a stated durable fact is saved; #597 still decides Memory or candidate."""
+        """#804: guidance for saving a stated durable fact."""
         described = {tool['function']['name']: tool['function']['description'] for tool in DEFINITIONS}
         save_memory, list_memory, search_memory = described['save_memory'], described['list_memory'], described['search_memory']
         self.assertIn('When the owner states a durable fact about themselves', save_memory)
@@ -105,8 +87,8 @@ class ProfileFactsInConversation(_OwnerSurface):
         self.model_text = '알겠습니다.'
 
     def test_an_explicit_statement_lands_under_a_profile_key(self):
-        """The judged-explicit statement is stored where the model keyed it."""
-        self.service.use_decision_engine(judging(True))
+        """The statement is stored where the model keyed it."""
+        self.service.use_decision_engine(judging_completion())
         self.model_claim = True
         self.propose('profile.allergy.peanut', '땅콩 알러지')
         job = self.ask('나 땅콩 알러지 있어')
@@ -126,7 +108,7 @@ class ProfileFactsInConversation(_OwnerSurface):
 
     def test_a_hedged_statement_is_saved_too_and_the_owner_can_undo(self):
         """#918 slice (a): no explicit-request judgment decides the write; the owner's worker saves, told with undo."""
-        self.service.use_decision_engine(judging(False))
+        self.service.use_decision_engine(judging_completion())
         self.model_claim = True
         self.propose('profile.allergy.peanut', '땅콩 알러지')
         job = self.ask('아마 땅콩 알러지 있을걸')
@@ -140,8 +122,8 @@ class ProfileFactsInConversation(_OwnerSurface):
         [event] = [event for event in self.store.task_events(job) if event['tool'] == 'save_memory' and event['status'] == 'succeeded']
         self.assertTrue(event['trace']['evidence']['auto_saved'], 'the record says it was saved at once')
 
-    def test_an_unavailable_judgment_does_not_hold_the_save(self):
-        self.service.use_decision_engine(judging(None))
+    def test_a_home_statement_is_saved_as_profile_memory(self):
+        self.service.use_decision_engine(judging_completion())
         self.model_claim = True
         self.propose('profile.place.home', '서울 마포구')
         self.ask('집은 서울 마포구야')
@@ -154,7 +136,7 @@ class ProfileFactsInConversation(_OwnerSurface):
 
         The ``profile.`` namespace is a key convention, not a second path.
         """
-        self.service.use_decision_engine(judging(True))
+        self.service.use_decision_engine(judging_completion())
         self.model_claim = True
         self.propose('profile.allergy.shrimp', '새우 알러지')
         self.ask('나 땅콩 알러지 있어')

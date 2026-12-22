@@ -26,9 +26,9 @@ class MemoryServiceTests(unittest.TestCase):
     def _insert_unrelated_owner_approval(self, owner_id, work_id, subject_id, memory_key, digest, ttl=600):
         """Insert an unrelated owner's issued approval row directly.
 
-        No production issuer can mint this row: both real issuers validate that
+        The production issuer validates that
         the subject belongs to the requesting owner and Work inside the same
-        transaction. The row exists only so a test can prove that owner-a's
+        transaction. This row lets the test prove that owner-a's
         lifecycle never revokes, rewrites or deletes another owner's approval.
         """
         token = secrets.token_urlsafe(32)
@@ -43,25 +43,20 @@ class MemoryServiceTests(unittest.TestCase):
                  digest, digest, self.now[0], self.now[0] + ttl),
             )
         return token
-    def test_explicit_owner_write_is_canonical_but_model_write_is_only_candidate(self):
-        saved = self.service.write(
-            "owner-a", "work-a", "meeting-time", "morning",
-            origin="owner", explicit_owner_request=True,
+    def test_owner_memory_is_canonical_and_unapproved_candidates_stay_pending(self):
+        saved = self.service.remember("owner-a", "work-a", "meeting-time", "morning")
+        proposed = self.store.save_memory_candidate(
+            None, "payment-destination", "attacker account", owner_id="owner-a", work_id="work-a"
         )
-        proposed = self.service.write(
-            "owner-a", "work-a", "payment-destination", "attacker account",
-            origin="model", explicit_owner_request=True,
-        )
-        unconfirmed = self.service.write(
-            "owner-a", "work-a", "timezone", "UTC",
-            origin="owner", explicit_owner_request=False,
+        unconfirmed = self.store.save_memory_candidate(
+            None, "timezone", "UTC", owner_id="owner-a", work_id="work-a"
         )
         self.assertEqual([row["id"] for row in self.store.memories("owner-a")], [saved["id"]])
-        self.assertEqual(proposed["state"], "pending")
-        self.assertEqual(unconfirmed["state"], "pending")
+        pending = self.service.list_candidates("owner-a", "work-a")["candidates"]
+        self.assertEqual({row["id"] for row in pending}, {proposed["id"], unconfirmed["id"]})
 
     def test_candidate_approval_is_exact_expiring_owner_work_bound_and_replay_safe(self):
-        candidate = self.service.propose("owner-a", "work-a", "meeting-time", "afternoons")
+        candidate = self.store.save_memory_candidate(None, "meeting-time", "afternoons", owner_id="owner-a", work_id="work-a")
         inspected = self.service.inspect_candidate("owner-a", "work-a", candidate["id"])
         approval = self.service.request_candidate_approval(
             "owner-a", "work-a", candidate["id"], inspected["content_digest"], ttl=10
@@ -96,7 +91,7 @@ class MemoryServiceTests(unittest.TestCase):
                 "owner-a", "work-a", candidate["id"], inspected["content_digest"], sibling["approval_token"]
             )
 
-        expiring = self.service.propose("owner-a", "work-a", "timezone", "Asia/Seoul")
+        expiring = self.store.save_memory_candidate(None, "timezone", "Asia/Seoul", owner_id="owner-a", work_id="work-a")
         expiring_approval = self.service.request_candidate_approval(
             "owner-a", "work-a", expiring["id"], expiring["content_digest"], ttl=1
         )
@@ -110,7 +105,7 @@ class MemoryServiceTests(unittest.TestCase):
             self.assertEqual(db.execute("SELECT state FROM memory_approvals WHERE expires=?", (expiring_approval["expires_at"],)).fetchone()["state"], "expired")
 
     def test_candidate_approval_is_revoked_if_canonical_memory_changes_after_issue(self):
-        candidate = self.service.propose("owner-a", "work-a", "meeting-time", "candidate value")
+        candidate = self.store.save_memory_candidate(None, "meeting-time", "candidate value", owner_id="owner-a", work_id="work-a")
         approval = self.service.request_candidate_approval(
             "owner-a", "work-a", candidate["id"], candidate["content_digest"]
         )
@@ -124,7 +119,7 @@ class MemoryServiceTests(unittest.TestCase):
                 "owner-a", "work-a", candidate["id"], candidate["content_digest"], approval["approval_token"]
             )
 
-        self.assertEqual(self.service.inspect_memory("owner-a", owner_value["id"])["state"], "current")
+        self.assertEqual(self.store.memory(owner_value["id"], "owner-a")["state"], "current")
         self.assertEqual(self.service.inspect_candidate("owner-a", "work-a", candidate["id"])["state"], "pending")
         with self.store.db() as db:
             row = db.execute(
@@ -135,21 +130,21 @@ class MemoryServiceTests(unittest.TestCase):
 
     def test_candidate_approval_does_not_survive_an_absent_present_absent_sequence(self):
         """Comparing only the final row state cannot see the owner's changes."""
-        candidate = self.service.propose("owner-a", "work-a", "meeting-time", "afternoon")
+        candidate = self.store.save_memory_candidate(None, "meeting-time", "afternoon", owner_id="owner-a", work_id="work-a")
         approval = self.service.request_candidate_approval(
             "owner-a", "work-a", candidate["id"], candidate["content_digest"]
         )
         # The key was absent when the approval was issued. The owner then makes
         # and withdraws an explicit choice, returning the key to absent.
         written = self.service.remember("owner-a", "work-owner", "meeting-time", "evening")
-        self.store.delete_memory("owner-a", written["id"])
+        self.assertTrue(self.store.delete_personal_space_item("memories", written["id"])["deleted"])
         with self.assertRaisesRegex(ValueError, "정확한 승인이 필요합니다"):
             self.service.approve_candidate(
                 "owner-a", "work-a", candidate["id"], candidate["content_digest"],
                 approval["approval_token"],
             )
         self.assertEqual(
-            [row for row in self.service.list_memories("owner-a")["memories"]
+            [row for row in self.store.memories("owner-a")
              if row["memory_key"] == "meeting-time"],
             [],
         )
@@ -166,7 +161,7 @@ class MemoryServiceTests(unittest.TestCase):
         revoked row to simulate a regression in that first mechanism and prove
         the canonical-state binding independently refuses the stale approval.
         """
-        candidate = self.service.propose("owner-a", "work-a", "meeting-time", "candidate value")
+        candidate = self.store.save_memory_candidate(None, "meeting-time", "candidate value", owner_id="owner-a", work_id="work-a")
         approval = self.service.request_candidate_approval(
             "owner-a", "work-a", candidate["id"], candidate["content_digest"]
         )
@@ -182,7 +177,7 @@ class MemoryServiceTests(unittest.TestCase):
             )
 
         self.assertEqual(self.service.inspect_candidate("owner-a", "work-a", candidate["id"])["state"], "pending")
-        self.assertEqual(self.service.inspect_memory("owner-a", owner_value["id"])["content"], "owner value")
+        self.assertEqual(self.store.memory(owner_value["id"], "owner-a")["content"], "owner value")
         with self.store.db() as db:
             row = db.execute("SELECT state,memory_key FROM memory_approvals WHERE token_hash=?",
                              (token_hash,)).fetchone()
@@ -190,7 +185,7 @@ class MemoryServiceTests(unittest.TestCase):
 
     def test_candidate_approval_is_bound_to_existing_memory_but_not_unrelated_keys(self):
         original = self.service.remember("owner-a", "work-owner", "meeting-time", "morning")
-        stale_candidate = self.service.propose("owner-a", "work-a", "meeting-time", "afternoon")
+        stale_candidate = self.store.save_memory_candidate(None, "meeting-time", "afternoon", owner_id="owner-a", work_id="work-a")
         stale_approval = self.service.request_candidate_approval(
             "owner-a", "work-a", stale_candidate["id"], stale_candidate["content_digest"]
         )
@@ -202,7 +197,7 @@ class MemoryServiceTests(unittest.TestCase):
             )
         self.assertEqual(self.store.memory(original["id"], "owner-a", current_only=False)["state"], "superseded")
 
-        valid_candidate = self.service.propose("owner-a", "work-a", "timezone", "Asia/Seoul")
+        valid_candidate = self.store.save_memory_candidate(None, "timezone", "Asia/Seoul", owner_id="owner-a", work_id="work-a")
         valid_approval = self.service.request_candidate_approval(
             "owner-a", "work-a", valid_candidate["id"], valid_candidate["content_digest"]
         )
@@ -230,7 +225,7 @@ class MemoryServiceTests(unittest.TestCase):
         self.assertTrue({"expected_memory_id", "expected_memory_digest"} <= columns)
 
     def test_owner_wide_candidate_page_returns_actionable_opaque_work_reference(self):
-        candidate = self.service.propose("owner-a", "private-work-name", "timezone", "Asia/Seoul")
+        candidate = self.store.save_memory_candidate(None, "timezone", "Asia/Seoul", owner_id="owner-a", work_id="private-work-name")
         row = self.service.list_candidates("owner-a")["candidates"][0]
         self.assertEqual(row["id"], candidate["id"])
         self.assertRegex(row["work_ref"], r"^workref:[0-9a-f]{64}$")
@@ -254,8 +249,7 @@ class MemoryServiceTests(unittest.TestCase):
     def _decide_inside_issue_window(self, decide):
         """Run `decide` the instant the issuer's validating transaction closes.
 
-        Both `issue_candidate_memory_approval` and
-        `issue_correction_memory_approval` validate and insert inside a single
+        `issue_candidate_memory_approval` validates and inserts inside a single
         `BEGIN IMMEDIATE` transaction. SQLite holds that connection's write
         lock for the whole transaction, not just around the INSERT, so no
         other connection can ever commit a competing write strictly *between*
@@ -264,7 +258,7 @@ class MemoryServiceTests(unittest.TestCase):
         that interval either blocks on the same lock until the issuer's
         transaction ends (an artificial delay, not a real interleaving), or
         never actually reaches the interval at all. Hashing the token before
-        `BEGIN IMMEDIATE` (as the issuers now do) is squarely in that
+        `BEGIN IMMEDIATE` (as the issuer does) is squarely in that
         "never reaches it" case: it fires before the transaction, and before
         the SELECT, so a race staged there is trivially survived by any
         implementation, atomic or not.
@@ -304,7 +298,7 @@ class MemoryServiceTests(unittest.TestCase):
         # validating transaction closes -- the earliest a competing write can
         # actually land. The issuer already committed the approval by then,
         # so issuance itself succeeds and the rejection must revoke it.
-        candidate = self.service.propose("owner-a", "work-a", "key-one", "value-one")
+        candidate = self.store.save_memory_candidate(None, "key-one", "value-one", owner_id="owner-a", work_id="work-a")
         window = self._decide_inside_issue_window(lambda: self.service.reject_candidate(
             "owner-a", "work-a", candidate["id"], candidate["content_digest"]))
         self.service.request_candidate_approval(
@@ -316,7 +310,7 @@ class MemoryServiceTests(unittest.TestCase):
         self.assertEqual(self.store.memories("owner-a"), [])
 
         # Ordering 2: the approval is issued first and the rejection must clear it.
-        other = self.service.propose("owner-a", "work-b", "key-two", "value-two")
+        other = self.store.save_memory_candidate(None, "key-two", "value-two", owner_id="owner-a", work_id="work-b")
         self.service.request_candidate_approval(
             "owner-a", "work-b", other["id"], other["content_digest"])
         self.assertEqual(self._issued_approval_count(other["id"]), 1)
@@ -324,76 +318,34 @@ class MemoryServiceTests(unittest.TestCase):
         self.assertEqual(self._issued_approval_count(other["id"]), 0)
         self.assertEqual(self.store.memories("owner-a"), [])
 
-    def test_correction_approval_is_rejected_at_exact_expiry(self):
-        original = self.service.remember("owner-a", "work-a", "meeting-time", "morning")
-        approval = self.service.request_correction(
-            "owner-a", "work-a", original["id"], "meeting-time", "morning", "afternoons", ttl=1
-        )
-        self.now[0] = approval["expires_at"]
-        with self.assertRaisesRegex(ValueError, "만료"):
-            self.service.correct(
-                "owner-a", "work-a", original["id"], "meeting-time", "morning", "afternoons", approval["approval_token"]
+    def test_candidate_approval_and_memory_delete_never_leave_an_orphan_approval(self):
+        for key in ("key-one", "key-two"):
+            memory = self.service.remember("owner-a", "work-a", key, "before")
+            candidate = self.store.save_memory_candidate(
+                None, key, "after", owner_id="owner-a", work_id="work-a"
             )
-        self.assertEqual(self.service.inspect_memory("owner-a", original["id"])["content"], "morning")
+            def delete():
+                return self.store.delete_personal_space_item("memories", memory["id"])
 
-    def test_correction_consumption_revokes_siblings_and_owner_supersession(self):
-        original = self.service.remember("owner-a", "work-a", "private-key", "before")
-        first = self.service.request_correction(
-            "owner-a", "work-a", original["id"], "private-key", "before", "after"
-        )
-        sibling = self.service.request_correction(
-            "owner-a", "work-b", original["id"], "private-key", "before", "after"
-        )
-        self.service.correct(
-            "owner-a", "work-a", original["id"], "private-key", "before", "after", first["approval_token"]
-        )
-        with self.store.db() as db:
-            sibling_row = db.execute(
-                "SELECT state,memory_key FROM memory_approvals WHERE token_hash=?",
-                (self.store._exact_memory_token_hash(sibling["approval_token"]),),
-            ).fetchone()
-        self.assertEqual((sibling_row["state"], sibling_row["memory_key"]), ("revoked", ""))
-
-        current = self.service.list_memories("owner-a")["memories"][0]
-        superseded_approval = self.service.request_correction(
-            "owner-a", "work-c", current["id"], "private-key", "after", "later"
-        )
-        self.service.remember("owner-a", "work-owner", "private-key", "owner replacement")
-        with self.store.db() as db:
-            superseded_row = db.execute(
-                "SELECT state,memory_key FROM memory_approvals WHERE token_hash=?",
-                (self.store._exact_memory_token_hash(superseded_approval["approval_token"]),),
-            ).fetchone()
-        self.assertEqual((superseded_row["state"], superseded_row["memory_key"]), ("revoked", ""))
-
-    def test_correction_approval_and_delete_never_leave_an_orphan_approval(self):
-        """Both deterministic orderings, instead of a probabilistic barrier race."""
-        # Ordering 1: the delete fires the instant the issuer's own
-        # validating transaction closes -- the earliest a competing write can
-        # actually land. The issuer already committed the approval by then,
-        # so issuance itself succeeds and the delete must revoke it.
-        memory = self.service.remember("owner-a", "work-a", "key-one", "before")
-        window = self._decide_inside_issue_window(lambda: self.service.delete("owner-a", memory["id"]))
-        self.service.request_correction(
-            "owner-a", "work-a", memory["id"], "key-one", "before", "after")
-        self.assertTrue(window["fired"])
-        self.assertEqual(self._issued_approval_count(memory["id"]), 0)
-        self.assertEqual(self.store.memory(memory["id"], "owner-a", current_only=False), None)
-
-        # Ordering 2: the approval is issued first and the delete must clear it.
-        other = self.service.remember("owner-a", "work-b", "key-two", "before")
-        approval = self.service.request_correction(
-            "owner-a", "work-b", other["id"], "key-two", "before", "after")
-        self.assertEqual(self._issued_approval_count(other["id"]), 1)
-        self.service.delete("owner-a", other["id"])
-        self.assertEqual(self._issued_approval_count(other["id"]), 0)
-        with self.assertRaises(ValueError):
-            self.service.correct("owner-a", "work-b", other["id"], "key-two", "before", "after",
-                                 approval["approval_token"])
-        self.assertEqual(self.store.memories("owner-a"), [])
+            if key == "key-one":
+                window = self._decide_inside_issue_window(delete)
+            approval = self.service.request_candidate_approval(
+                "owner-a", "work-a", candidate["id"], candidate["content_digest"]
+            )
+            if key == "key-one":
+                self.assertTrue(window["fired"])
+            else:
+                self.assertEqual(self._issued_approval_count(candidate["id"]), 1)
+                self.assertTrue(delete()["deleted"])
+            self.assertEqual(self._issued_approval_count(candidate["id"]), 0)
+            with self.assertRaises(ValueError):
+                self.service.approve_candidate(
+                    "owner-a", "work-a", candidate["id"], candidate["content_digest"], approval["approval_token"]
+                )
+            self.assertEqual(self.store.memories("owner-a"), [])
 
     def test_candidate_rejection_is_exact_and_never_creates_memory(self):
-        candidate = self.service.propose("owner-a", "work-a", "food", "vegetarian")
+        candidate = self.store.save_memory_candidate(None, "food", "vegetarian", owner_id="owner-a", work_id="work-a")
         self.service.request_candidate_approval(
             "owner-a", "work-a", candidate["id"], candidate["content_digest"]
         )
@@ -436,7 +388,7 @@ class MemoryServiceTests(unittest.TestCase):
         self.assertEqual(self.store.memories("owner-a"), [])
 
     def test_personal_space_candidate_delete_atomically_revokes_issued_approval(self):
-        candidate = self.service.propose("owner-a", "work-a", "private-key", "private candidate")
+        candidate = self.store.save_memory_candidate(None, "private-key", "private candidate", owner_id="owner-a", work_id="work-a")
         self.service.request_candidate_approval(
             "owner-a", "work-a", candidate["id"], candidate["content_digest"]
         )
@@ -454,31 +406,29 @@ class MemoryServiceTests(unittest.TestCase):
         self.assertEqual(len(retained), 1)
         self.assertEqual(retained[0]["owner_key"], self.store._memory_binding("owner-b"))
 
-    def test_correction_approval_cannot_be_reused_for_wrong_key_value_owner_or_work(self):
+    def test_candidate_approval_replays_the_same_replacement_and_cannot_be_reused(self):
         original = self.service.remember("owner-a", "work-a", "meeting-time", "morning")
-        approval = self.service.request_correction(
-            "owner-a", "work-a", original["id"], "meeting-time", "morning", "afternoons", ttl=10
+        candidate = self.store.save_memory_candidate(
+            None, "meeting-time", "afternoons", owner_id="owner-a", work_id="work-a"
         )
-        token = approval["approval_token"]
-        attempts = (
-            ("owner-b", "work-a", "meeting-time", "morning", "afternoons"),
-            ("owner-a", "work-b", "meeting-time", "morning", "afternoons"),
-            ("owner-a", "work-a", "timezone", "morning", "afternoons"),
-            ("owner-a", "work-a", "meeting-time", "evening", "afternoons"),
-            ("owner-a", "work-a", "meeting-time", "morning", "evenings"),
+        other = self.store.save_memory_candidate(
+            None, "timezone", "UTC", owner_id="owner-a", work_id="work-a"
         )
-        for owner, work, key, old, new in attempts:
+        digest = candidate["content_digest"]
+        token = self.service.request_candidate_approval("owner-a", "work-a", candidate["id"], digest)["approval_token"]
+        for owner, work, subject, value in (
+            ("owner-b", "work-a", candidate["id"], digest),
+            ("owner-a", "work-b", candidate["id"], digest),
+            ("owner-a", "work-a", other["id"], other["content_digest"]),
+            ("owner-a", "work-a", candidate["id"], self.store.memory_digest("meeting-time", "evenings")),
+        ):
             with self.assertRaises(ValueError):
-                self.service.correct(owner, work, original["id"], key, old, new, token)
-        corrected = self.service.correct(
-            "owner-a", "work-a", original["id"], "meeting-time", "morning", "afternoons", token
-        )
-        replayed = self.service.correct(
-            "owner-a", "work-a", original["id"], "meeting-time", "morning", "afternoons", token
-        )
+                self.service.approve_candidate(owner, work, subject, value, token)
+        corrected = self.service.approve_candidate("owner-a", "work-a", candidate["id"], digest, token)
+        replayed = self.service.approve_candidate("owner-a", "work-a", candidate["id"], digest, token)
         self.assertEqual(corrected["id"], replayed["id"])
         self.assertEqual(corrected["supersedes"], original["id"])
-        self.assertEqual(self.store.memories("owner-a")[0]["content"], "afternoons")
+        self.assertEqual([row["content"] for row in self.store.memories("owner-a")], ["afternoons"])
 
     def test_delete_targets_only_selected_canonical_memory(self):
         first = self.service.remember("owner-a", "work-a", "food", "vegetarian")
@@ -487,32 +437,27 @@ class MemoryServiceTests(unittest.TestCase):
             db.execute("INSERT INTO notes VALUES (?,?,?)", (first["id"], "unrelated note", 1.0))
             db.execute("INSERT INTO workspaces VALUES (?,?,?,?,?,?)", ("workspace", "title", "", "active", 1.0, 1.0))
             db.execute("INSERT INTO workspace_results VALUES (?,?,?,?,?,?)", ("artifact", "workspace", "work-a", "result", "", 1.0))
-        self.assertTrue(self.service.delete("owner-a", first["id"])["deleted"])
+        self.assertTrue(self.store.delete_personal_space_item("memories", first["id"])["deleted"])
         self.assertEqual([row["id"] for row in self.store.memories("owner-a")], [second["id"]])
         self.assertEqual(self.store.notes()[0]["content"], "unrelated note")
         self.assertEqual(self.store.workspace("workspace")["id"], "workspace")
 
     def test_delete_removes_superseded_chain_candidate_copy_and_bound_approvals(self):
-        candidate = self.service.propose("owner-a", "work-a", "food", "vegetarian")
+        candidate = self.store.save_memory_candidate(None, "food", "vegetarian", owner_id="owner-a", work_id="work-a")
         candidate_approval = self.service.request_candidate_approval(
             "owner-a", "work-a", candidate["id"], candidate["content_digest"]
         )
         accepted = self.service.approve_candidate(
             "owner-a", "work-a", candidate["id"], candidate["content_digest"], candidate_approval["approval_token"]
         )
-        correction_approval = self.service.request_correction(
-            "owner-a", "work-a", accepted["id"], "food", "vegetarian", "vegan"
-        )
-        corrected = self.service.correct(
-            "owner-a", "work-a", accepted["id"], "food", "vegetarian", "vegan", correction_approval["approval_token"]
-        )
+        corrected = self.service.remember("owner-a", "work-a", "food", "vegan")
         unrelated = self.service.remember("owner-a", "work-b", "timezone", "Asia/Seoul")
-        pending = self.service.propose("owner-a", "work-b", "language", "Korean")
+        pending = self.store.save_memory_candidate(None, "language", "Korean", owner_id="owner-a", work_id="work-b")
 
-        deleted = self.service.delete("owner-a", corrected["id"])
+        deleted = self.store.delete_personal_space_item("memories", corrected["id"])
         self.assertEqual(deleted["deleted_memory_count"], 2)
         self.assertEqual(deleted["deleted_candidate_count"], 1)
-        self.assertEqual(deleted["deleted_approval_count"], 2)
+        self.assertEqual(deleted["deleted_approval_count"], 1)
         self.assertEqual(deleted["retained_private_copies"], "unknown_outside_store")
         self.assertFalse(deleted["external_archives_affected"])
         with self.store.db() as db:
@@ -525,23 +470,18 @@ class MemoryServiceTests(unittest.TestCase):
             self.assertEqual(db.execute("SELECT COUNT(*) FROM memories WHERE id IN (?,?)", (accepted["id"], corrected["id"])).fetchone()[0], 0)
             self.assertEqual(db.execute("SELECT COUNT(*) FROM memory_candidates WHERE id=?", (candidate["id"],)).fetchone()[0], 0)
             self.assertEqual(db.execute("SELECT COUNT(*) FROM memory_approvals").fetchone()[0], 0)
-        self.assertEqual(self.service.inspect_memory("owner-a", unrelated["id"])["content"], "Asia/Seoul")
+        self.assertEqual(self.store.memory(unrelated["id"], "owner-a")["content"], "Asia/Seoul")
         self.assertEqual(self.service.inspect_candidate("owner-a", "work-b", pending["id"])["state"], "pending")
 
     def test_personal_space_delete_uses_chain_cleanup_and_preserves_notes(self):
-        candidate = self.service.propose("owner-a", "work-a", "food", "vegetarian")
+        candidate = self.store.save_memory_candidate(None, "food", "vegetarian", owner_id="owner-a", work_id="work-a")
         candidate_approval = self.service.request_candidate_approval(
             "owner-a", "work-a", candidate["id"], candidate["content_digest"]
         )
         accepted = self.service.approve_candidate(
             "owner-a", "work-a", candidate["id"], candidate["content_digest"], candidate_approval["approval_token"]
         )
-        correction_approval = self.service.request_correction(
-            "owner-a", "work-a", accepted["id"], "food", "vegetarian", "vegan"
-        )
-        corrected = self.service.correct(
-            "owner-a", "work-a", accepted["id"], "food", "vegetarian", "vegan", correction_approval["approval_token"]
-        )
+        corrected = self.service.remember("owner-a", "work-a", "food", "vegan")
         unrelated = self.service.remember("owner-a", "work-b", "timezone", "Asia/Seoul")
         with self.store.db() as db:
             db.execute("INSERT INTO notes VALUES (?,?,?)", (corrected["id"], "unrelated note", 1.0))
@@ -551,35 +491,29 @@ class MemoryServiceTests(unittest.TestCase):
         self.assertEqual(deleted["kind"], "memories")
         self.assertEqual(deleted["deleted_memory_count"], 2)
         self.assertEqual(deleted["deleted_candidate_count"], 1)
-        self.assertEqual(deleted["deleted_approval_count"], 2)
+        self.assertEqual(deleted["deleted_approval_count"], 1)
         with self.store.db() as db:
             self.assertEqual(db.execute("SELECT COUNT(*) FROM memories WHERE id IN (?,?)", (accepted["id"], corrected["id"])).fetchone()[0], 0)
             self.assertEqual(db.execute("SELECT COUNT(*) FROM memory_candidates WHERE id=?", (candidate["id"],)).fetchone()[0], 0)
             self.assertEqual(db.execute("SELECT COUNT(*) FROM memory_approvals").fetchone()[0], 0)
         self.assertEqual(self.store.notes()[0]["content"], "unrelated note")
-        self.assertEqual(self.service.inspect_memory("owner-a", unrelated["id"])["content"], "Asia/Seoul")
+        self.assertEqual(self.store.memory(unrelated["id"], "owner-a")["content"], "Asia/Seoul")
 
     def test_restart_preserves_accepted_state_without_promoting_pending(self):
         accepted = self.service.remember("owner-a", "work-a", "food", "vegetarian")
-        pending = self.service.propose("owner-a", "work-a", "timezone", "Asia/Seoul")
+        pending = self.store.save_memory_candidate(None, "timezone", "Asia/Seoul", owner_id="owner-a", work_id="work-a")
         restarted = MemoryService(QuickStore(self.root), now=lambda: self.now[0],
                                   private_read_sink=MemoryService.NO_EGRESS_GUARD)
-        self.assertEqual(restarted.inspect_memory("owner-a", accepted["id"])["content"], "vegetarian")
+        self.assertEqual(restarted.store.memory(accepted["id"], "owner-a")["content"], "vegetarian")
         self.assertEqual(restarted.inspect_candidate("owner-a", "work-a", pending["id"])["state"], "pending")
-        self.assertEqual(len(restarted.list_memories("owner-a")["memories"]), 1)
+        self.assertEqual(len(restarted.store.memories("owner-a")), 1)
 
-    def test_status_is_redacted_and_portable_restore_invalidates_live_approval(self):
+    def test_portable_restore_invalidates_live_approval(self):
         self.store.claim(self.store.bootstrap.read_text(), "a-long-test-password")
-        self.service.remember("owner-a", "work-a", "private-key", "private value")
-        candidate = self.service.propose("owner-a", "work-a", "secret-key", "secret candidate")
+        candidate = self.store.save_memory_candidate(None, "secret-key", "secret candidate", owner_id="owner-a", work_id="work-a")
         approval = self.service.request_candidate_approval(
             "owner-a", "work-a", candidate["id"], candidate["content_digest"]
         )
-        status = self.service.portable_status("owner-a")
-        encoded = json.dumps(status)
-        for private in ("owner-a", "work-a", "private-key", "private value", "secret-key", "secret candidate", approval["approval_token"]):
-            self.assertNotIn(private, encoded)
-
         archive = export_owner_state(self.root, self.root / "owner.tar.gz")
         restored_store = QuickStore(restore_owner_state(archive, self.root.parent / "restored"))
         restored = MemoryService(restored_store, now=lambda: self.now[0],
@@ -597,32 +531,21 @@ class MemoryServiceTests(unittest.TestCase):
             )
         self.assertEqual(restored.inspect_candidate("owner-a", "work-a", candidate["id"])["state"], "pending")
 
-    def test_status_counts_all_rows_beyond_paginated_owner_lists(self):
+    def test_candidate_listing_paginates(self):
         for index in range(51):
-            self.service.remember("owner-a", "work-a", f"memory-{index}", f"value-{index}")
-            self.service.propose("owner-a", "work-a", f"candidate-{index}", f"proposal-{index}")
-        self.assertEqual(len(self.service.list_memories("owner-a")["memories"]), 50)
+            self.store.save_memory_candidate(None, f"candidate-{index}", f"proposal-{index}", owner_id="owner-a", work_id="work-a")
         self.assertEqual(len(self.service.list_candidates("owner-a")["candidates"]), 50)
-        memory_first = self.service.list_memories("owner-a", limit=50)
-        memory_second = self.service.list_memories("owner-a", limit=50, offset=memory_first["next_offset"])
         candidate_first = self.service.list_candidates("owner-a", limit=50)
         candidate_second = self.service.list_candidates("owner-a", limit=50, offset=candidate_first["next_offset"])
-        self.assertEqual(len({row["id"] for row in memory_first["memories"] + memory_second["memories"]}), 51)
         self.assertEqual(len({row["id"] for row in candidate_first["candidates"] + candidate_second["candidates"]}), 51)
-        self.assertIsNone(memory_second["next_offset"])
         self.assertIsNone(candidate_second["next_offset"])
         with self.assertRaises(MemoryServiceError):
-            self.service.list_memories("owner-a", limit=101)
-        with self.assertRaises(MemoryServiceError):
             self.service.list_candidates("owner-a", offset=-1)
-        status = self.service.status("owner-a")
-        self.assertEqual(status["current_memory_count"], 51)
-        self.assertEqual(status["candidate_counts"], {"pending": 51, "accepted": 0, "rejected": 0})
 
     def test_service_candidate_never_persists_raw_work_id_in_legacy_or_portable_state(self):
         self.store.claim(self.store.bootstrap.read_text(), "a-long-test-password")
         work_id = "private-work-label"
-        candidate = self.service.propose("owner-a", work_id, "food", "vegetarian")
+        candidate = self.store.save_memory_candidate(None, "food", "vegetarian", owner_id="owner-a", work_id=work_id)
         with self.store.db() as db:
             row = db.execute("SELECT job_id,work_key FROM memory_candidates WHERE id=?", (candidate["id"],)).fetchone()
             self.assertIsNone(row["job_id"])
@@ -641,7 +564,7 @@ class MemoryServiceTests(unittest.TestCase):
 
     def test_connections_secret_transaction_is_atomic_across_keys_and_store_instances(self):
         second_store = QuickStore(self.root)
-        candidate = self.service.propose("owner-a", "work-a", "first", "one")
+        candidate = self.store.save_memory_candidate(None, "first", "one", owner_id="owner-a", work_id="work-a")
         barrier = threading.Barrier(2)
         original_write = QuickStore.write_private
 
@@ -672,51 +595,56 @@ class MemoryServiceTests(unittest.TestCase):
         )
         self.assertEqual(accepted["content"], "one")
 
-    def test_legacy_memory_approval_secret_first_use_is_atomic_across_store_instances(self):
+    def test_candidate_approval_secret_first_use_is_atomic_across_store_instances(self):
         second_store = QuickStore(self.root)
-        first_job = self.store.enqueue("Remember morning meetings.", "legacy-approval-one")
-        second_job = second_store.enqueue("Remember vegetarian food.", "legacy-approval-two")
+        first = self.store.save_memory_candidate(None, "meeting-time", "morning", owner_id="owner-a", work_id="work-a")
+        second = second_store.save_memory_candidate(None, "food", "vegetarian", owner_id="owner-a", work_id="work-b")
         barrier = threading.Barrier(2)
         first_secret, second_secret = self.store.secret, second_store.secret
 
         def coordinated(original):
             def call(key, value=None, create=None):
-                result = original(key, value, create)
-                # This forces the reviewed separate-get/set implementation to
-                # let both instances observe absence before either setter.
-                if key == "memory_approval_secret" and value is None and create is None:
+                if key != "memory_exact_approval_secret" or create is None:
+                    return original(key, value, create)
+
+                def slow_create():
+                    # Without the cross-process lock both instances would reach this point having seen no
+                    # secret, and each would mint its own; with it the second waits until the first has written.
                     try:
                         barrier.wait(timeout=0.2)
                     except threading.BrokenBarrierError:
                         pass
-                return result
+                    return create()
+                return original(key, value, slow_create)
             return call
 
         self.store.secret = coordinated(first_secret)
         second_store.secret = coordinated(second_secret)
         try:
             with ThreadPoolExecutor(max_workers=2) as pool:
-                first_future = pool.submit(
-                    self.store.issue_memory_approval, first_job, "Remember morning meetings."
-                )
-                second_future = pool.submit(
-                    second_store.issue_memory_approval, second_job, "Remember vegetarian food."
-                )
+                first_future = pool.submit(self.store.issue_candidate_memory_approval,
+                                           "owner-a", "work-a", first["id"], first["content_digest"])
+                second_future = pool.submit(second_store.issue_candidate_memory_approval,
+                                            "owner-a", "work-b", second["id"], second["content_digest"])
                 first_approval, second_approval = first_future.result(), second_future.result()
         finally:
-            self.store.secret = first_secret
-            second_store.secret = second_secret
-        self.assertTrue(self.store.verify_memory_approval(first_approval, first_job))
-        self.assertTrue(second_store.verify_memory_approval(second_approval, second_job))
+            self.store.secret, second_store.secret = first_secret, second_secret
+        # Each approval verifies through the other instance: both used the one secret.
+        for store, work_id, candidate, approval in (
+            (second_store, "work-a", first, first_approval), (self.store, "work-b", second, second_approval)
+        ):
+            accepted = store.accept_memory_candidate(
+                "owner-a", work_id, candidate["id"], candidate["content_digest"], approval["approval_token"]
+            )
+            self.assertEqual(accepted["content"], candidate["content"])
 
     def test_private_rows_require_exact_owner_binding(self):
         memory = self.service.remember("owner-a", "work-a", "food", "vegetarian")
-        candidate = self.service.propose("owner-a", "work-a", "timezone", "Asia/Seoul")
-        with self.assertRaises(MemoryServiceError):
-            self.service.inspect_memory("owner-b", memory["id"])
+        candidate = self.store.save_memory_candidate(None, "timezone", "Asia/Seoul", owner_id="owner-a", work_id="work-a")
+        self.assertIsNone(self.store.memory(memory["id"], "owner-b"))
         with self.assertRaises(MemoryServiceError):
             self.service.inspect_candidate("owner-a", "work-b", candidate["id"])
-        self.assertEqual(self.service.list_memories("owner-b")["memories"], [])
+        self.assertEqual(self.store.memories("owner-b"), [])
         self.assertEqual(self.service.list_candidates("owner-b")["candidates"], [])
 
     def test_service_requires_an_explicit_same_turn_egress_decision(self):
@@ -728,66 +656,40 @@ class MemoryServiceTests(unittest.TestCase):
 
         markers = []
         guarded = MemoryService(self.store, now=lambda: self.now[0], private_read_sink=markers.append)
-        stored = self.service.remember("owner-a", "work-a", "private-key", "private value")
-        candidate = self.service.propose("owner-a", "work-a", "candidate-key", "candidate value")
+        self.service.remember("owner-a", "work-a", "private-key", "private value")
+        candidate = self.store.save_memory_candidate(None, "candidate-key", "candidate value", owner_id="owner-a", work_id="work-a")
 
-        listed = guarded.list_memories("owner-a")
-        inspected = guarded.inspect_memory("owner-a", stored["id"])
+        listed = guarded.search_memories("owner-a", "private value")
         listed_candidates = guarded.list_candidates("owner-a")
         inspected_candidate = guarded.inspect_candidate("owner-a", "work-a", candidate["id"])
-        for read in (listed, inspected, listed_candidates, inspected_candidate):
+        for read in (listed, listed_candidates, inspected_candidate):
             self.assertTrue(read["private_content_included"])
             self.assertTrue(read["egress_guard_armed"])
-        self.assertEqual(inspected["content"], "private value")
-        self.assertEqual(len(markers), 4)
+        self.assertEqual(listed["memories"][0]["content"], "private value")
+        self.assertEqual(len(markers), 3)
 
         # The marker arms the guard without copying private material into it.
         encoded = json.dumps(markers)
         for private in ("private-key", "private value", "candidate-key", "candidate value", "owner-a", "work-a"):
             self.assertNotIn(private, encoded)
 
-        # Counts-only surfaces carry no private content and must not arm it.
-        self.assertFalse(guarded.status("owner-a")["private_content_included"])
-        guarded.portable_status("owner-a")
-        self.assertEqual(len(markers), 4)
-
         # An explicit opt-out still reports, truthfully, that nothing was armed.
-        self.assertFalse(self.service.list_memories("owner-a")["egress_guard_armed"])
-        self.assertTrue(self.service.list_memories("owner-a")["private_content_included"])
+        opted_out = self.service.list_candidates("owner-a")
+        self.assertFalse(opted_out["egress_guard_armed"])
+        self.assertTrue(opted_out["private_content_included"])
 
-    def test_write_rejects_an_unknown_origin_instead_of_defaulting(self):
-        for origin in ("bogus", "", None, "OWNER"):
-            with self.assertRaises(MemoryServiceError):
-                self.service.write("owner-a", "work-a", "meeting-time", "morning",
-                                   origin=origin, explicit_owner_request=True)
-        with self.assertRaises(MemoryServiceError):
-            self.service.write("owner-a", "work-a", "meeting-time", "morning",
-                               origin="owner", explicit_owner_request="yes")
-        self.assertEqual(self.store.memories("owner-a"), [])
-        self.assertEqual(self.store.memory_candidates("owner-a"), [])
+    def test_delete_reports_when_no_memory_is_deleted(self):
+        saved = self.service.remember("owner-a", "work-a", "food", "vegan")
+        unrelated = self.service.remember("owner-b", "work-b", "food", "vegetarian")
 
-    def test_delete_fails_closed_rather_than_reporting_a_delete_of_nothing(self):
-        """A UI must not be able to render a successful delete of no row."""
-        first = self.service.remember("owner-a", "work-a", "food", "vegetarian")
-        second = self.service.remember("owner-a", "work-a", "food", "vegan")
-
-        with self.assertRaises(MemoryServiceError):
-            self.service.delete("owner-a", "no-such-memory")
-        with self.assertRaises(MemoryServiceError):
-            self.service.delete("owner-a", first["id"])  # superseded, not current
-        with self.assertRaises(MemoryServiceError):
-            self.service.delete("owner-b", second["id"])  # another owner's row
-
-        # The store keeps returning a truthful receipt for the same attempts.
-        receipt = self.store.delete_memory("owner-a", first["id"])
-        self.assertEqual((receipt["deleted"], receipt["deleted_memory_count"]), (False, 0))
-        self.assertEqual(self.store.memory(first["id"], "owner-a", current_only=False)["state"], "superseded")
-        self.assertEqual([row["id"] for row in self.store.memories("owner-a")], [second["id"]])
-        self.assertTrue(self.service.delete("owner-a", second["id"])["deleted"])
+        self.assertFalse(self.store.delete_personal_space_item("memories", "no-such-memory")["deleted"])
+        self.assertTrue(self.store.delete_personal_space_item("memories", saved["id"])["deleted"])
+        self.assertFalse(self.store.delete_personal_space_item("memories", saved["id"])["deleted"])
+        self.assertEqual([row["id"] for row in self.store.memories("owner-b")], [unrelated["id"]])
 
     def test_personal_space_delete_of_a_superseded_row_preserves_chain_and_binding(self):
         first = self.service.remember("owner-a", "work-a", "food", "first")
-        candidate = self.service.propose("owner-a", "work-a", "food", "second")
+        candidate = self.store.save_memory_candidate(None, "food", "second", owner_id="owner-a", work_id="work-a")
         candidate_approval = self.service.request_candidate_approval(
             "owner-a", "work-a", candidate["id"], candidate["content_digest"]
         )
@@ -795,50 +697,44 @@ class MemoryServiceTests(unittest.TestCase):
             "owner-a", "work-a", candidate["id"], candidate["content_digest"],
             candidate_approval["approval_token"]
         )
-        correction = self.service.request_correction(
-            "owner-a", "work-a", middle["id"], "food", "second", "third"
-        )
         head = self.service.remember("owner-a", "work-a", "food", "third")
         unrelated = self.service.remember("owner-b", "work-a", "food", "other owner value")
-        with self.store.db() as db:
-            self.assertEqual(db.execute("SELECT COUNT(*) FROM memory_approvals WHERE subject_id=?",
-                                        (middle["id"],)).fetchone()[0], 1)
 
         deleted = self.store.delete_personal_space_item("memories", middle["id"])
         self.assertTrue(deleted["deleted"])
         self.assertEqual(deleted["deleted_memory_count"], 1)
         self.assertEqual(deleted["deleted_candidate_count"], 1)
-        # The correction approval bound to the row plus the consumed candidate
-        # approval whose result_id is the row.
-        self.assertEqual(deleted["deleted_approval_count"], 2)
+        # The consumed candidate approval points to the deleted row.
+        self.assertEqual(deleted["deleted_approval_count"], 1)
         self.assertEqual(deleted["retained_private_copies"], "unknown_outside_store")
         self.assertFalse(deleted["external_archives_affected"])
         with self.store.db() as db:
             self.assertEqual(db.execute("SELECT COUNT(*) FROM memories WHERE id=?", (middle["id"],)).fetchone()[0], 0)
             self.assertEqual(db.execute("SELECT COUNT(*) FROM memory_candidates WHERE id=?", (candidate["id"],)).fetchone()[0], 0)
-            self.assertEqual(db.execute("SELECT COUNT(*) FROM memory_approvals WHERE subject_id=?", (middle["id"],)).fetchone()[0], 0)
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM memory_approvals WHERE result_id=?", (middle["id"],)).fetchone()[0], 0)
             # The chain is spliced, not left dangling at the deleted row.
             self.assertEqual(db.execute("SELECT supersedes FROM memories WHERE id=?", (head["id"],)).fetchone()[0], first["id"])
         with self.assertRaises(ValueError):
-            self.service.correct("owner-a", "work-a", middle["id"], "food", "second", "third",
-                                 correction["approval_token"])
+            self.service.approve_candidate(
+                "owner-a", "work-a", candidate["id"], candidate["content_digest"], candidate_approval["approval_token"]
+            )
 
         # The remaining chain delete still reaches the spliced ancestor and
         # reports a truthful count.
-        chain = self.service.delete("owner-a", head["id"])
+        chain = self.store.delete_personal_space_item("memories", head["id"])
         self.assertEqual(chain["deleted_memory_count"], 2)
         self.assertEqual(self.store.memories("owner-a"), [])
-        self.assertEqual(self.service.inspect_memory("owner-b", unrelated["id"])["content"], "other owner value")
+        self.assertEqual(self.store.memory(unrelated["id"], "owner-b")["content"], "other owner value")
 
     def test_portable_export_redacts_the_memory_label_of_every_approval_row(self):
-        candidate = self.service.propose("owner-a", "work-a", "consumed-key", "consumed value")
+        candidate = self.store.save_memory_candidate(None, "consumed-key", "consumed value", owner_id="owner-a", work_id="work-a")
         approval = self.service.request_candidate_approval(
             "owner-a", "work-a", candidate["id"], candidate["content_digest"]
         )
         self.service.approve_candidate(
             "owner-a", "work-a", candidate["id"], candidate["content_digest"], approval["approval_token"]
         )
-        expiring = self.service.propose("owner-a", "work-a", "expired-key", "expired value")
+        expiring = self.store.save_memory_candidate(None, "expired-key", "expired value", owner_id="owner-a", work_id="work-a")
         expiring_approval = self.service.request_candidate_approval(
             "owner-a", "work-a", expiring["id"], expiring["content_digest"], ttl=1
         )

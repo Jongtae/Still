@@ -1,22 +1,4 @@
-"""The owner-coverage corpus, encoded rather than described.
-
-``Capabilities.memory_write_refusal`` decides whether the owner's own request
-covers the exact value a model proposes to write into canonical Memory.  Two
-independent reviews have now found defects in that decision, and the second
-one found something worse than a defect: the corpus that established the fix
-existed only as prose in a commit message.  Six mutations of the matching
-rule -- including a straight revert to the pre-fix form -- survived the entire
-994-test suite, because nothing anywhere encoded a single one of the cases.
-
-So this file is the corpus.  Each row is one owner utterance and one value a
-model proposed from it, and the expectation is the whole point: an adversarial
-row must stay a pending MemoryCandidate, a legitimate row must be accepted.
-Adding a matching rule that breaks any row breaks this file.
-
-The two directions have to be tested together.  Refusing everything passes the
-adversarial half and is useless; accepting everything passes the legitimate
-half and is the defect.  Neither half is evidence on its own.
-"""
+"""Coverage cases for matching proposed values against the owner's words."""
 import unittest
 
 from personal_agent.agent_runtime import _digit_order_ok, memory_words, owner_covers
@@ -46,7 +28,7 @@ ADVERSARIAL = [
     ('보증금 1000만원 월세 50만원', '월세 50만원 보증금 1000만원',
      'a faithful rewrite that moves one number past another - refused by the '
      'value-level order rule, which is the documented tradeoff and not a bug; '
-     'it falls back to a pending MemoryCandidate the owner can accept'),
+     'the coverage check reports no match'),
     ('알람은 7시와 9시로', '9시 7시', 'two owner numbers returned in the other order'),
 ]
 
@@ -79,7 +61,7 @@ class OwnerCoverageCorpusTests(unittest.TestCase):
             with self.subTest(value=value):
                 self.assertFalse(
                     owner_covers(value, memory_words(owner)),
-                    f'{value!r} would be written to canonical Memory though the owner '
+                    f'{value!r} would be treated as covered though the owner '
                     f'said {owner!r}: {why}')
 
     def test_every_legitimate_value_is_covered(self):
@@ -87,7 +69,7 @@ class OwnerCoverageCorpusTests(unittest.TestCase):
             with self.subTest(value=value):
                 self.assertTrue(
                     owner_covers(value, memory_words(owner)),
-                    f'{value!r} would be refused though the owner said {owner!r}: {why}')
+                    f'{value!r} would be treated as uncovered though the owner said {owner!r}: {why}')
 
     def test_the_corpus_covers_both_directions(self):
         """A corpus of one shape proves nothing; guard against it shrinking."""

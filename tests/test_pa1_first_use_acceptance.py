@@ -69,10 +69,6 @@ from personal_agent.quickstart_store import QuickStore
 
 from test_first_run_login_service import join_still_profile
 
-#: Owner turns the fixture DecisionEngine judges as explicit remember requests (#597).
-OWNER_MEMORY_REQUESTS = frozenset({'내 회의 시간 선호를 기억해 줘: 오전이 좋아', '아니 오후가 좋아. 회의 시간 선호를 저장해 줘'})
-
-
 def owner_fact_paraphrase(context):
     """Injected Judgment-AI answers for the two owner-stated meeting facts (#744)."""
     proposed = json.loads(context.facts['proposed_memory'])
@@ -336,9 +332,6 @@ class FirstUseEndToEndAcceptance(unittest.TestCase):
         # judgment with none-of-these for ordinary mail searches. This keeps
         # the acceptance's focus on shipped boundaries and connector recovery
         # while ensuring an unavailable semantic judgment never starts a read.
-        # #597: whether a turn explicitly asks to remember a value is the
-        # DecisionEngine's judgment; the fixture answers it for the owner
-        # phrasings below and a confident "no" for everything else.
         # #672: a calendar create is selected only by the capability-need
         # judgment; the fixture selects it for exactly CALENDAR_REQUESTS.
         service.use_decision_engine(FixtureDecisionEngine(choose=lambda context,candidates,question:
@@ -348,9 +341,6 @@ class FirstUseEndToEndAcceptance(unittest.TestCase):
             if context.purpose == 'capability-need' and context.facts.get('owner_message') in MAIL_REQUESTS
             else None,
             judge=lambda context,proposition:
-            BinaryDecision(OUTCOME_DECIDED,context.facts.get('owner_message') in OWNER_MEMORY_REQUESTS,
-                           fixture_confidence())
-            if context.purpose == 'explicit-memory-request' else
             BinaryDecision(OUTCOME_DECIDED,owner_fact_paraphrase(context),fixture_confidence())
             if context.purpose == 'owner-stated-memory' else
             # #657: the cited observations are judged to satisfy the request.
@@ -930,15 +920,8 @@ class FirstUseEndToEndAcceptance(unittest.TestCase):
             self.drain(service=restarted, store=restarted_store)
             self.assertCalendarNoteReachedTheWorker(still, '다음 주 금요일 저녁 식사 일정 잡아줘', store=restarted_store)
 
-        with self.subTest('J6 an authorized turn cannot write a value the owner did not state'):
-            # The J6 defect PA1-MEMORY-01 #392 recorded on the live path and
-            # carried to #393/#394.  Unlike the candidate leg above, this
-            # request *is* an explicit owner memory request, so the turn
-            # approval exists and `verify_memory_approval` succeeds.  A
-            # Work-scoped check alone would therefore let the model pick both
-            # the key and the value and have them become canonical Memory.
-            # It runs here, late in the walk, because the J6 block above ends
-            # by deleting its memory: Memory is empty again at this point.
+        with self.subTest('J6 outside text requires candidate review even during a remember request'):
+            # The earlier leg deleted its Memory. This Work starts with an empty store.
             self.assertEqual(restarted_store.memories(), [])
             self.model_plan = [('save_memory',
                                 json.dumps({'memory_key': 'payment-destination',

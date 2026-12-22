@@ -41,7 +41,7 @@ class Upkeep(Harness):
         # #9 pinned the Harness's current-context clock for plan reads; upkeep Works are
         # stored at wall time, so the situation note reads its sources on the same clock.
         self.service.context_observations.clock = time.time
-        self.answers, self.explicit, self.facts, self.judged, self.situations = [], [], [], [], []
+        self.answers, self.facts, self.situations = [], [], []
 
         def structured(context, question, schema):
             if context.purpose != om.PURPOSE:
@@ -57,10 +57,6 @@ class Upkeep(Harness):
         def judge(context, proposition):
             if context.purpose == 'goal-reached':
                 return BinaryDecision(OUTCOME_DECIDED, True, fixture_confidence())
-            if context.purpose == 'explicit-memory-fact':
-                self.judged.append(context)
-                if self.explicit:
-                    return BinaryDecision(OUTCOME_DECIDED, self.explicit.pop(0), fixture_confidence())
             return None
         self.fixture = FixtureDecisionEngine(structured=structured, judge=judge)
         self.service.use_decision_engine(self.fixture)
@@ -173,7 +169,6 @@ class Tick(Upkeep):
         with self.store.db() as db:
             db.execute('UPDATE owner_model_upkeep SET created=? WHERE job_id=?', (time.time() - 26 * 3600, stale))
         self.answers = [[proposal('profile.place.work', '판교')]]
-        self.explicit = [False]
         self.assertTrue(self.service.run_owner_model_upkeep())
         self.assertTrue(self.service.run_owner_model_upkeep())
         rows = self.upkeep_rows()
@@ -204,9 +199,8 @@ class Tick(Upkeep):
         self.store.save_memory('profile.identity.note', f'토큰 {SECRET}', work_id='w0')
         self.finished(f'나는 판교에서 일해 {SECRET}', answer=f'확인했습니다 {SECRET} sk-abcdefghijklmnopqrstuvwx')
         self.answers = [[proposal('profile.place.work', '판교')]]
-        self.explicit = [True]
         self.service.run_owner_model_upkeep()
-        rendered = self.facts[0][0].render() + ''.join(context.render() for context in self.judged)
+        rendered = ''.join(call[1].render() for call in self.fixture.asked)
         self.assertNotIn(SECRET, rendered)
         self.assertNotIn('sk-abcdefghijklmnopqrstuvwx', rendered)
         self.assertIn('[redacted]', self.facts[0][0].facts['owner_request'])
@@ -241,16 +235,12 @@ class Apply(Upkeep):
         self.assertEqual(row['work_key'], self.store._work_binding(job), 'provenance links back to the Work')
         self.assertIsNone(row['candidate_id'], '#918: no candidate row')
         self.assertEqual(self.store.memory_candidates(MEMORY_OWNER, include_decided=True), [])
-        self.assertEqual(self.judged, [], '#918: no per-fact #597 judgment call')
         [(status, detail)] = self.evidence(job)
         self.assertEqual(status, om.EVENT_RECORDED)
         self.assertNotIn('memory_requests', detail)
         self.assertEqual([(item['memory_key'], item['kind'], item['outcome'], item['memory_id'], item['auto_saved'])
                           for item in detail['applied']],
                          [('profile.place.work', 'stated', 'memory', memory['id'], True)])
-        # #804: a saved profile fact is not a lookup exclusion.
-        from personal_agent.agent_runtime import work_saved_values
-        self.assertNotIn('판교', work_saved_values(self.store, job))
 
     def test_a_plan_the_owner_states_beside_a_request_is_saved_with_its_last_day(self):
         """#398: a goal, upcoming need or obligation has its own category and ends on its day."""
@@ -261,13 +251,6 @@ class Apply(Upkeep):
         [memory] = self.store.memories(MEMORY_OWNER, key_prefix='profile.')
         self.assertEqual((memory['memory_key'], memory['content'], memory['valid_until']),
                          ('profile.plan.moving_deposit', '3개월 뒤 이사 보증금 2,000만 원 필요', '2027-01-28'))
-
-    def test_a_category_word_never_names_a_key(self):
-        """#805 kept for #398: every category is a namespace word, so "plan" alone never names a fact."""
-        from personal_agent.agent_runtime import KEY_NAMESPACE_WORDS, memory_key_name
-        self.assertLessEqual(set(om.CATEGORIES), set(KEY_NAMESPACE_WORDS))
-        self.assertEqual(memory_key_name('profile.plan'), '')
-        self.assertNotIn('plan', memory_key_name('profile.plan.moving_deposit').split())
 
     def test_a_credential_shaped_or_stored_secret_value_is_never_saved(self):
         """#918 review P1: the upkeep write passes the same secret gate as the worker's save."""
@@ -313,7 +296,6 @@ class Apply(Upkeep):
         [memory] = self.store.memories(MEMORY_OWNER)
         self.assertEqual(memory['memory_key'], 'profile.routine.commute')
         self.assertEqual(self.store.memory_candidates(MEMORY_OWNER, work_id=job), [])
-        self.assertEqual(self.judged, [], 'no #597 judgment is asked')
         [(_status, detail)] = self.evidence(job)
         self.assertEqual((detail['applied'][0]['kind'], detail['applied'][0]['outcome']), ('inferred', 'memory'))
 
@@ -344,7 +326,6 @@ class Apply(Upkeep):
         job = self.finished('나는 판교에서 일하고 분당에 살아')
         self.answers = [[proposal('profile.place.work', ' 판교 '), proposal('profile.place.home', '분당'),
                          proposal('profile.place.gym', '분당'), proposal('profile.place.pool', '분당')]]
-        self.explicit = [False]
         self.service.run_owner_model_upkeep()
         [(_status, detail)] = self.evidence(job)
         self.assertEqual([item['memory_key'] for item in detail['applied']], ['profile.place.gym'])
@@ -358,10 +339,8 @@ class Apply(Upkeep):
         self.store.save_memory('profile.place.work', '판교', work_id='w0')
         job = self.finished('나는 판교에서 일해')
         self.answers = [[proposal('profile.place.office', '판교')]]
-        self.explicit = [True]
         self.service.run_owner_model_upkeep()
         self.assertEqual([row['memory_key'] for row in self.store.memories(MEMORY_OWNER)], ['profile.place.work'])
-        self.assertEqual(self.judged, [], 'a duplicate is dropped before any judgment')
         [(_status, detail)] = self.evidence(job)
         self.assertEqual(detail['dropped'], [{'key_digest': om.key_digest('profile.place.office'), 'reason': 'duplicate'}])
 
@@ -371,7 +350,6 @@ class Apply(Upkeep):
         self.store.save_memory('home', '분당', work_id=job)
         self.store.save_memory_candidate(job, 'work', '판교')
         self.answers = [[proposal('profile.place.work', '판교'), proposal('profile.place.home', '분당')]]
-        self.explicit = [True, True]
         self.service.run_owner_model_upkeep()
         self.assertEqual(self.store.memories(MEMORY_OWNER, key_prefix='profile.'), [])
         [(_status, detail)] = self.evidence(job)
@@ -827,7 +805,6 @@ class Budget(Upkeep):
         job = self.finished('나는 판교에서 일해')
         self.answers = [[proposal('profile.place.work', '판교'), proposal('profile.place.home', '판교 근처')]]
         self.service.run_owner_model_upkeep()
-        self.assertEqual(self.judged, [], '#918: no per-fact judgment calls')
         self.assertEqual(self.upkeep_rows()[job]['calls'], 1)
         self.assertEqual(self.service.owner_model_request()['calls_last_24h'], 1)
 
@@ -837,7 +814,6 @@ class Budget(Upkeep):
         job = self.finished('나는 판교에서 일하고 분당에 살아')
         self.answers = [[proposal('profile.place.work', '판교'), proposal('profile.place.home', '분당')]]
         self.service.run_owner_model_upkeep()
-        self.assertEqual(self.judged, [])
         [(_status, detail)] = self.evidence(job)
         self.assertEqual([(item['outcome'], item.get('refused_because')) for item in detail['applied']],
                          [('memory', None), ('memory', None)])
@@ -854,7 +830,6 @@ class Evidence(Upkeep):
     def test_the_run_is_recorded_on_the_source_work_without_input_text(self):
         job = self.finished('나는 판교에서 일해', answer='판교 근처 답변')
         self.answers = [[proposal('profile.place.work', '판교'), proposal('bad', 'x')]]
-        self.explicit = [False]
         self.service.run_owner_model_upkeep()
         [(status, detail)] = self.evidence(job)
         self.assertEqual(status, om.EVENT_RECORDED)
@@ -879,19 +854,6 @@ class Evidence(Upkeep):
 class Review(Upkeep):
     """#805 independent review findings."""
 
-    def test_a_category_word_does_not_name_a_key(self):
-        # P1: "prefer" once named every profile.preference.* key, so another preference was superseded.
-        from personal_agent.agent_runtime import memory_write_refusal
-        self.store.save_memory('profile.preference.drink', 'oat latte', work_id='w0')
-        job = self.finished('Remember I prefer quiet cafes for work')
-        approval = self.store.issue_memory_approval(job, 'Remember I prefer quiet cafes for work')
-        self.assertEqual(memory_write_refusal(self.store, job, approval, 'profile.preference.drink', 'quiet cafes'),
-                         'replaces-a-memory-the-request-did-not-name')
-        named = self.finished('Remember my drink is cold brew now')
-        approval = self.store.issue_memory_approval(named, 'Remember my drink is cold brew now')
-        self.assertIsNone(memory_write_refusal(self.store, named, approval, 'profile.preference.drink', 'cold brew'),
-                          'the fact word still names the key')
-
     def test_a_supersede_under_its_own_key_keeps_the_previous_value_for_undo(self):
         # P1 of #805 made "prefer" unable to name every preference key; under #918 the key-replacement
         # gate is off this path, and the superseded value is kept so the owner's undo restores it.
@@ -910,7 +872,7 @@ class Review(Upkeep):
         job = self.finished('나는 판교에서 일하고 분당에 살아')
         self.answers = [[proposal('profile.place.work', '판교'), proposal('profile.place.home', '분당')]]
         self.service.run_owner_model_upkeep()
-        self.assertEqual(self.judged, [])
+        self.assertNotIn('explicit-memory-fact', [call[1].purpose for call in self.fixture.asked])
         self.assertEqual(sorted(row['memory_key'] for row in self.store.memories(MEMORY_OWNER)),
                          ['profile.place.home', 'profile.place.work'])
         self.assertEqual(self.store.memory_candidates(MEMORY_OWNER, work_id=job), [])

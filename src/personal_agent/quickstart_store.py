@@ -2,7 +2,7 @@
 
 from . import work_status as ws
 from .messages import msg
-from .memory_terms import ELIGIBLE_SQL, cleared_meta
+from .memory_terms import cleared_meta
 from contextlib import contextmanager, nullcontext
 from contextvars import ContextVar, copy_context
 from functools import cached_property
@@ -1755,28 +1755,6 @@ class QuickStore:
                        (candidate_id,None,memory_key,content,time.time(),'pending',owner_key,work_key,digest,json.dumps(source) if source else None))
         return {'id':candidate_id,'memory_key':memory_key,'content':content,'content_digest':digest,'state':'pending','saved':False}
 
-    def issue_memory_approval(self, job_id, owner_message, ttl=600):
-        """Issue a short-lived token bound to the authenticated owner job."""
-        job=self.job(job_id)
-        if not job or job.get('message')!=owner_message: raise ValueError('소유자 요청을 확인할 수 없습니다.')
-        expires_at=int(time.time()+ttl)
-        message_hash=hashlib.sha256(owner_message.encode()).hexdigest()
-        secret=self.secret('memory_approval_secret',create=lambda:secrets.token_hex(32))
-        payload=f'{job_id}|{message_hash}|{expires_at}'
-        token=hmac.new(secret.encode(),payload.encode(),hashlib.sha256).hexdigest()
-        return {'job_id':job_id,'message_hash':message_hash,'expires_at':expires_at,'token':token}
-
-    def verify_memory_approval(self, approval, job_id):
-        if not isinstance(approval,dict) or approval.get('job_id')!=job_id or approval.get('expires_at',0)<=time.time(): return False
-        job=self.job(job_id)
-        if not job: return False
-        message_hash=hashlib.sha256(str(job.get('message','')).encode()).hexdigest()
-        if not hmac.compare_digest(str(approval.get('message_hash','')),message_hash): return False
-        secret=self.secret('memory_approval_secret')
-        payload=f'{job_id}|{message_hash}|{approval.get("expires_at")}'
-        expected=hmac.new(secret.encode(),payload.encode(),hashlib.sha256).hexdigest()
-        return hmac.compare_digest(str(approval.get('token','')),expected)
-
     def memory_candidate(self, candidate_id, owner_id='local-owner', work_id=None):
         if not isinstance(candidate_id,str) or not candidate_id:return None
         owner_key=self._memory_binding(owner_id)
@@ -2030,28 +2008,6 @@ class QuickStore:
                 (terms, meta, memory_id, self._memory_binding(owner_id), content_digest, today, expected_meta))
             return result.rowcount == 1
 
-    def memory_status_counts(self, owner_id):
-        """Return authoritative aggregate counts, independent of list pagination."""
-        from .current_context import owner_today
-        owner_key=self._memory_binding(owner_id)
-        today=owner_today(self)
-        with self.db() as db:
-            terms=db.execute(f"""SELECT
-                COUNT(CASE WHEN retrieval_terms_meta IS NOT NULL AND NOT {ELIGIBLE_SQL} THEN 1 END) AS processed,
-                COUNT(CASE WHEN json_valid(retrieval_terms_meta) THEN
-                    CASE WHEN json_extract(retrieval_terms_meta,'$.status')='keyed' THEN 1 END END) AS keyed,
-                COUNT(CASE WHEN {ELIGIBLE_SQL} THEN 1 END) AS eligible,
-                COUNT(CASE WHEN json_valid(retrieval_terms_meta) THEN
-                    CASE WHEN json_extract(retrieval_terms_meta,'$.status')='oversize' THEN 1 END END) AS oversize
-                FROM memories WHERE owner_key=? AND state='current' AND memory_key LIKE 'profile.%'
-                  AND (valid_until IS NULL OR valid_until>=?)""", (owner_key,today)).fetchone()
-            current=db.execute("SELECT COUNT(*) FROM memories WHERE owner_key=? AND state='current'",(owner_key,)).fetchone()[0]
-            candidate_rows=db.execute('SELECT state,COUNT(*) AS count FROM memory_candidates WHERE owner_key=? GROUP BY state',(owner_key,))
-            candidates={state:0 for state in ('pending','accepted','rejected')}
-            for row in candidate_rows:
-                if row['state'] in candidates:candidates[row['state']]=row['count']
-        return {'current_memory_count':current,'candidate_counts':candidates,'retrieval_terms':dict(terms)}
-
     def issue_candidate_memory_approval(self, owner_id, work_id, candidate_id, content_digest,
                                         ttl=600, now=None):
         """Validate a pending candidate and insert its approval in one transaction."""
@@ -2084,34 +2040,6 @@ class QuickStore:
                 'memory_key':candidate['memory_key'],'source_digest':content_digest,
                 'content_digest':content_digest,'expires_at':created+ttl,'state':'issued'}
 
-    def issue_correction_memory_approval(self, owner_id, work_id, memory_id, memory_key,
-                                         current_digest, replacement_digest, ttl=600, now=None):
-        """Validate current Memory and insert its correction approval atomically."""
-        if not isinstance(memory_id,str) or not memory_id or not isinstance(memory_key,str) or not memory_key:raise ValueError('승인 대상을 확인하세요.')
-        if any(not isinstance(value,str) or len(value)!=64 for value in (current_digest,replacement_digest)):raise ValueError('승인 내용을 확인하세요.')
-        if isinstance(ttl,bool) or not isinstance(ttl,(int,float)) or not 1<=ttl<=900:raise ValueError('승인 유효 시간을 확인하세요.')
-        created=time.time() if now is None else float(now);token=secrets.token_urlsafe(32)
-        owner_key=self._memory_binding(owner_id);work_key=self._work_binding(work_id)
-        token_hash=self._exact_memory_token_hash(token)
-        with self.db() as db:
-            db.execute('BEGIN IMMEDIATE')
-            current=db.execute(
-                "SELECT memory_key,content_digest FROM memories WHERE id=? AND owner_key=? AND state='current'",
-                (memory_id,owner_key),
-            ).fetchone()
-            if (not current or current['memory_key']!=memory_key
-                    or not hmac.compare_digest(str(current['content_digest']),current_digest)):
-                raise ValueError('수정할 기억을 다시 확인하세요.')
-            value=(token_hash,owner_key,work_key,'correct-memory',memory_id,memory_key,
-                   current_digest,replacement_digest,created,created+ttl,'issued',None)
-            db.execute('''INSERT INTO memory_approvals
-                          (token_hash,owner_key,work_key,action,subject_id,memory_key,source_digest,
-                           content_digest,created,expires,state,result_id)
-                          VALUES (?,?,?,?,?,?,?,?,?,?,?,?)''',value)
-        return {'approval_token':token,'action':'correct-memory','subject_id':memory_id,
-                'memory_key':memory_key,'source_digest':current_digest,
-                'content_digest':replacement_digest,'expires_at':created+ttl,'state':'issued'}
-
     def _exact_memory_token_hash(self, token):
         secret=self.secret('memory_exact_approval_secret',create=lambda:secrets.token_hex(32))
         return hmac.new(secret.encode(),token.encode(),hashlib.sha256).hexdigest()
@@ -2123,7 +2051,7 @@ class QuickStore:
         may fsync a first-use write.  Doing that while holding a
         ``BEGIN IMMEDIATE`` SQLite write lock would hold the database lock for
         the duration of unrelated file I/O, so every caller hashes first, as
-        the two issuing paths already do.
+        the issuing paths already do.
         """
         if not isinstance(approval_token,str) or not approval_token:raise ValueError('정확한 승인이 필요합니다.')
         return self._exact_memory_token_hash(approval_token)
@@ -2267,27 +2195,6 @@ class QuickStore:
             db.execute("UPDATE memory_candidates SET state='rejected',decided=?,memory_key='',content='' WHERE id=? AND state='pending'",(time.time() if now is None else float(now),candidate_id))
             result=db.execute('SELECT * FROM memory_candidates WHERE id=?',(candidate_id,)).fetchone()
             return {key:result[key] for key in ('id','memory_key','content','created','state','content_digest','decided','resulting_memory_id')}
-
-    def correct_memory(self, owner_id, work_id, memory_id, memory_key, current_digest, content,
-                       approval_token, now=None):
-        memory_key,content=self._memory_value(memory_key,content);replacement_digest=self.memory_digest(memory_key,content)
-        observed=time.time() if now is None else float(now);owner_key=self._memory_binding(owner_id);work_key=self._work_binding(work_id)
-        token_hash=self._exact_memory_token_lookup(approval_token)
-        with self.db() as db:
-            db.execute('BEGIN IMMEDIATE')
-            self.require_read_checkpoint_writer(db)
-            approval=self._exact_approval(db,token_hash,owner_id,work_id,'correct-memory',memory_id,memory_key,current_digest,replacement_digest,observed)
-            if approval['state']=='consumed':
-                result=self._memory_row(db.execute('SELECT * FROM memories WHERE id=?',(approval['result_id'],)).fetchone())
-                if result:return result
-                raise ValueError('승인 결과를 확인할 수 없습니다.')
-            current=db.execute("SELECT * FROM memories WHERE id=? AND owner_key=? AND state='current'",(memory_id,owner_key)).fetchone()
-            if not current or current['memory_key']!=memory_key or not hmac.compare_digest(str(current['content_digest']),str(current_digest)):
-                raise ValueError('수정할 기억을 다시 확인하세요.')
-            result=self._save_memory(db,memory_key,content,owner_key,work_key,
-                                     preserve_correction_token=approval['token_hash'])
-            db.execute("UPDATE memory_approvals SET state='consumed',result_id=? WHERE token_hash=? AND state='issued'",(result['id'],approval['token_hash']))
-            return result
 
     def _settle_memory_key(self, db, owner_key, memory_key, predecessor=None):
         """Make the newest live candidate under ``memory_key`` current; returns it when it became current (#220).
@@ -2653,10 +2560,6 @@ class QuickStore:
         return {'deleted':bool(memory_deleted),'id':memory_id,'kind':'memory','deleted_memory_count':memory_deleted,
                 'deleted_candidate_count':candidate_deleted,'deleted_approval_count':approval_deleted,
                 'retained_private_copies':'unknown_outside_store','external_archives_affected':False}
-
-    def delete_memory(self, owner_id, memory_id):
-        if not isinstance(memory_id,str) or not memory_id:raise ValueError('삭제할 기억을 확인하세요.')
-        return self._delete_memory_chain(self._memory_binding(owner_id),memory_id)
 
     def personal_space(self):
         now=time.time()
