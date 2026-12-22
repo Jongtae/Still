@@ -67,7 +67,7 @@ def main(argv=None, stdin=None, stdout=None, stderr=None):
         reason = decide(call, RelayClient(args.relay))
         if reason is not None:
             stdout.write(json.dumps({'hookSpecificOutput': {'hookEventName': 'PreToolUse', 'permissionDecision': 'deny',
-                                                             'permissionDecisionReason': reason[:500]}}, ensure_ascii=False))
+                                                             'permissionDecisionReason': reason}}, ensure_ascii=False))
         stdout.flush()
         return 0
     except BaseException:  # #222: whatever failed, the call must not run

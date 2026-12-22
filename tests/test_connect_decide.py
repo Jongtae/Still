@@ -166,6 +166,10 @@ class HookTests(unittest.TestCase):
         denied = json.loads(self.run_hook(call, {'behavior': 'deny', 'message': '막았습니다.'}))
         self.assertEqual(denied['hookSpecificOutput']['permissionDecision'], 'deny')
         self.assertEqual(denied['hookSpecificOutput']['permissionDecisionReason'], '막았습니다.')
+        # #2137: a reason can carry the owner's words a steer handed over; it reaches the worker whole.
+        long = 'Not run: the owner sent a message. ' + '가' * 3000
+        denied = json.loads(self.run_hook(call, {'behavior': 'deny', 'message': long}))
+        self.assertEqual(denied['hookSpecificOutput']['permissionDecisionReason'], long)
 
     def test_anything_unexpected_denies(self):
         for call, kwargs in ((('not json'), {}), ({'tool_input': {}}, {}),
