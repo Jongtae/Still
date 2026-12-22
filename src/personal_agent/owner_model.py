@@ -932,7 +932,10 @@ def owner_stated_fact(store, work_id, key, content, judgments=None, cancelled=No
     """
     if store.owner_stated_value(work_id, content):
         return True, None
-    words = store.owner_fact_words(work_id) if judgments is not None else []
+    # #2137: with the owner's messages that reached the running Work, newest first.
+    def owner_words():
+        return [*store.delivered_owner_steers(work_id), *store.owner_fact_words(work_id)]
+    words = owner_words() if judgments is not None else []
     if not words:
         return False, None
     from .conversation_handoff import JUDGMENT_YES
@@ -943,7 +946,7 @@ def owner_stated_fact(store, work_id, key, content, judgments=None, cancelled=No
         from .decision import BinaryDecision, OUTCOME_UNAVAILABLE
         return False, BinaryDecision(OUTCOME_UNAVAILABLE)
     # Owner-word withdrawal during the call invalidates that call's evidence.
-    return judged.outcome == JUDGMENT_YES and store.owner_fact_words(work_id) == words, decision
+    return judged.outcome == JUDGMENT_YES and owner_words() == words, decision
 
 
 def profile_key(key):

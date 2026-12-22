@@ -958,6 +958,29 @@ finally:
         self.assertIsNone(self.store.task_card(job['id']))
         self.assertFalse(any(c[0].endswith('/sendMessage') and c[1].get('text','').startswith('요청을 받았어요.') for c in self.calls))
 
+    def test_a_malformed_context_command_is_an_ordinary_turn_and_intake_goes_on_2137(self):
+        # #2137: "/context x -- y" raised inside the cursor transaction, so the same update was fetched again
+        # on every poll and no later message was ever received.
+        generation=self.pair()
+        self.service.run_one();self.service.deliver_one()
+        inbox=self.service.context_inbox()
+        inbox.configure({'sources':{'text':True}})
+        item=inbox.capture({'source_kind':'text','content':'private roadmap detail'})
+        before=self.store.config('telegram')['cursor']
+        updates=[{'update_id':before,'message':{'from':{'id':42},'chat':{'id':42,'type':'private'},'text':'/context x -- y'}},
+                 {'update_id':before+1,'message':{'from':{'id':42},'chat':{'id':42,'type':'private'},
+                                                  'text':f"/context {item['id']},{item['id']} -- 출시일을 알려줘"}},
+                 {'update_id':before+2,'message':{'from':{'id':42},'chat':{'id':42,'type':'private'},'text':'다음 메시지'}}]
+        for update in updates:
+            self.service.ingest_update(update,generation)
+        self.assertEqual(self.store.config('telegram')['cursor'],before+3)
+        by_message={row['message']:row for row in self.store.jobs()}
+        # The malformed form is the guided choice over the words after the command.
+        self.assertEqual(by_message['x -- y']['status'],'awaiting_context')
+        # A repeated item is attached once.
+        self.assertEqual(self.store.context_attachment(by_message['출시일을 알려줘']['id'])['event_ids'],[item['id']])
+        self.assertEqual(by_message['다음 메시지']['status'],'queued')
+
     def test_telegram_context_is_explicit_source_evidenced_and_per_job_approved(self):
         generation=self.pair()
         self.service.run_one();self.service.deliver_one()

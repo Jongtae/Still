@@ -103,5 +103,40 @@ class NoCliRedelegation(Harness):
         self.assertEqual(row['status'], 'failed')
 
 
+
+class RelayStartFailure(Harness):
+    """#2137: a relay that cannot start was logged and the turn ran without Still's owner-state tools."""
+
+    def test_a_relay_that_never_starts_stops_the_turn_before_launch(self):
+        from personal_agent import work_executor
+        starts = []
+
+        def refused(*args, **kwargs):
+            starts.append(1)
+            raise OSError('address unavailable')
+        self.script([plan('codex', 'Look it up.')])
+        with mock.patch.object(work_executor, 'BrowserRelay', refused):
+            _job, row = self.run_work('알려줘')
+        self.assertEqual(len(starts), 2, 'one retry')
+        self.assertEqual(self.engine.turns, [], 'no CLI turn without the relay')
+        self.assertEqual(row['status'], 'failed')
+        self.assertIn(bounded_execution.BRIDGE_UNAVAILABLE_TEXT, row['response'] or row['error'] or '')
+
+    def test_a_relay_that_starts_on_the_retry_serves_the_turn(self):
+        from personal_agent import work_executor
+        real, starts = work_executor.BrowserRelay, []
+
+        def flaky(*args, **kwargs):
+            starts.append(1)
+            if len(starts) == 1:
+                raise OSError('address unavailable')
+            return real(*args, **kwargs)
+        self.script([plan('codex', 'Look it up.')], goals=[True])
+        with mock.patch.object(work_executor, 'BrowserRelay', flaky):
+            _job, row = self.run_work('알려줘')
+        self.assertEqual(len(starts), 2)
+        self.assertEqual(len(self.engine.turns), 1)
+        self.assertEqual(row['status'], 'succeeded', row)
+
 if __name__ == '__main__':
     unittest.main()

@@ -201,5 +201,41 @@ class LinkRecordedWithoutWaiting(fixtures.Harness):
     def test_a_correction_is_routed_without_waiting_for_the_stale_plan(self):
         self.check('correction')
 
+
+class RetryAndCancelDoNotWaitForTheirStalePlan(fixtures.Harness):
+    """#2137: a retry Still refuses, and a cancel that stopped nothing, ran as a fresh turn only after the plan
+    asked over the unlinked state came back, then asked the plan again in line: two plans one after the other."""
+
+    linked = LinkRecordedWithoutWaiting.linked
+
+    def check_fresh_turn(self, relation):
+        job, row, seen, futures, run, entered = self.linked(relation)
+        self.assertEqual(row['status'], 'succeeded', row)
+        self.assertIsNotNone(row['related_job_id'])
+        self.assertFalse(seen['stale_done_at_routed'], 'routing waited for the stale speculative plan')
+        self.assertTrue(seen['routed_first'])
+        # The second plan was asked early, over the link, and the first never outlived the Work.
+        self.assertEqual(len(entered), 2)
+        self.assertEqual(entered[0], 'none')
+        self.assertIn('[owner] Earlier request', entered[1])
+        [(_status, planned)] = self.events(job, 'planned')
+        self.assertTrue(planned['early'])
+        self.assertTrue(all(made.done() for made in futures))
+        self.assertEqual((run.early_plan, run.unread_plans), (None, []))
+
+    def test_a_refused_retry_runs_as_a_fresh_turn_without_waiting(self):
+        with mock.patch.object(self.service, 'safe_retry', return_value=(False, 'refused for the test')):
+            self.check_fresh_turn('retry')
+
+    def test_a_cancel_that_stopped_nothing_runs_without_waiting(self):
+        job, row, seen, futures, run, entered = self.linked('cancel')
+        self.assertEqual(row['status'], 'succeeded', row)
+        self.assertFalse(seen['stale_done_at_routed'], 'routing waited for the speculative plan')
+        # Its plan was not asked over a link, so it is kept, not asked twice.
+        self.assertEqual(entered, ['none'])
+        [(_status, planned)] = self.events(job, 'planned')
+        self.assertTrue(planned['early'])
+        self.assertTrue(all(made.done() for made in futures))
+
 if __name__ == '__main__':
     unittest.main()

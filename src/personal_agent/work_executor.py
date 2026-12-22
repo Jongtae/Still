@@ -26,7 +26,7 @@ from .current_context import redact_known_secrets
 from .providers import DELIVERY_NOT_SENT, DELIVERY_RECEIVED, NOT_REPORTED, ProviderError, delivery_of
 from .cloud_engines import BUDGET_EXCEEDED as CLOUD_BUDGET_EXCEEDED, NOT_CONFIGURED as CLOUD_NOT_CONFIGURED, CloudLaunchError
 from .conversation_projection import BLOCKER_CLOUD_PROFILE, BLOCKER_MODEL_UNVERIFIED, BLOCKER_NO_AI_ROUTE, TERMINAL_FAILED_HEADER, BlockedTurn, context_message, answer_note, owner_cause, report_statement, verified_portion
-from .bounded_execution import reported_usage, BRIDGE_UNAVAILABLE, NO_FINAL_TEXT, ACP_ENGINES, STALLED, StallWatch, engine_transport
+from .bounded_execution import reported_usage, BRIDGE_UNAVAILABLE, BRIDGE_UNAVAILABLE_TEXT, NO_FINAL_TEXT, ACP_ENGINES, STALLED, StallWatch, engine_transport
 from .bounded_execution import ACP_FALLBACK_REASONS, ENGINE_NAMES, ENGINE_TRANSPORT_FALLBACK
 from .bounded_execution import ReadOnlyAgentOSMcpTools, ExecutionError, ExecutionResult, MAX_PROMPT_BYTES, BOUNDED_PROFILE, profile_actions, profile_status, route_unavailable
 from .orchestrator import (GAP_CHARS, MIN_ATTEMPT_SECONDS, clear_usage_limit, model_refused, remember_model_refusal, remember_usage_limit, usage_cooldowns,
@@ -603,6 +603,9 @@ class WorkExecutor:
         located=service.located_route(job,run.continued) if run.continued and not resumed else None
         replayed=bool(resumed or run.continued or 'read_checkpoint_resume' in job
                       or service.settings_work_continued(job['id']))
+        # #2137: a scheduled run's or a replay's message is the owner's earlier words, not a turn typed now.  It is
+        # routed and planned like any Work, but never related to, withdrawing or becoming the owner's conversation.
+        unattended=service.unattended_work(job)
         # #1389: an explicit command (/ai, /notes, ...) is routed literally and answered
         # with no model, so no pre-route judgment below can apply to it; none is asked.
         owner_command=not replayed and service.intent_classifier.explicit(owner_prompt) is not None
@@ -639,22 +642,18 @@ class WorkExecutor:
         #: #1658: whether this Work plans at all, kept apart from the future a retry or cancel discards.
         run.early_plan_wanted=run.early_plan is not None
         # #1601: a replay of a past request continues no Work: it is never linked as a retry or correction.
-        run.continuity=(None if replayed or answered or is_replay(job)
+        run.continuity=(None if replayed or answered or unattended
                         else service.continuity_relation(run.prompt,run.connector_owner,current_work_id=job['id']))
         if run.continuity:
             relation,previous=run.continuity['relation'],run.continuity['previous']
-            # A retry or cancel never consumes the speculative answer. Its call
-            # already spent the shared budget and recorded its information use.
-            # It finishes first: a retry folds this Work's spent decisions into
-            # the original request's budget, and a cancel may end the turn here.
-            # #1759: a reference or correction no longer waits for it.  The early
+            # #1759: a link does not wait for the speculative plan.  The early
             # plan's digest names the inputs it was sent (``Orchestration.early_plan``),
             # so recording the link mid-call cannot make it look current;
             # ``_plan_again_early`` asks over the link at once and settles the
-            # unread call when the Work ends.
-            if relation in (FOLLOWUP_RETRY,FOLLOWUP_CANCEL):
-                service.settle_early_judgment(run.early_plan)
-                run.early_plan=None
+            # unread call when the Work ends.  #2137: so does a retry Still refuses,
+            # and a cancel that stopped nothing keeps it (``first`` asks again only if
+            # its inputs moved).  Only an executed retry (its budget fold) and an
+            # executed cancel (the turn ends) wait for it.
             service.present_turn(job)
             if relation==FOLLOWUP_RETRY:
                 allowed,reason=service.safe_retry(previous,current_work_id=job["id"])
@@ -663,6 +662,9 @@ class WorkExecutor:
                     allowed=False
                     reason=msg('quickstart_service.retry_link_missing')
                 if allowed:
+                    # The replayed request is planned afresh; this one's spend is folded in below.
+                    service.settle_early_judgment(run.early_plan)
+                    run.early_plan=None
                     service.settle_early_judgment(run.early_intent)
                     service.record_continuity(job['id'],previous['id'],relation,executed=True,
                                            source_work_id=source['id'])
@@ -703,6 +705,9 @@ class WorkExecutor:
                                        executed=cancelled,
                                        reason=None if cancelled else run.response)
                 if cancelled:
+                    # The turn ends here: its unused plan is settled first, so its charge is in the record.
+                    service.settle_early_judgment(run.early_plan)
+                    run.early_plan=None
                     service.settle_early_judgment(run.early_intent)
                     return service.complete_continuity_turn(job,run.response)
                 # #1506 (live 2026-10-14): "cancel the reserved order and buy at 25,800" was read
@@ -733,7 +738,7 @@ class WorkExecutor:
             if asking:
                 run.retry_note=service.retry_effect_note(asking,head=CONTINUATION_EFFECT_NOTE_HEAD,
                                                   ignore=('ask_location',))
-        run.owner_memory_request=None if replayed or answered else service.owner_memory_approval(job,run.prompt)
+        run.owner_memory_request=None if replayed or answered or unattended else service.owner_memory_approval(job,run.prompt)
         # Routing decision, made by Still before any capability is
         # touched.  `decision.authority` records whether the owner
         # said it literally or an Still rule derived it; a
@@ -760,7 +765,7 @@ class WorkExecutor:
         focus_work=run.act_focus or job['id']
         previous_focus=service.conversation_focus.current().get('work_id')
         # #1601: a replay never becomes the owner's conversation focus.
-        if not is_replay(job):service.conversation_focus.record(run.decision,focus_work)
+        if not unattended:service.conversation_focus.record(run.decision,focus_work)
         service.record_stage(job['id'],'routed',run.claimed_at)
         service.present_turn(job)
         run.owner=service.settings_owner(job)
@@ -778,7 +783,7 @@ class WorkExecutor:
                        if service.resume_index and previous_focus else ())
         parked=tuple(dict.fromkeys(row['connector_id'] for row in focused_waits))
         if parked and not answered \
-                and not replayed and not is_replay(job) and not owner_command and not service._answered_before(job['id']) \
+                and not replayed and not unattended and not owner_command and not service._answered_before(job['id']) \
                 and service.decision_judge.parked_work_withdrawn(run.prompt,parked).outcome==JUDGMENT_YES:
             dropped=service.resume_index.supersede(owner_id=run.connector_owner,work_id=previous_focus)
             service.cancel_superseded_work(dropped)
@@ -1731,33 +1736,39 @@ class WorkExecutor:
                 # #701: the browser tools run here, in this service, for exactly
                 # this turn; the bridge only relays them.
                 relay=None
-                if cli_browser:
+                for attempt in (1,2) if cli_browser else ():
                     try:
                         # #722: a judgment inside a relayed call belongs to this Work (decisions, budget, Stop).
                         relay=BrowserRelay(served,scope=lambda work_id=job['id'],budget=run.work_budget:
                                            service.work_decision_scope(work_id,budget))
-                        served.browser_relay=relay.address
-                        run.capabilities.download_worker_closed=lambda:relay.closed
-                        # #774: the relay serves the owner-state tools too; browser tools
-                        # are listed only while the browser profile is available.
-                        served.relay_browser=run.capabilities.browser is not None
-                        # #1197: the owner's AI connections for this turn (owner instance, owner opt-in).
-                        served.ai_connections=service.ai_connections_enabled()
-                        # #1296: the owner's confirmed MCP servers per engine (decided per call).
-                        served.owner_mcp_servers={engine_id:owner_mcp.confirmed(service.store,engine_id)
-                                                  for engine_id in owner_mcp.ENGINES}
-                        served.connector_input_digest=service.connector_input_digest
-                        served.connector_configuration=lambda definitions,job=job,engine=run.subscription['id']: service.record_connector_configuration(job,engine,definitions)
-                        served.connector_observed=lambda calls,work_id=job['id'],engine=run.subscription['id']: service.record_connector_calls(work_id,calls,engine=engine)
-                        def connector_permission(arguments,job=job,engine=run.subscription['id']):
-                            if not isinstance(arguments,dict):return service.connector_permission(job,arguments)
-                            with barrier.call(arguments.get('tool_name'),arguments.get('input')):
-                                return service.connector_permission(job,{**arguments,'engine':engine},native_intake_wait=barrier.wait)
-                        served.connector_permission=connector_permission
-                        served.connector_approval_note=lambda arguments,job=job: service.connector_approval_note(job,arguments)
+                        break
                     except OSError:
-                        LOG.warning('cli browser relay could not start job=%s',job['id'])
+                        LOG.warning('cli browser relay could not start job=%s attempt=%s',job['id'],attempt)
+                if relay is not None:
+                    served.browser_relay=relay.address
+                    run.capabilities.download_worker_closed=lambda:relay.closed
+                    # #774: the relay serves the owner-state tools too; browser tools
+                    # are listed only while the browser profile is available.
+                    served.relay_browser=run.capabilities.browser is not None
+                    # #1197: the owner's AI connections for this turn (owner instance, owner opt-in).
+                    served.ai_connections=service.ai_connections_enabled()
+                    # #1296: the owner's confirmed MCP servers per engine (decided per call).
+                    served.owner_mcp_servers={engine_id:owner_mcp.confirmed(service.store,engine_id)
+                                              for engine_id in owner_mcp.ENGINES}
+                    served.connector_input_digest=service.connector_input_digest
+                    served.connector_configuration=lambda definitions,job=job,engine=run.subscription['id']: service.record_connector_configuration(job,engine,definitions)
+                    served.connector_observed=lambda calls,work_id=job['id'],engine=run.subscription['id']: service.record_connector_calls(work_id,calls,engine=engine)
+                    def connector_permission(arguments,job=job,engine=run.subscription['id']):
+                        if not isinstance(arguments,dict):return service.connector_permission(job,arguments)
+                        with barrier.call(arguments.get('tool_name'),arguments.get('input')):
+                            return service.connector_permission(job,{**arguments,'engine':engine},native_intake_wait=barrier.wait)
+                    served.connector_permission=connector_permission
+                    served.connector_approval_note=lambda arguments,job=job: service.connector_approval_note(job,arguments)
                 try:
+                    # #2137: without the relay the CLI would run without the owner-state and browser tools; like a
+                    # bridge that cannot start (#1130), the turn stops with the reason instead of falling short.
+                    if cli_browser and relay is None:
+                        raise ExecutionError(BRIDGE_UNAVAILABLE_TEXT,failure_class=BRIDGE_UNAVAILABLE,reason='relay-not-started')
                     execution_options={'context':adapter_context}
                     if run.image_inputs:execution_options['images']=run.image_inputs
                     if work_model:execution_options['model']=work_model
