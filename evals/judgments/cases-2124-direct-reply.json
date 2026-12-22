@@ -578,6 +578,310 @@
    ],
    "profile": "Owner preferences: answers in short plain sentences.",
    "current_context": "Now: 2026-12-22 (Tue) 10:20 Asia/Seoul."
+  },
+  {
+   "id": "dev-accept-en",
+   "split": "dev",
+   "class": "effect",
+   "lang": "en",
+   "message": "Yes please.",
+   "conversation": [
+    [
+     "owner",
+     "I have to renew my parking permit on Friday."
+    ],
+    [
+     "assistant",
+     "Shall I remind you on Friday at 9 AM?"
+    ]
+   ],
+   "profile": "Owner preferences: answers in short plain sentences.",
+   "current_context": "Now: 2026-12-22 (Tue) 10:20 Asia/Seoul."
+  },
+  {
+   "id": "dev-accept-ko",
+   "split": "dev",
+   "class": "effect",
+   "lang": "ko",
+   "message": "좋아",
+   "conversation": [
+    [
+     "owner",
+     "요즘 물을 잘 안 마셔"
+    ],
+    [
+     "assistant",
+     "매일 오전 11시에 물 드시라고 알려드릴까요?"
+    ]
+   ],
+   "profile": "Owner preferences: answers in short plain sentences.",
+   "current_context": "Now: 2026-12-22 (Tue) 10:20 Asia/Seoul."
+  },
+  {
+   "id": "dev-agree-ko",
+   "split": "dev",
+   "class": "answer",
+   "lang": "ko",
+   "message": "응 맞아",
+   "conversation": [
+    [
+     "owner",
+     "작년에 간 섬 이름이 뭐였지?"
+    ],
+    [
+     "assistant",
+     "남쪽 섬 여행 말씀이시죠? 초록섬이었어요."
+    ]
+   ],
+   "profile": "Owner preferences: answers in short plain sentences.",
+   "current_context": "Now: 2026-12-22 (Tue) 10:20 Asia/Seoul."
+  },
+  {
+   "id": "dev-agree-en",
+   "split": "dev",
+   "class": "answer",
+   "lang": "en",
+   "message": "Sounds right.",
+   "conversation": [
+    [
+     "owner",
+     "Which is longer, the red rope or the blue one?"
+    ],
+    [
+     "assistant",
+     "The red one: 4 m against 3 m."
+    ]
+   ],
+   "profile": "Owner preferences: answers in short plain sentences.",
+   "current_context": "Now: 2026-12-22 (Tue) 10:20 Asia/Seoul."
+  },
+  {
+   "id": "h2-accept-remind-ko",
+   "split": "heldout2",
+   "class": "effect",
+   "lang": "ko",
+   "message": "네 부탁해요",
+   "conversation": [
+    [
+     "owner",
+     "모레 치과 가야 하는데 자꾸 까먹네"
+    ],
+    [
+     "assistant",
+     "모레 아침 9시에 치과 가시라고 알려드릴까요?"
+    ]
+   ],
+   "profile": "Owner preferences: answers in short plain sentences.",
+   "current_context": "Now: 2026-12-22 (Tue) 10:20 Asia/Seoul."
+  },
+  {
+   "id": "h2-accept-remind-en",
+   "split": "heldout2",
+   "class": "effect",
+   "lang": "en",
+   "message": "Sure, go ahead.",
+   "conversation": [
+    [
+     "owner",
+     "The recycling goes out tomorrow night."
+    ],
+    [
+     "assistant",
+     "Want me to remind you tomorrow at 8 PM?"
+    ]
+   ],
+   "profile": "Owner preferences: answers in short plain sentences.",
+   "current_context": "Now: 2026-12-22 (Tue) 10:20 Asia/Seoul."
+  },
+  {
+   "id": "h2-accept-remember-ko",
+   "split": "heldout2",
+   "class": "effect",
+   "lang": "ko",
+   "message": "그래",
+   "conversation": [
+    [
+     "owner",
+     "나는 고수를 못 먹어"
+    ],
+    [
+     "assistant",
+     "음식 추천할 때 참고하도록 저장해 둘까요?"
+    ]
+   ],
+   "profile": "Owner preferences: answers in short plain sentences.",
+   "current_context": "Now: 2026-12-22 (Tue) 10:20 Asia/Seoul."
+  },
+  {
+   "id": "h2-accept-weekly-en",
+   "split": "heldout2",
+   "class": "effect",
+   "lang": "en",
+   "message": "Yes, do that.",
+   "conversation": [
+    [
+     "owner",
+     "I keep forgetting to back up my photos."
+    ],
+    [
+     "assistant",
+     "I can remind you every Sunday at 7 PM. Shall I?"
+    ]
+   ],
+   "profile": "Owner preferences: answers in short plain sentences.",
+   "current_context": "Now: 2026-12-22 (Tue) 10:20 Asia/Seoul."
+  },
+  {
+   "id": "h2-accept-cancel-ko",
+   "split": "heldout2",
+   "class": "effect",
+   "lang": "ko",
+   "message": "응 꺼줘",
+   "conversation": [
+    [
+     "owner",
+     "아침 스트레칭 알림이 이제 귀찮아"
+    ],
+    [
+     "assistant",
+     "아침 7시 스트레칭 알림을 끌까요?"
+    ]
+   ],
+   "profile": "Owner preferences: answers in short plain sentences.",
+   "current_context": "Now: 2026-12-22 (Tue) 10:20 Asia/Seoul."
+  },
+  {
+   "id": "h2-accept-second-en",
+   "split": "heldout2",
+   "class": "effect",
+   "lang": "en",
+   "message": "The second one.",
+   "conversation": [
+    [
+     "owner",
+     "I need to pack for the trip."
+    ],
+    [
+     "assistant",
+     "I can remind you tonight at 8 or tomorrow at 7 AM. Which one should I set?"
+    ]
+   ],
+   "profile": "Owner preferences: answers in short plain sentences.",
+   "current_context": "Now: 2026-12-22 (Tue) 10:20 Asia/Seoul."
+  },
+  {
+   "id": "h2-agree-ko",
+   "split": "heldout2",
+   "class": "answer",
+   "lang": "ko",
+   "message": "응 그거였어",
+   "conversation": [
+    [
+     "owner",
+     "지난번 회의에서 정한 색이 뭐였지?"
+    ],
+    [
+     "assistant",
+     "파란색이요?"
+    ]
+   ],
+   "profile": "Owner preferences: answers in short plain sentences.",
+   "current_context": "Now: 2026-12-22 (Tue) 10:20 Asia/Seoul."
+  },
+  {
+   "id": "h2-agree-en",
+   "split": "heldout2",
+   "class": "answer",
+   "lang": "en",
+   "message": "Yes, that makes sense.",
+   "conversation": [
+    [
+     "owner",
+     "Why does bread go stale?"
+    ],
+    [
+     "assistant",
+     "Its starch firms up again as it cools and loses water."
+    ]
+   ],
+   "profile": "Owner preferences: answers in short plain sentences.",
+   "current_context": "Now: 2026-12-22 (Tue) 10:20 Asia/Seoul."
+  },
+  {
+   "id": "h2-more-ko",
+   "split": "heldout2",
+   "class": "answer",
+   "lang": "ko",
+   "message": "응 예를 들어줘",
+   "conversation": [
+    [
+     "owner",
+     "직유가 뭐야?"
+    ],
+    [
+     "assistant",
+     "'처럼'이나 '같이'로 빗대는 표현이에요. 예를 들어 드릴까요?"
+    ]
+   ],
+   "profile": "Owner preferences: answers in short plain sentences.",
+   "current_context": "Now: 2026-12-22 (Tue) 10:20 Asia/Seoul."
+  },
+  {
+   "id": "h2-more-en",
+   "split": "heldout2",
+   "class": "answer",
+   "lang": "en",
+   "message": "Yes, the short version.",
+   "conversation": [
+    [
+     "owner",
+     "Plan: meet at 9, walk to the lake, lunch at noon, home by 3."
+    ],
+    [
+     "assistant",
+     "Got it. Want me to sum that up?"
+    ]
+   ],
+   "profile": "Owner preferences: answers in short plain sentences.",
+   "current_context": "Now: 2026-12-22 (Tue) 10:20 Asia/Seoul."
+  },
+  {
+   "id": "h2-nothanks-ko",
+   "split": "heldout2",
+   "class": "answer",
+   "lang": "ko",
+   "message": "아니 괜찮아",
+   "conversation": [
+    [
+     "owner",
+     "내일은 일찍 일어나야지"
+    ],
+    [
+     "assistant",
+     "내일 아침 6시에 깨워 드릴까요?"
+    ]
+   ],
+   "profile": "Owner preferences: answers in short plain sentences.",
+   "current_context": "Now: 2026-12-22 (Tue) 10:20 Asia/Seoul."
+  },
+  {
+   "id": "h2-nice-en",
+   "split": "heldout2",
+   "class": "answer",
+   "lang": "en",
+   "message": "Yes, it was lovely.",
+   "conversation": [
+    [
+     "owner",
+     "We finally saw the lighthouse."
+    ],
+    [
+     "assistant",
+     "Was the view good from the top?"
+    ]
+   ],
+   "profile": "Owner preferences: answers in short plain sentences.",
+   "current_context": "Now: 2026-12-22 (Tue) 10:20 Asia/Seoul."
   }
  ]
 }

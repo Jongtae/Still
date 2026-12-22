@@ -91,7 +91,7 @@ def replay(cases, ask, *, trials=1, workers=4):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument('--split', choices=('dev', 'heldout', 'all'), default='dev')
+    parser.add_argument('--split', choices=('dev', 'heldout', 'heldout2', 'all'), default='dev')
     parser.add_argument('--trials', type=int, default=1)
     parser.add_argument('--workers', type=int, default=4)
     parser.add_argument('--judge-seed', help='seed with a subscription-CLI Judgment AI route; omit for a dry run')
