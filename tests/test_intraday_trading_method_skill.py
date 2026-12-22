@@ -30,6 +30,7 @@ FOLDER = ROOT / 'skills' / NAME
 SKILL = f'{NAME}/{NAME}'
 GATE = 'references/backtest-gate.md'
 SEARCH = 'references/method-search.md'
+STOP = 'references/stop-check.md'
 
 
 class GitHub:
@@ -48,9 +49,9 @@ class IntradayMethodContent(unittest.TestCase):
     def test_it_is_supported_versioned_content_listed_for_the_owner_to_add(self):
         record = inspect_skill(FOLDER)
         self.assertEqual((record['status'], record['licence']), (['supported_as_is'], 'AGPL-3.0-only'))
-        self.assertEqual(sorted(record['files']), ['SKILL.md', GATE, SEARCH], 'text only: no scripts Still would refuse')
+        self.assertEqual(sorted(record['files']), ['SKILL.md', GATE, SEARCH, STOP], 'text only: no scripts Still would refuse')
         frontmatter, _body = parse_frontmatter(self.text)
-        self.assertEqual(frontmatter['metadata']['version'], '30')
+        self.assertEqual(frontmatter['metadata']['version'], '31')
         listed = {row['name']: row for row in reference_skills()}
         # #1291: pinned to one exact commit and its content digest.
         self.assertRegex(listed[NAME]['address'], rf'^github\.com/{REPO}/tree/[0-9a-f]{{40}}/skills/{NAME}$')
@@ -153,6 +154,21 @@ class IntradayMethodContent(unittest.TestCase):
                        'Enter when a later run comes before the time exit', 'the stop is judged at each run'):
             self.assertIn(phrase, self.text)
 
+    def test_a_met_exit_is_sent_and_the_check_sends_the_stop_itself(self):
+        """#2134: a print-only watch woke a run that sold later, and a broken entry reason was only noted."""
+        exits = self.text[self.text.index('## 8. Exits'):self.text.index('## 9.')]
+        for phrase in ('Record it with the entry as a price', '**A met exit is an order, not a note.**',
+                       'while that session can still fill it', 'Do not leave it to the next session'):
+            self.assertIn(phrase, exits)
+        plan = self.text[self.text.index('## 10. Plan'):self.text.index('## 11.')]
+        for phrase in ('**With a position open, the check sends the stop.**', '`references/stop-check.md`', 'replace a print-only one'):
+            self.assertIn(phrase, plan)
+        self.assertNotIn('you may add a check for a faster stop', self.text)
+        stop = (FOLDER / STOP).read_text()
+        for phrase in ('do not send another', 'write the attempt to the state first', 'never more', 'Never send again on a guess',
+                       'It gives nothing new', 'A proving run that orders is refused', '`calls`', '`expires`'):
+            self.assertIn(phrase, ' '.join(stop.split()))
+
     def test_it_judges_the_day_and_keeps_one_method_learned_by_day_type(self):
         # #1342: replays loaded the skill yet improvised a different rule each run.
         for phrase in ('## 3. Judge the day before choosing a method', '**Use only what was public at the decision time.**',
@@ -216,7 +232,7 @@ class IntradayMethodContent(unittest.TestCase):
             self.assertNotIn(rejected, self.text + self.gate)
 
     def test_it_names_no_site_provider_or_owner_figure_and_no_core_module_names_it(self):
-        both = (self.text + self.gate).lower()
+        both = (self.text + self.gate + (FOLDER / STOP).read_text()).lower()
         tokens = re.compile(r'(?<![a-z0-9])(' + '|'.join(map(re.escape, SITE_TOKENS)) + r')')
         self.assertIsNone(tokens.search(both))
         for token in (t for t in CATEGORY_TOKENS if t.isascii()):
