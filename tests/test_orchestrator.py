@@ -1158,7 +1158,7 @@ class ToolsAndReplan(Harness):
         context, _question, schema = self.asked_plans[0]
         self.assertEqual(set(schema['required']), {'worker', 'model', 'effort', 'brief', 'reason', 'account_change',
                                                    'owner_situation', 'technical_work', 'needs_doing', 'reply',
-                                                   'reply_commits', 'recall_query',
+                                                   'recall_query',
                                                    'acknowledgement'})
         descriptions = context.facts['tool_descriptions']
         self.assertIn('- public_page_read: ', descriptions)
@@ -4481,7 +4481,7 @@ class PlanDirectReply749(Harness):
         from personal_agent.memory_service import MemoryService
         MemoryService(self.store, private_read_sink=MemoryService.NO_EGRESS_GUARD).remember_profile(
             MEMORY_OWNER, 'settings', VOICE_PREFERENCE_KEY, 'Use a brief voice.')
-        data = {**plan('codex', ''), 'needs_doing': False, 'reply_commits': False,
+        data = {**plan('codex', ''), 'needs_doing': False,
                 'reply': 'The facts already given answer this.',
                 'brief': {'notes': '', 'lens': ''}, 'effort': '', 'account_change': False,
                 'owner_situation': False, 'technical_work': False, 'confidence': 0.9}
@@ -4520,7 +4520,7 @@ class PlanDirectReply749(Harness):
         for blocker in ('photo', 'attachment', 'account_change', 'owner_situation', 'technical_work',
                         'ask_location', 'preview', 'steer', 'continuation', 'later_attempt', 'empty'):
             with self.subTest(blocker=blocker):
-                self.script([{**plan('codex', ''), 'needs_doing': False, 'reply_commits': False,
+                self.script([{**plan('codex', ''), 'needs_doing': False,
                               'reply': '' if blocker == 'empty' else 'DIRECT'}], goals=[True])
                 prepare = self.service._prepare_worker_turn
                 def prepared(run):
@@ -4546,11 +4546,9 @@ class PlanDirectReply749(Harness):
 
     def test_a_reply_to_a_request_that_needs_something_done_is_delegated(self):
         """#2124: the plan can book, keep or change nothing, so its "I will remind you" never goes out."""
-        words_only = {'needs_doing': False, 'reply_commits': False}
-        for name, answers in (('asked', {**words_only, 'needs_doing': True}),
-                              ('committed', {**words_only, 'reply_commits': True}),
-                              # A route that left an answer out: never read as "only words".
-                              ('no-needs-doing', {'reply_commits': False}), ('no-reply-commits', {'needs_doing': False})):
+        words_only = {'needs_doing': False}
+        # A route that left the answer out is never read as "only words".
+        for name, answers in (('asked', {'needs_doing': True}), ('left-out', {})):
             with self.subTest(name=name):
                 before = len(self.engine.turns)
                 self.script([{**plan('codex', ''), **answers, 'reply': 'I will remind you at three.',
@@ -4567,26 +4565,24 @@ class PlanDirectReply749(Harness):
                 self.assertFalse(any(r.get('route') == 'plan_reply' for r in self.store.work_decisions(job)))
 
     def test_a_reply_the_plan_calls_words_only_is_sent_without_any_judgment(self):
-        """The live path #2124 found: nothing after the plan reads its reply, so the plan's own two answers have to be right."""
-        self.script([{**plan('codex', ''), 'needs_doing': False, 'reply_commits': False, 'reply': 'I will remind you at three.'}])
+        """The live path #2124 found: nothing after the plan reads its reply, so its own answer has to be right."""
+        self.script([{**plan('codex', ''), 'needs_doing': False, 'reply': 'I will remind you at three.'}])
         job, row = self.run_work('Remind me at three.')
         self.assertEqual((row['response'], row['goal_outcome']), ('I will remind you at three.', 'answered_by_plan'))
         self.assertEqual((self.engine.turns, self.asked_goals), ([], []))
         self.assertIs(self.events(job, 'planned')[0][1]['needs_doing'], False)
 
-    def test_the_two_questions_are_asked_around_the_reply_and_typed(self):
+    def test_needs_doing_is_asked_before_the_reply_and_typed(self):
         from personal_agent.orchestrator import plan_shape
         schema = plan_schema([{'id': 'codex'}])
         names = list(schema['properties'])
         self.assertLess(names.index('needs_doing'), names.index('reply'))
-        self.assertLess(names.index('reply'), names.index('reply_commits'))
-        for field in ('needs_doing', 'reply_commits'):
-            self.assertIn(field, schema['required'])
-            for value in ('true', 1, None):
-                self.assertFalse(plan_shape({**plan('codex', ''), 'reply': '', field: value}))
+        self.assertIn('needs_doing', schema['required'])
+        for value in ('true', 1, None):
+            self.assertFalse(plan_shape({**plan('codex', ''), 'reply': '', 'needs_doing': value}))
 
     def test_redelegation_reply_is_not_used(self):
-        self.script([plan('codex', ''), {**plan('codex', 'Correct the observed gap.'), 'needs_doing': False, 'reply_commits': False, 'reply': 'DIRECT'}],
+        self.script([plan('codex', ''), {**plan('codex', 'Correct the observed gap.'), 'needs_doing': False, 'reply': 'DIRECT'}],
                     goals=[False, True])
         self.engine.answers = ['first', 'second']
         _job, row = self.run_work('Please answer the request.')
@@ -4603,7 +4599,7 @@ class PlanDirectReply749(Harness):
         missing = dict(data)
         missing.pop('reply')
         self.assertFalse(plan_shape(missing))
-        self.script([{**data, 'needs_doing': False, 'reply_commits': False, 'reply': 'x' * (REPLY_CHARS + 1)}])
+        self.script([{**data, 'needs_doing': False, 'reply': 'x' * (REPLY_CHARS + 1)}])
         _job, row = self.run_work('Answer from the facts.')
         self.assertEqual(row['response'], 'x' * REPLY_CHARS)
         self.assertEqual(self.engine.turns, [])
@@ -4625,7 +4621,7 @@ class PlanDirectReply749(Harness):
         def make(request, reply):
             def structured(context, question, schema):
                 calls.append(context.facts['owner_request'])
-                return decided({**plan('a', ''), 'needs_doing': False, 'reply_commits': False, 'reply': reply})
+                return decided({**plan('a', ''), 'needs_doing': False, 'reply': reply})
             return Orchestration(ConversationJudgments(FixtureDecisionEngine(structured=structured)),
                                  OrchestrationUnit.catalogue(self), request=request)
         speculative = make('Old request', 'STALE').early_plan()
@@ -4637,7 +4633,7 @@ class PlanDirectReply749(Harness):
         for extra in ({'ask_location': 'Where?'},
                       {'preview': {'understanding': 'A preview', 'approach': '', 'steps': []}}):
             with self.subTest(extra=extra):
-                self.script([{**plan('codex', ''), 'needs_doing': False, 'reply_commits': False, 'reply': 'DIRECT', **extra}], goals=[True])
+                self.script([{**plan('codex', ''), 'needs_doing': False, 'reply': 'DIRECT', **extra}], goals=[True])
                 before = len(self.engine.turns)
                 _job, row = self.run_work('Please handle this.', key='raw-blocker-' + str(extra))
                 self.assertEqual(len(self.engine.turns), before + 1)
@@ -4865,7 +4861,7 @@ class RecallPlan883(unittest.TestCase):
 class RecallShortCircuits883(Harness):
     def test_empty_selector_reply_and_location_park_do_not_build_worker_recall(self):
         with mock.patch.object(self.service,'worker_profile_snapshot',wraps=self.service.worker_profile_snapshot) as refresh:
-            self.script([dict(plan('codex',''),reply='given facts suffice',recall_query='',needs_doing=False,reply_commits=False)])
+            self.script([dict(plan('codex',''),reply='given facts suffice',recall_query='',needs_doing=False)])
             self.run_work('request')
             refresh.assert_not_called()
         self.assertEqual(len(self.asked_plans),1)

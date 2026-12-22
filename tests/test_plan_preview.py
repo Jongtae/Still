@@ -442,7 +442,7 @@ class PlanReplyDelivery749(_PreviewCase):
     def test_direct_plan_reply_uses_the_shared_delivery_and_reaction_path(self):
         base = self.judge
         def structured(context, question, schema):
-            data = {'reply': '이미 주신 내용으로 답할 수 있어요.', 'needs_doing': False, 'reply_commits': False,
+            data = {'reply': '이미 주신 내용으로 답할 수 있어요.', 'needs_doing': False,
                     'worker': schema['properties']['worker']['enum'][0], 'model': '',
                     'brief': {'notes': ''}, 'reason': 'Given facts suffice.',
                     'account_change': False, 'owner_situation': False, 'technical_work': False,

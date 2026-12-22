@@ -18,7 +18,7 @@ from personal_agent.decision import audit_record
 
 def reply(selector='', worker='codex', needs=''):
     return dict(plan(worker, ''), reply='DIRECT', recall_query=selector,
-                needs_doing=False, reply_commits=False,
+                needs_doing=False,
                 brief={'notes': '', 'lens': '', 'needs': needs})
 
 

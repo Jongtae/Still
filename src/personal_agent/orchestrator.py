@@ -1019,8 +1019,6 @@ def plan_schema(workers, ask_location=False, preview=False, skills=()):
                   # #2124: asked before ``reply``, so a request to do something is recognised before it is answered.
                   'needs_doing': {'type': 'boolean'},
                   'reply': {'type': 'string'},
-                  # #2124: asked after ``reply``, about its own words: a statement of fact can draw "I noted that".
-                  'reply_commits': {'type': 'boolean'},
                   'acknowledgement': {'type': 'string'},
                   # No minLength/maxLength: not every structured-output transport accepts them.
                   # As with choose_many's uniqueness, enforce the bound after parsing.
@@ -1029,9 +1027,9 @@ def plan_schema(workers, ask_location=False, preview=False, skills=()):
                   'owner_situation': {'type': 'boolean'},
                   'technical_work': {'type': 'boolean'}},
               'required': ['worker', 'model', 'effort', 'brief', 'reason', 'account_change', 'owner_situation',
-                           'technical_work', 'needs_doing', 'reply', 'reply_commits', 'recall_query', 'acknowledgement']},
-              # #2124: strict transports always send both; a plan without them still delegates (``validate``).
-              optional=('recall_query', 'acknowledgement', 'needs_doing', 'reply_commits'))
+                           'technical_work', 'needs_doing', 'reply', 'recall_query', 'acknowledgement']},
+              # #2124: strict transports always send ``needs_doing``; a plan without it still delegates (``validate``).
+              optional=('recall_query', 'acknowledgement', 'needs_doing'))
     if skills:
         # #1503: strict structured outputs require every property listed, with [] for no choice.
         brief = schema['properties']['brief']
@@ -1066,7 +1064,6 @@ def plan_shape(data):
             and isinstance(data.get('owner_situation', False), bool)
             and isinstance(data.get('technical_work', False), bool)
             and isinstance(data.get('needs_doing', False), bool)
-            and isinstance(data.get('reply_commits', False), bool)
             and isinstance(data.get('reply'), str)
             and isinstance(data.get('effort', ''), str)
             and isinstance(data.get('ask_location', ''), str) and isinstance(data.get('location_button', ''), str)
@@ -1117,7 +1114,7 @@ class Attempt:
     __slots__ = ('number', 'worker', 'model', 'notes', 'lens', 'skills', 'sections', 'reason', 'planned',
                  'fallback', 'digest', 'signature', 'account_change', 'owner_situation', 'technical_work',
                  'lifted_from', 'ask_location', 'location_button', 'effort', 'unlisted_model', 'steer', 'context_digest',
-                 'preview', 'shown_preview', 'corrections', 'told', 'reply', 'needs_doing', 'reply_commits', 'acknowledgement', 'recall_query', 'plan_reading')
+                 'preview', 'shown_preview', 'corrections', 'told', 'reply', 'needs_doing', 'acknowledgement', 'recall_query', 'plan_reading')
 
     def __init__(self, number, worker, *, model='', notes='', reason='', planned=False, fallback='', effort='', lens='',
                  recall_query='', skills=()):
@@ -1145,9 +1142,8 @@ class Attempt:
         self.owner_situation = False
         #: #1380: the plan judged the message needs multi-step technical work (docs, code, connection setup).
         self.technical_work = False
-        #: #2124: the plan judged that serving the message takes more than words, and that the reply it
-        #: wrote says something was or will be done; either keeps the reply from being sent.
-        self.needs_doing = self.reply_commits = False
+        #: #2124: the plan judged that serving the message takes more than words, so its reply is not sent.
+        self.needs_doing = False
         #: #1293: the question (and button label) the plan asks the owner for a current position, or "".
         self.ask_location, self.location_button = '', ''
         #: #308 S1: a continuation for owner steers; never re-delegated.
@@ -1816,12 +1812,11 @@ class Orchestration:
                           recall_query=(self._redact(data['recall_query'])[:500].strip()
                                         if isinstance(data.get('recall_query'), str) else ''))
         attempt.plan_reading = self._redact(data['brief'].get('needs', '')).strip()[:MAX_PLAN_READING_CHARS]
-        # #2124: the plan can do nothing, so it answers neither a request that needs something done nor
-        # with words that say something was or will be done.  An answer that left either out sends no reply.
+        # #2124: the plan can do nothing, so it never answers a request that needs something done; a plan that
+        # left the question out sends no reply either.
         attempt.needs_doing = data.get('needs_doing') is True
-        attempt.reply_commits = data.get('reply_commits') is True
         attempt.reply = (self._redact(data['reply']).strip()[:REPLY_CHARS]
-                         if number == 1 and data.get('needs_doing') is False and data.get('reply_commits') is False
+                         if number == 1 and data.get('needs_doing') is False
                          and not data.get('ask_location', '').strip()
                          and not plan_preview(data.get('preview')) else '')
         acknowledgement = data.get('acknowledgement')
@@ -1949,7 +1944,6 @@ class Orchestration:
                               'owner_situation': getattr(attempt, 'owner_situation', False),
                               'technical_work': getattr(attempt, 'technical_work', False),
                               'needs_doing': getattr(attempt, 'needs_doing', False),
-                              'reply_commits': getattr(attempt, 'reply_commits', False),
                               'lifted_from': getattr(attempt, 'lifted_from', None),
                               # #1495: the model name the plan gave that the worker does not list.
                               **({'unlisted_model': attempt.unlisted_model} if getattr(attempt, 'unlisted_model', '') else {}),

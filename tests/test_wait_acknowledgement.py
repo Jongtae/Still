@@ -93,7 +93,7 @@ class AcknowledgementInThePlan(unittest.TestCase):
 
     def test_a_direct_reply_has_no_line_and_a_replan_writes_none(self):
         orchestration, _asked = self.orchestration(
-            [{**plan('a', ''), 'reply': '네, 내일은 맑아요.', 'needs_doing': False, 'reply_commits': False, 'acknowledgement': '찾아볼게요'}])
+            [{**plan('a', ''), 'reply': '네, 내일은 맑아요.', 'needs_doing': False, 'acknowledgement': '찾아볼게요'}])
         attempt = orchestration.first()
         self.assertEqual(attempt.acknowledgement, '', 'the reply is the answer; there is nothing to wait for')
         orchestration, _asked = self.orchestration([plan('a', '')])
