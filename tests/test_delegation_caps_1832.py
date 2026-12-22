@@ -218,9 +218,9 @@ def test_a_breach_on_one_source_is_latched_even_while_another_source_is_unknown(
     assert gate(c, run) is None
     assert [trip['cap'] for trip in trips(c)] == [owner_roots.LOSS_CAP_CUMULATIVE]
     # Unknown alone (no breach among the known sources) is still refused, as unknown.
-    assert owner_roots.reached_caps({'cumulative_loss_limit': 100}, {
+    assert owner_roots.loss_cap_state({'cumulative_loss_limit': 100}, {
         'one': {'cumulative': {'unknown': False, 'loss': ll.Decimal(10)}},
-        'two': {'cumulative': {'unknown': True, 'loss': None}}}) == [(owner_roots.LOSS_UNKNOWN, None, 100)]
+        'two': {'cumulative': {'unknown': True, 'loss': None}}})[0] == [(owner_roots.LOSS_UNKNOWN, None, 100)]
 
 
 def test_both_reached_caps_are_latched_so_the_cumulative_stop_outlives_the_day(case):
@@ -528,7 +528,7 @@ def test_a_latch_being_written_stays_visible_to_a_concurrent_dispatch(case, monk
     def concurrent_dispatch_meanwhile(db, *args, **kwargs):
         # Another lane's gate looks while this latch is being written (not yet committed).
         with c.store.db() as other:
-            seen.append(c.service.payment_authority._pending_latch(other, root, [args[3]]))
+            seen.append((c.service.payment_authority._pending_latches(other, root, [args[3]]) or [None])[0])
         return record(db, *args, **kwargs)
     monkeypatch.setattr(owner_roots, 'record_trip', concurrent_dispatch_meanwhile)
     assert gate(c, run) is None

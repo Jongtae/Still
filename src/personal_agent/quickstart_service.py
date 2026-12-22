@@ -5467,7 +5467,6 @@ class AgentService:
             def login_required(self,url,explicit=False,*,window_url=None):return service._request_browser_login(job,url,explicit,window_url=window_url)
             # #636: the provider the owner's own login window recorded for this site, while Still holds its session.
             def provider_sign_in(self,url):return service.browser_signin_provider(url)
-            def provider_sign_in_enabled(self,url):return service.browser_provider_signin_enabled(url)
             def provider_signin_settings(self):return service.provider_signin_settings()
             # #636 (Codex P2 on #637): a confirmed re-sign-in settles this Work's own login request for that site.
             # #636 (Codex P1 on #637): the hosts whose pages no AI step may press or type on.
@@ -6266,9 +6265,6 @@ class AgentService:
 
     def _connector_turn_accounted(self, job_id, engine, meta, *, allow_effects=False):
         return self.connector_authority._connector_turn_accounted(job_id, engine, meta, allow_effects=allow_effects)
-
-    def record_connector_overlap(self, db, job_id, tool, detail):
-        return self.connector_authority.record_connector_overlap(db, job_id, tool, detail)
 
     def record_connector_calls(self, job_id, calls, engine=None):
         return self.connector_authority.record_connector_calls(job_id, calls, engine)

@@ -129,7 +129,7 @@ class GmailConnectorTests(unittest.TestCase):
         self.assertEqual(query["include_granted_scopes"], ["false"])
         self.assertNotIn("code_verifier", query)
         self.assertNotIn("owner-a", str(offer))
-        self.assertNotIn("token", str(self.gmail.portable_status("owner-a")).lower())
+        self.assertNotIn("token", str(self.gmail.status("owner-a")).lower())
         self.assertEqual(self.gmail.status("owner-b")["state"], "disconnected")
 
     def test_callback_uses_exact_pkce_exchange_and_separate_gmail_authority(self):
@@ -186,7 +186,7 @@ class GmailConnectorTests(unittest.TestCase):
         with self.assertRaises(GmailError):
             self.gmail.complete_oauth("owner-a", {"state": "replay", "code": "again"}, lambda _: {})
         self.assertNotIn("access-secret", str(self.gmail.status("owner-a")))
-        self.assertNotIn("refresh-secret", str(self.gmail.portable_status("owner-a")))
+        self.assertNotIn("refresh-secret", str(self.gmail.status("owner-a")))
         self.assertNotIn(request["code_verifier"], str(self.gmail.status("owner-a")))
 
         other_temp = tempfile.TemporaryDirectory()
@@ -464,9 +464,8 @@ class GmailConnectorTests(unittest.TestCase):
             message.source["connection_revision"],
             self.gmail.status("owner-a")["connection_revision"],
         )
-        self.assertEqual(message.as_evidence(), {"source": message.source, "body_included": False})
         self.assertNotIn("private mail body", repr(message))
-        self.assertNotIn("private mail body", str(self.gmail.portable_status("owner-a")))
+        self.assertNotIn("private mail body", str(self.gmail.status("owner-a")))
         self.assertEqual(self.calls[-1][0:3], ("GET", MESSAGES_ENDPOINT + "/m_1", {"format": "full"}))
         self.assertNotIn("private mail body", str(self.raw_store.config("connector_contract_state")))
 
@@ -1958,24 +1957,11 @@ class GmailConnectorTests(unittest.TestCase):
         })
         self.assertEqual(self.read().body, "café")
 
-    def test_search_result_exposes_symmetric_redacted_evidence(self):
-        self.connect()
-        self.responses.append({"messages": [{"id": "m_1"}]})
-        self.responses.append(self.metadata())
-        result = self.gmail.search("owner-a", "receipt")[0]
-        evidence = result.as_evidence()
-        self.assertEqual(evidence["metadata_included"], False)
-        self.assertEqual(evidence["source"], result.source)
-        for private in ("Booking receipt", "vendor@example.test", "Mon, 1 Sep 2026"):
-            self.assertNotIn(private, str(evidence))
-        self.assertIn("Booking receipt", str(result.as_dict()))
-
     def test_adapter_surface_raises_only_gmail_errors(self):
         for owner in ("", "   ", None, 0, "x" * 201):
             with self.subTest(owner=repr(owner)):
                 for call in (
                     self.gmail.status,
-                    self.gmail.portable_status,
                     self.gmail.connection_required,
                 ):
                     with self.assertRaises(GmailError) as invalid:
@@ -2140,7 +2126,7 @@ class GmailConnectorTests(unittest.TestCase):
         self.assertEqual(restarted.search("owner-a", "receipt"), ())
         self.assertEqual(restarted_calls[0][0], "GET")
         self.assertEqual(restarted_store.secret(self.secret_key("gmail_oauth_tokens"))["access_token"], "access-secret")
-        self.assertNotIn("access-secret", str(restarted.portable_status("owner-a")))
+        self.assertNotIn("access-secret", str(restarted.status("owner-a")))
 
     def test_wrong_owner_cannot_use_restarted_token_and_no_mutation_surface_exists(self):
         self.connect()

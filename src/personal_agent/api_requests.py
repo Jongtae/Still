@@ -648,7 +648,7 @@ def encrypted_secret_values(store, *, fresh=False):
             raise CredentialError() from None
         values = list(credentials.values(records, cipher))
         complete = True
-        # Preserve state_values' best-effort handling, but never memoize a
+        # Best effort per state (an unreadable one is skipped), but never memoize a
         # partial result: an unreadable state must be retried next pass.
         for token in states.values():
             try:

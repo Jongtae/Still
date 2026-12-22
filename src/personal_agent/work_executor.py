@@ -1090,7 +1090,6 @@ class WorkExecutor:
             with service.store.db() as db:
                 db.execute('BEGIN IMMEDIATE')
                 if not self._read_checkpoint_can_settle(run, db=db):return
-                if status=='succeeded':service.record_connector_overlap(db,job['id'],tool,detail)
                 db.execute('INSERT INTO tool_events(job_id,tool,status,detail,created) VALUES (?,?,?,?,?)',(job['id'],tool,status,detail,time.time()))
                 if tool!='model':service.store.put('tool_run',{'job_id':job['id'],'tool':tool,'status':status,'detail':detail,'time':time.time()},db=db)
         original_record=record

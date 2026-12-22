@@ -27,8 +27,6 @@ from .lookup_privacy import (
     backfill_work_sources,
     base_label,
     carries_held_value,
-    COMPARISON_CUT_MEMORY,
-    COMPARISON_CUT_TEXT,
     DELEGATED_PREFIX,
     ENGINE_UNMEDIATED,
     EXPLICIT_SEARCH_PREFIX,
@@ -3207,14 +3205,13 @@ class Capabilities:
    take=getattr(self.browser_approvals,'self_set_browser_take',None)
    saved=take() if callable(take) else None
    if saved is not None:
-    saved.budget=self.budget;saved.approvals=self.browser_approvals;saved.judgments=self.judgments
+    saved.budget=self.budget;saved.approvals=self.browser_approvals
     saved.mutation_refusal=self._browser_mutation_refusal;saved.rehearsal=self._line_rehearsal
     saved.page_load_refusal=self._browser_page_load_refusal
     self._browser_session=saved
     return saved
-   # #174: the Work's judgments, asked only whether a mutate press the payment floor missed could charge.
    self._browser_session=BrowserSession(self.browser,work_id=self.job_id,budget=self.budget,
-                                        approvals=self.browser_approvals,judgments=self.judgments,
+                                        approvals=self.browser_approvals,
                                         mutation_refusal=self._browser_mutation_refusal,
                                         page_load_refusal=self._browser_page_load_refusal,
                                         rehearsal=self._line_rehearsal)

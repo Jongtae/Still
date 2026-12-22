@@ -530,7 +530,6 @@ console.log(JSON.stringify(out));
     def test_the_keys_and_actions_the_phone_offers_are_the_ones_the_worker_knows(self):
         self.assertEqual(set(remote_login.KEYS), set(browser_worker.REMOTE_KEYS))
         self.assertEqual(set(remote_login.NAV_ACTIONS), set(browser_worker.REMOTE_NAV_ACTIONS))
-        self.assertEqual(set(remote_login.INPUT_KINDS), set(bs.REMOTE_INPUT_KINDS))
 
 
 class PhoneWindowFitsThePage(unittest.TestCase):

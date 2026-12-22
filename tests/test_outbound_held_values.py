@@ -212,8 +212,7 @@ class ComparisonCut(unittest.TestCase):
             self.assertIn({'kind': 'memory_rows', 'limit': agent_runtime.HELD_MEMORY_MAX}, cuts())
 
     def test_the_view_says_where_the_comparison_was_cut_off_even_without_a_match(self):
-        self.assertEqual(information_use.COMPARISON_CUTS[:2],
-                         (agent_runtime.COMPARISON_CUT_MEMORY, agent_runtime.COMPARISON_CUT_TEXT))
+        self.assertEqual(information_use.COMPARISON_CUTS[:2], ('memory_rows', 'text_chars'))
         with tempfile.TemporaryDirectory() as folder:
             store = QuickStore(Path(folder) / 'state')
             job = store.enqueue('찾아줘', 'cut')

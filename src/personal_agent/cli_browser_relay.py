@@ -63,10 +63,6 @@ RELAY_UNAVAILABLE_TEXT = ('Still 브라우저 연결을 사용할 수 없어 이
                           '작업이 끝났거나 Still이 다시 시작됐을 수 있습니다.')
 
 
-class RelayError(ValueError):
-    """A relay-level refusal; carries no request content."""
-
-
 def _error_payload(exc):
     """The typed shape of one failure, as the bridge maps it back (``relay_exception``).
 

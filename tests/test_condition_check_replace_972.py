@@ -244,7 +244,7 @@ def test_sweep_retires_only_replaced_state_it_can_read(case, locked):
     old_digest = json.loads(row['check_spec'])['digest']
     credentials = ApiCredentials(c.store)
     saved = json.dumps({'token': SECRET})
-    assert credentials.write_check_state(row['id'], old_digest, saved)
+    assert credentials.store_sealed(credentials.seal_check_state(row['id'], old_digest, saved))
     before = c.store.secret_items(CHECK_STATE_PREFIX)
     assert proof_in(c, work)['check_proof']
     applied = edit(c, row, work)

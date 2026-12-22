@@ -593,21 +593,6 @@ def test_browser_real_lock_never_has_two_holders(tmp_path):
     browser._release()
 
 
-def test_observed_same_connector_overlap_records_ids_not_arguments(lane):
-    service, store, _ = lane
-    first, second = [enqueue(store, str(i), chat=i) for i in range(2)]
-    service.dispatch_work()
-    detail = {'evidence': {'kind':'owner-mcp', 'identity':'fixture'}, 'arguments':{'private':'not in overlap'}}
-    with store.db() as db:
-        db.execute("INSERT INTO tool_events(job_id,tool,status,detail,created) VALUES (?,?,?,?,?)",
-                   (first, 'connector_read', 'succeeded', json.dumps(detail), 1000))
-        service.record_connector_overlap(db, second, 'connector_read', detail)
-        service.record_connector_overlap(db, second, 'connector_read', detail)
-        receipts = db.execute("SELECT detail FROM tool_events WHERE tool='connector_overlap'").fetchall()
-    assert len(receipts) == 1
-    assert json.loads(receipts[0][0]) == {'other_work_id':first, 'kind':'connection', 'identity':'owner-mcp:fixture'}
-
-
 def test_approval_settlement_finishes_before_same_conversation_effect():
     case = effects.EffectBoundary('runTest')
     case.setUp()

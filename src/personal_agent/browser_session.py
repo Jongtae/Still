@@ -77,7 +77,7 @@ from pathlib import Path
 from urllib.parse import parse_qsl, urlsplit, urlunsplit, unquote_plus
 from zoneinfo import available_timezones
 
-from .agent_runtime import BROWSER_ACTIONS, ToolError, WorkBudget, effect_fence_error
+from .agent_runtime import ToolError, WorkBudget, effect_fence_error
 from .bounded_execution import SECRET_PATTERN
 from .browser_jar import (JAR_NAME, SERVICE as JAR_SERVICE, CookieJar, JarError, latest_token_expiry, platform_key,
                           site_marks, store_account, unexpired)
@@ -91,9 +91,6 @@ EFFECTS = ('read', 'navigate', 'mutate', 'payment')
 GUARDED_AUTOCOMPLETE = frozenset(SECRET_TOKENS)   # one set, shared with the worker's submitted-state digest
 #: Fields where typing (and any button of the enclosing form) needs approval.
 PAYMENT_AUTOCOMPLETE = frozenset(PAYMENT_TOKENS)   # one set, shared with the worker's page-lifetime guard
-#: Actions the loop never memoises or deduplicates: the page is state.
-STATEFUL_ACTIONS = BROWSER_ACTIONS
-
 TEXT_LIMIT = 6000
 ELEMENT_LIMIT = 80
 #: #925: the most elements one snapshot numbers (the worker reads up to 300).  The page
@@ -426,11 +423,6 @@ DIALOG_OUTCOMES = {
     'owner': '이 기기에서 주인이 답했습니다',
 }
 DIALOG_TEXT_LIMIT = 200
-
-
-def _declared(effect):
-    """A step's declared effect as it crosses to the worker (#174); anything else is None (confirms nothing)."""
-    return effect if effect in EFFECTS else None
 
 
 def page_shows_payment(snapshot):
@@ -1072,12 +1064,10 @@ class BrowserSession:
     step counter, only once it is handed to the browser - a step refused for an
     approval, a busy browser, a missing target or a blocked address spends none;
     without one the session keeps its own default ``WorkBudget``);
-    ``approvals`` has ``consume(binding)`` and ``request(binding, text)``;
-    ``judgments`` is the Work's ``ConversationJudgments`` (or None); #619
-    removed the per-press payment judgment, so no browser step asks it.
+    ``approvals`` has ``consume(binding)`` and ``request(binding, text)``.
     """
 
-    def __init__(self, driver_factory, *, work_id, budget=None, approvals=None, judgments=None,
+    def __init__(self, driver_factory, *, work_id, budget=None, approvals=None,
                  action_seconds=ACTION_TIMEOUT_SECONDS, allowed_origins_for_tests=(), mutation_refusal=None,
                  rehearsal=None, page_load_refusal=None):
         self._factory = driver_factory
@@ -1122,7 +1112,6 @@ class BrowserSession:
         self._outside = None
         self._requested_origin = None
         self._auth_seen = 0   # the driver's authorization-request count already looked at
-        self.judgments = judgments
 
     # -- plumbing --
     def _driver(self):
@@ -1289,9 +1278,8 @@ class BrowserSession:
             return None
         self._check()
         self._self_set_submit = None
-        # #1849 review: resumed for the reason it was held (a self-set run, or a loss cap only), not for whatever holds
-        # now; a hold recorded before the reason was kept is judged as a self-set one only in a self-set run.
-        caps_only = pending[3] if len(pending) > 3 else not self._self_set_run()
+        # #1849 review: resumed for the reason it was held (a self-set run, or a loss cap only), not for whatever holds now.
+        caps_only = pending[3]
         answer = self._cancelled_submit(pending[0], pending[1], resuming=True, caps_only=caps_only)
         self._settle()
         return self._with_dialogs(observe_step(self._page_state(), answer, True), answer)
@@ -1749,11 +1737,7 @@ class BrowserSession:
         if not callable(offer):
             return None
         try:
-            try:
-                text = offer(url, explicit=True, window_url=window_url) if explicit else offer(url, window_url=window_url)
-            except TypeError:
-                # #340: older approvals surfaces must still receive the offer.
-                text = offer(url, explicit=True) if explicit else offer(url)
+            text = offer(url, explicit=True, window_url=window_url) if explicit else offer(url, window_url=window_url)
         except Exception:
             return None
         return text if isinstance(text, str) and text else None
@@ -2295,7 +2279,7 @@ class BrowserSession:
         submit_scope = self._autonomous_submit_scope()
         try:
             answer = self._input(lambda timeout: self._driver().click(element['index'], timeout, approved=approved,
-                                                                      confirm_ok=confirm_ok, effect=effect, **submit_scope),
+                                                                      confirm_ok=confirm_ok, **submit_scope),
                                  summary, write_ticket=write_ticket, form=form)
         except ToolError as exc:
             if write_ticket:self.approvals.self_set_write_finished(write_ticket,observed=False,held=bool(getattr(self,'_self_set_submit',None)))
@@ -2484,7 +2468,7 @@ class BrowserSession:
         submit_scope = self._autonomous_submit_scope()
         try:
             answer = self._input(lambda timeout: self._driver().type(element['index'], text, timeout, approved=approved,
-                                                                     confirm_ok=confirm_ok, effect=effect, **submit_scope),
+                                                                     confirm_ok=confirm_ok, **submit_scope),
                                  description, write_ticket=write_ticket, form=form)
         except ToolError as exc:
             if write_ticket:self.approvals.self_set_write_finished(write_ticket,observed=False,held=bool(getattr(self,'_self_set_submit',None)))
@@ -3057,10 +3041,6 @@ class WebKitWorkerDriver:
         with self._lock:
             self._start()
 
-    @property
-    def restarts(self):
-        return max(0, self.starts - 1)
-
     # -- process ---------------------------------------------------------------
     def _start(self):
         self.presentation = self.presentation_observed = None
@@ -3425,7 +3405,7 @@ class WebKitWorkerDriver:
             raise ToolError(TARGET_TEXT, 'target_unavailable')   # never an element nobody classified
         return {'index': index, 'expect': expect, 'tokens': sorted(PAYMENT_AUTOCOMPLETE)}
 
-    def click(self, index, timeout, approved=False, confirm_ok=False, effect=None, *, payment_submit_scope=None):
+    def click(self, index, timeout, approved=False, confirm_ok=False, *, payment_submit_scope=None):
         """``approved``: the session consumed an owner approval for this step.
 
         Only then does the worker let a submit of the target's payment form
@@ -3434,21 +3414,19 @@ class WebKitWorkerDriver:
         Returns ``{'navigated': bool}``: whether the click started a main-frame
         navigation (a same-view new-window load included) that the worker
         waited for (#736).  No URL crosses here; the next snapshot is mediated.
-        ``effect`` is the step's own declared effect: a page's confirmation is
-        accepted only under one that changes state (#174).
         """
         # #937 review: a page's confirmation counts as approved only when the approval was for
         # this press; ``confirm_ok`` is False on a page that shows a payment field.
         message = self._request('click', timeout, approved=approved is True, dialog_approved=approved is True,
-                                confirm_ok=confirm_ok is True, effect=_declared(effect),
+                                confirm_ok=confirm_ok is True,
                                 payment_submit_scope=payment_submit_scope, **self._target(index))
         return {'navigated': bool(message.get('navigated')), 'dialogs': step_dialogs(message),
                 **({'app_link': True} if message.get('app_link') is True else {}), **step_posted(message)}
 
-    def type(self, index, text, timeout, approved=False, confirm_ok=False, effect=None, *, payment_submit_scope=None):
+    def type(self, index, text, timeout, approved=False, confirm_ok=False, *, payment_submit_scope=None):
         # #937 review: an approval to type into a field never confirms a payment question.
         message = self._request('type', timeout, text=text, approved=approved is True, dialog_approved=False,
-                                confirm_ok=confirm_ok is True, effect=_declared(effect),
+                                confirm_ok=confirm_ok is True,
                                 payment_submit_scope=payment_submit_scope, **self._target(index))
         return {'dialogs': step_dialogs(message),
                 **({'app_link': True} if message.get('app_link') is True else {}), **step_posted(message)}
@@ -3589,9 +3567,6 @@ class WebKitWorkerDriver:
         message = self._request('cookies_export', ACTION_TIMEOUT_SECONDS)
         sites = message.get('sites') if isinstance(message.get('sites'), dict) else {}
         return sites, [host for host in message.get('hosts') or [] if isinstance(host, str)]
-
-    def cookies_import(self, rows):
-        return self._request('cookies_import', ACTION_TIMEOUT_SECONDS, cookies=list(rows or [])).get('imported', 0)
 
     def cookies_delete(self, site):
         return self._request('cookies_delete', ACTION_TIMEOUT_SECONDS, site=site).get('deleted', 0)
@@ -4320,11 +4295,6 @@ class BrowserProfile:
         False when that was not observed (a crashed worker, a driver that cannot count)."""
         record = self._login_windows.get(window) if window else None
         return bool(record and record.get('navigated'))
-
-    def login_window_providers(self, window):
-        """#636: the hosts the owner's own login ``window`` sent an OAuth 2.0 authorization request to,
-        in the order seen, once it closed; () when none was observed or the window is unknown."""
-        return self.login_window_authorizations(window)[0]
 
     def login_window_authorizations(self, window):
         """#636 (Codex P1 on #637): ``(hosts, complete)`` of the owner's login ``window`` once it closed:

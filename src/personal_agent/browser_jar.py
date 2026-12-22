@@ -386,13 +386,6 @@ class CookieJar:
             return self._sorted(index)
 
     # -- the worker side ---------------------------------------------------------
-    def cookies(self):
-        """Every unexpired cookie row.  Empty when unreadable (use ``import_rows`` to see why)."""
-        try:
-            return self.import_rows()[1]
-        except JarError:
-            return []
-
     def import_rows(self):
         """``(sites, rows)`` for a new worker: every stored site name and its unexpired rows.
 
@@ -422,31 +415,22 @@ class CookieJar:
         return [row for row in entry.get('cookies') or [] if isinstance(row, dict)
                 and not (isinstance(row.get('expires'), (int, float)) and row['expires'] <= now)]
 
-    def save_export(self, grouped, hosts=(), imported=None):
+    def save_export(self, grouped, hosts=(), imported=()):
         """Merge a worker export ``{site: [cookie rows]}`` into the jar.
 
         ``imported`` is the set of sites the worker was given at start.  A
         site in the export replaces its stored rows; an imported site missing
         from the export (signed out, expired, deleted in the worker) is
         dropped; a stored site that was never imported (the import failed for
-        it, or another process added it meanwhile) is kept untouched.  With
-        ``imported=None`` the export is the whole jar (every stored site
-        counts as imported) and an unreadable old jar is replaced.  With a set
-        an unreadable old jar raises ``JarError`` and nothing is written.
+        it, or another process added it meanwhile) is kept untouched.  An
+        unreadable old jar raises ``JarError`` and nothing is written.
 
         A site's ``last_used`` becomes now when this worker opened a page of
         it (``hosts``) or it is new; otherwise it is kept.
         """
         with self._lock:
-            if imported is None:
-                try:
-                    old = self._read()['sites']
-                except JarError:
-                    old = {}
-                imported = set(old)
-            else:
-                old = self._read()['sites']
-                imported = set(imported)
+            old = self._read()['sites']
+            imported = set(imported)
             now = self.clock()
             hosts = [str(host).lower() for host in hosts or ()]
             sites = {site: entry for site, entry in old.items() if site not in imported and isinstance(entry, dict)}

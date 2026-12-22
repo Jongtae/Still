@@ -87,8 +87,7 @@ CATEGORY_NAMES = {
 _NOT_TOOLS = frozenset({'model', 'subscription_engine', 'orchestrator'})
 #: #167: source labels of held values, including legacy call-time results.
 MATCH_SOURCES = frozenset({'memory', 'work_write'})
-#: #245: the bounds that can cut that comparison off, in the order the view says them
-#: (``agent_runtime.COMPARISON_CUT_MEMORY`` and ``COMPARISON_CUT_TEXT``).
+#: #245: the bounds that can cut that comparison off, in the order the view says them.
 COMPARISON_CUTS = ('memory_rows', 'text_chars', 'calls', 'outbound_unrecorded',
                    'work_writes_unavailable', 'memory_history_unavailable', 'texts', 'matches',
                    'comparison_time', 'comparison_failed', 'value_chars', 'held_values', 'legacy_match_withheld', 'legacy_display')

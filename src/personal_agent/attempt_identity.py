@@ -58,10 +58,6 @@ def normalize_tool(definition) -> dict:
     return normalized
 
 
-def tool_digest(definition) -> str:
-    return short_digest(canonical_json(normalize_tool(definition)))
-
-
 def offered_tools_identity(definitions, *, representation: str) -> dict:
     tools = [normalize_tool(definition) for definition in definitions]
     ordered = sorted(((tool, short_digest(canonical_json(tool))) for tool in tools),

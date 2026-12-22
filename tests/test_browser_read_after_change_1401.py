@@ -165,7 +165,7 @@ def test_a_leftover_self_set_submit_is_not_pressed_by_a_later_open():
     driver.url = ORIGIN + '/checkout-forwarded'
     driver.hold(1)
     driver.cancelled = None
-    sess._self_set_submit = (dict(driver.held), 'Send', time.time() + 600)
+    sess._self_set_submit = (dict(driver.held), 'Send', time.time() + 600, False)
     page = sess.open({'url': ORIGIN + '/checkout-forwarded', 'effect': 'read'})
     assert page['title'] == '빠른 결제', 'the open ran as a read'
     assert driver.posts == [] and not [entry for entry in driver.log if entry[0] == 'release']

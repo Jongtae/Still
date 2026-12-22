@@ -254,15 +254,6 @@ class GmailSearchResult:
             "source": self.source,
         }
 
-    def as_evidence(self) -> dict:
-        """Return portable source evidence without private header metadata.
-
-        ``as_dict`` carries subject/sender/date, which are private mail
-        metadata. Integration code that persists evidence must use this
-        method, mirroring :meth:`GmailMessage.as_evidence`.
-        """
-        return {"source": self.source, "metadata_included": False}
-
     def __repr__(self) -> str:
         return f"GmailSearchResult(message_id={self.message_id!r}, metadata=<redacted>)"
 
@@ -298,10 +289,6 @@ class GmailMessage:
             "body": self.body,
             "source": self.source,
         }
-
-    def as_evidence(self) -> dict:
-        """Return portable source evidence without private message content."""
-        return {"source": self.source, "body_included": False}
 
     def __repr__(self) -> str:
         return f"GmailMessage(message_id={self.message_id!r}, body=<redacted>)"
@@ -561,9 +548,6 @@ class GmailConnector:
             return self.registry.status(owner_id, GMAIL_CONNECTOR_ID).as_dict()
         except ConnectorContractError as exc:
             raise self._contract_error(exc) from None
-
-    def portable_status(self, owner_id: str) -> dict:
-        return self.status(owner_id)
 
     def connection_required(self, owner_id: str) -> dict:
         _owner_key(owner_id)

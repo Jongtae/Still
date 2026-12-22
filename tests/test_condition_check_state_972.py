@@ -80,7 +80,7 @@ def test_state_is_bound_to_the_check_digest(keyed):
     c = keyed
     row = prepared(c)
     credentials = ApiCredentials(c.store)
-    assert credentials.write_check_state(row['id'], 'other-check-code', json.dumps({'level': 1}))
+    assert credentials.store_sealed(credentials.seal_check_state(row['id'], 'other-check-code', json.dumps({'level': 1})))
     assert run(c).seen == '{}'
     assert credentials.read_check_state(row['id'], 'other-check-code') == json.dumps({'level': 1})
 
@@ -284,7 +284,8 @@ def test_a_saved_check_state_keeps_its_key_from_being_replaced(keyed):
     credentials = ApiCredentials(c.store)
     with pytest.raises(CredentialError):
         credentials._cipher(create=True)
-    assert not credentials.write_check_state(row['id'], 'other-check-code', json.dumps({'n': 1}))
+    with pytest.raises(CredentialError):
+        credentials.seal_check_state(row['id'], 'other-check-code', json.dumps({'n': 1}))
     assert c.store.api_slot_key.get() is None
     assert c.store.secret_items(CHECK_STATE_PREFIX) == before
 

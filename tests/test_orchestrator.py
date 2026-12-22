@@ -4645,7 +4645,7 @@ class SecretRedactionPlan(Harness):
     def test_early_and_final_plan_share_one_key_read_and_identical_redaction(self):
         from cryptography.fernet import Fernet
         from personal_agent import api_requests
-        from personal_agent.api_credentials import ApiCredentials, PREFIX
+        from personal_agent.api_credentials import ApiCredentials, PREFIX, STATE_PREFIX
         from personal_agent.browser_jar import MemoryKey
         key = mock.Mock(wraps=MemoryKey(Fernet.generate_key()))
         self.store.api_slot_key = key
@@ -4685,7 +4685,15 @@ class SecretRedactionPlan(Harness):
         def uncached(store):
             records = store.secret_items(PREFIX)
             credentials = ApiCredentials(store)
-            return credentials.values(records) + credentials.state_values() if records else ()
+            if not records:
+                return ()
+            states = []
+            for token in store.secret_items(STATE_PREFIX).values():
+                try:
+                    states.extend(credentials._state_strings(token))
+                except Exception:
+                    continue
+            return credentials.values(records) + tuple(states)
 
         with mock.patch.object(api_requests, 'encrypted_secret_values', uncached):
             baseline = run()

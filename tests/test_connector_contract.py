@@ -92,12 +92,10 @@ class ConnectorContractTests(unittest.TestCase):
         self.assertNotIn("owner-a", json.dumps(self.store.config(CONNECTOR_STATE_KEY, {})))
 
     def test_typed_states_health_and_redacted_required_results(self):
-        handle = self.pending.issue(
+        self.pending.issue(
             "owner-a", WORK_1, GMAIL.connector_id, GMAIL.required_scopes
         )
-        result = self.registry.required_result(
-            "owner-a", GMAIL.connector_id, resume_token=handle.token
-        )
+        result = self.registry.required_result("owner-a", GMAIL.connector_id)
         self.assertEqual(result.kind, ConnectorResultKind.CONNECTION_REQUIRED)
         self.assertEqual(result.as_dict()["recovery"], "connect")
         rendered = json.dumps(result.as_dict())

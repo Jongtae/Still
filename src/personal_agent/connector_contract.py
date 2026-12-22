@@ -227,25 +227,19 @@ class ConnectorResult:
     connector_id: str
     required_scopes: tuple[str, ...]
     recovery: RecoveryAction
-    resume_token: str | None = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.connector_id, str) or not _IDENTIFIER.fullmatch(self.connector_id):
             raise ValueError("connector_id must be a stable lowercase identifier")
         object.__setattr__(self, "required_scopes", _scopes(self.required_scopes))
-        if self.resume_token is not None and not PendingWorkRegistry.valid_token(self.resume_token):
-            raise ValueError("resume_token must be an opaque 256-bit token")
 
     def as_dict(self) -> dict:
-        value = {
+        return {
             "result": self.kind.value,
             "connector_id": self.connector_id,
             "required_scopes": list(self.required_scopes),
             "recovery": self.recovery.value,
         }
-        if self.resume_token is not None:
-            value["resume_token"] = self.resume_token
-        return value
 
 
 @dataclass(frozen=True)
@@ -561,7 +555,7 @@ class ConnectorRegistry:
             raise ConnectorContractError("scope_mismatch")
         return status
 
-    def required_result(self, owner_id: str, connector_id: str, *, resume_token: str | None = None) -> ConnectorResult:
+    def required_result(self, owner_id: str, connector_id: str) -> ConnectorResult:
         status = self.status(owner_id, connector_id)
         if status.state is ConnectorState.CONNECTED:
             raise ConnectorContractError("already_connected")
@@ -580,7 +574,6 @@ class ConnectorRegistry:
             connector_id,
             status.required_scopes,
             recovery[status.state],
-            resume_token,
         )
 
 

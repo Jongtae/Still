@@ -863,7 +863,9 @@ class CalendarReadHandoffTests(unittest.TestCase):
         row = store.job(job)
         self.assertEqual(row['status'], 'awaiting_connection')
         self.assertNotIn('팀 회의', row['response'])
-        self.assertEqual(service.resume_index.parked_for(service.issuer_owner_id(row)), ('google-calendar',))
+        owner = service.issuer_owner_id(row)
+        self.assertEqual(tuple(dict.fromkeys(item['connector_id'] for item in service.resume_index.records(owner_id=owner))),
+                         ('google-calendar',))
         self.assertEqual(service.resume_index.record('google-calendar')['work_id'], job)
 
 

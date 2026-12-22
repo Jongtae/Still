@@ -181,7 +181,8 @@ class HandoffTestCase(unittest.TestCase):
                 # #173: the scripted worker's answer to a resumed mail request.
                 return self.reached(context, proposition)
             # (utterance, parked connector ids) is what the tests read.
-            asked.append((context.facts.get('owner_message'), self.handoff.parked_for(OWNER)))
+            parked = tuple(dict.fromkeys(row['connector_id'] for row in self.handoff.records(owner_id=OWNER)))
+            asked.append((context.facts.get('owner_message'), parked))
             return BinaryDecision(OUTCOME_DECIDED, context.facts.get('owner_message') in withdrawing,
                                  fixture_confidence())
 

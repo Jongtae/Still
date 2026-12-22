@@ -18,7 +18,7 @@ def answer(state, kind, message):
 
 class PageDialogRule(unittest.TestCase):
     def test_a_confirmation_during_a_step_declared_mutate_is_accepted(self):
-        state = worker({'approved': False, 'confirm_ok': True, 'effect': 'mutate', 'dialogs': []})
+        state = worker({'approved': False, 'confirm_ok': True, 'dialogs': []})
         self.assertIs(answer(state, 'confirm', '해당 상품을 삭제하시겠습니까?'), True)
         self.assertIsNone(answer(state, 'alert', '장바구니 상품이 삭제되었습니다'))
         self.assertEqual([row['outcome'] for row in state.dialog_step['dialogs']], ['accepted', 'shown'])
@@ -29,38 +29,36 @@ class PageDialogRule(unittest.TestCase):
         A non-payment question follows the pilot posture (no per-action approval); only a payment
         question, or any question on a page that shows a payment field, waits for an approved press.
         """
-        for effect in ('read', 'navigate', None, 'MUTATE', 'anything'):
-            for message in ('정말 탈퇴하시겠습니까?', '예약을 취소하시겠습니까?', 'Are you sure?'):
-                state = worker({'approved': False, 'confirm_ok': True, 'effect': effect, 'dialogs': []})
-                self.assertIs(answer(state, 'confirm', message), True, (effect, message))
-                self.assertEqual(state.dialog_step['dialogs'], [{'kind': 'confirm', 'message': message,
-                                                                 'outcome': 'accepted'}])
+        for message in ('정말 탈퇴하시겠습니까?', '예약을 취소하시겠습니까?', 'Are you sure?'):
+            state = worker({'approved': False, 'confirm_ok': True, 'dialogs': []})
+            self.assertIs(answer(state, 'confirm', message), True, message)
+            self.assertEqual(state.dialog_step['dialogs'], [{'kind': 'confirm', 'message': message,
+                                                             'outcome': 'accepted'}])
         self.assertNotIn('declined_effect', bs.DIALOG_OUTCOMES)
 
     def test_a_payment_question_is_still_declined_on_a_read_step(self):
         for message in ('결제하시겠습니까?', '주문하시겠습니까?', 'Confirm your order?', '₩12,000을 보낼까요?'):
-            state = worker({'approved': False, 'confirm_ok': True, 'effect': 'read', 'dialogs': []})
+            state = worker({'approved': False, 'confirm_ok': True, 'dialogs': []})
             self.assertIs(answer(state, 'confirm', message), False, message)
             self.assertEqual(state.dialog_step['dialogs'][0]['outcome'], 'declined_payment')
 
     def test_an_approved_payment_step_confirms_a_plain_question(self):
         """A step declared payment runs only with the owner's approval; its non-payment question is confirmed."""
-        state = worker({'approved': False, 'confirm_ok': True, 'effect': 'payment', 'dialogs': []})
+        state = worker({'approved': False, 'confirm_ok': True, 'dialogs': []})
         self.assertIs(answer(state, 'confirm', 'Are you sure?'), True)
         self.assertIs(answer(state, 'confirm', '결제하시겠습니까?'), False, 'a typing approval never confirms a payment')
 
     def test_a_payment_confirmation_needs_an_approved_step(self):
-        for effect in ('mutate', 'navigate', 'payment'):
-            for message in ('결제하시겠습니까?', '주문을 진행할까요?', 'Proceed to checkout?', '12,000원을 송금합니다. 계속할까요?'):
-                state = worker({'approved': False, 'confirm_ok': True, 'effect': effect, 'dialogs': []})
-                self.assertIs(answer(state, 'confirm', message), False, message)
-                self.assertEqual(state.dialog_step['dialogs'][0]['outcome'], 'declined_payment')
+        for message in ('결제하시겠습니까?', '주문을 진행할까요?', 'Proceed to checkout?', '12,000원을 송금합니다. 계속할까요?'):
+            state = worker({'approved': False, 'confirm_ok': True, 'dialogs': []})
+            self.assertIs(answer(state, 'confirm', message), False, message)
+            self.assertEqual(state.dialog_step['dialogs'][0]['outcome'], 'declined_payment')
         approved = worker({'approved': True, 'dialogs': []})
         self.assertIs(answer(approved, 'confirm', '결제하시겠습니까?'), True)
 
     def test_a_plain_question_on_a_payment_page_is_not_confirmed(self):
         """#937 review: "Are you sure?" after an unapproved press on a page with a card field."""
-        state = worker({'approved': False, 'confirm_ok': False, 'effect': 'mutate', 'dialogs': []})
+        state = worker({'approved': False, 'confirm_ok': False, 'dialogs': []})
         self.assertIs(answer(state, 'confirm', 'Are you sure?'), False)
         self.assertEqual(state.dialog_step['dialogs'][0]['outcome'], 'declined_payment')
 
@@ -101,17 +99,14 @@ class StepDialogsMediation(unittest.TestCase):
         from test_browser_session import ORIGIN, session, FakeDriver
         row = {'kind': 'confirm', 'message': '결제하시겠습니까?', 'outcome': 'declined_payment'}
         self.assertEqual(bs.step_dialogs({'dialogs': [row]}), [row])
-        seen = []
 
         class Asking(FakeDriver):
-            def click(inner, index, timeout, approved=False, confirm_ok=False, effect=None):
-                seen.append(effect)
+            def click(inner, index, timeout, approved=False, confirm_ok=False):
                 FakeDriver.click(inner, index, timeout, approved, confirm_ok)
                 return {'navigated': False, 'dialogs': bs.step_dialogs({'dialogs': [row]})}
         browser, _driver = session(Asking())
         browser.open({'url': ORIGIN + '/product', 'effect': 'read'})
         result = browser.click({'target': '내 계정', 'effect': 'navigate'})
-        self.assertEqual(seen, ['navigate'], 'the declared effect crosses to the worker')
         self.assertEqual(result['dialogs'], [{'kind': 'confirm', 'message': '결제하시겠습니까?',
                                               'answer': bs.DIALOG_OUTCOMES['declined_payment']}])
 
