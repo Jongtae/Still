@@ -136,3 +136,10 @@ def _join_service_threads(case, started):
         thread.join(SERVICE_THREAD_JOIN_SECONDS)
     case.assertEqual([thread.name for thread in started if thread.is_alive()], [],
                      'a service background thread outlived its test')
+
+
+@pytest.fixture(autouse=True)
+def _no_code_run_leftover_sweep(monkeypatch):
+    """#2138: a code run sweeps this user's day-old run folders from /tmp; a test never sweeps the machine's own."""
+    from personal_agent import code_run
+    monkeypatch.setitem(code_run._swept, 'at', float('inf'))
