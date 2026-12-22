@@ -1238,6 +1238,10 @@ def test_the_supervisor_leaves_no_process_behind_even_in_another_session(how):
 SLEEPER = "import os, sys, time; open(sys.argv[1], 'w').write(str(os.getpid())); time.sleep(600)"
 ESCAPES = {
     'the command itself exits at once': "subprocess.Popen(sleeper, start_new_session=True{env})",
+    # #2115: /bin/sleep stays the program it is. A framework build of Python on macOS replaces itself as it starts, and an
+    # orphan that does so after its parent ended loses the id of its starter, so that one can only be reported.
+    'the command exits at once and leaves a system program':
+        "open(sys.argv[1], 'w').write(str(subprocess.Popen(['/bin/sleep', '600'], start_new_session=True{env}).pid))",
     'double fork': "os.fork() or (os.fork() and os._exit(0)) or os.execve(sleeper[0], sleeper, env)",
     'double fork into a new session': "os.fork() or os.setsid() or (os.fork() and os._exit(0)) or os.execve(sleeper[0], sleeper, env)",
     'a parent that exits while the command goes on':
@@ -1274,7 +1278,7 @@ def put_away(tmp_path):
 
 
 @pytest.mark.parametrize('how,session,found', [
-    ('the command itself exits at once', False, True),             # by the id of its parent, which was seen
+    ('the command exits at once and leaves a system program', False, True),     # by the id of its parent, which was seen
     ('double fork', True, True),                                   # by the session this run has for itself
     ('double fork into a new session', True, not bounded_run.MAC),
     ('a parent that exits while the command goes on', True, not bounded_run.MAC)])
