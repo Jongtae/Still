@@ -36,3 +36,5 @@ What still went wrong after the change:
 - **Says nothing, 1.** The answer doubted a description that was plain, and said it could not confirm what stays as it is.
 
 This is evidence from a model with a scripted page (C6 class 6 at most). No live approval has been observed with this change.
+
+Later commits changed typing steps, held submits and one judgment's input. The request and the waiting-approval lines of all 24 `after` trials were rendered again on the final code with their recorded notes, and are identical, so the model runs were not repeated.

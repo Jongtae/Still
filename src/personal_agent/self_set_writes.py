@@ -427,7 +427,7 @@ def authorize(service, job, binding, connection, operation, target, names=(), *,
     digest = service._browser_step_keys(scoped)['digest']
     # #2125: a press or typing step's own preview already carries its address and target; a held submit's does not.
     shown = f'{target}\n{description}' if operation == 'browser_submit' else description
-    label = service._redact_known_secrets(shown if browser_press and description else
+    label = service._redact_known_secrets(shown if cap_press and description else
                                           f'{connection or "browser"} / {operation} / {target}' +
                                           ('\n' + description if description else ''))
     if note:

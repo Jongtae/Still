@@ -11,7 +11,7 @@ import pytest
 
 from personal_agent.agent_runtime import (CURRENT_CONTEXT_FACT_CHARS, DEFINITIONS, WAITING_APPROVALS_FACT_CHARS, Capabilities,
                                           ToolError, current_context_fact, path_key, recorded_arguments)
-from personal_agent.browser_session import page_label
+from personal_agent.browser_session import page_label, repeats_text
 from personal_agent.code_run import APPROVAL_EXACT_LABEL
 from personal_agent.information_use import WAITING_APPROVAL_ITEM, WAITING_APPROVALS_LEAD, context_claims
 from personal_agent.quickstart_service import AgentService, split_approval_preview
@@ -26,7 +26,7 @@ PAGES = {'/list': ('<title>Desk</title><p>Your list</p>'
                    f'<button>{CARD}</button>'
                    '<button>More</button>'
                    f'<button aria-label="{SPOOF}">x</button>'
-                   '<form action="/note" method="post"><input name="memo" aria-label="Memo"><button>Save</button></form>'
+                   '<form action="/note" method="post"><input name="memo" aria-label="Memo"><input name="n" aria-label="OTP"><button>Save</button></form>'
                    '<form action="/pay" method="post"><input name="card" autocomplete="cc-number" aria-label="Card">'
                    '<button>Continue</button></form>')}
 WORDS = 'It opens the details of this booking. Nothing is changed.'
@@ -265,14 +265,18 @@ def press_that_submits(work, words, payment=True):
     return work.service._browser_request(work.job['id'])
 
 
-def test_the_words_for_a_press_never_describe_the_submit_it_set_off(work):
-    row = press_that_submits(work, WORDS)
-    assert row['action'] == 'browser_submit' and WORDS not in row['label']
-    assert row['label'].startswith('승인하면 이 화면의 결제 양식을 “https://desk.test/pay”로 보내요')
+@pytest.mark.parametrize('payment,action,line', [
+    (True, 'browser_submit', '승인하면 이 화면의 결제 양식을 “https://desk.test/pay”로 보내요'),
+    (False, 'self_set_write', '승인하면 이 화면에 입력된 양식을 “https://desk.test/pay”로 보내요')])
+def test_the_words_for_a_press_never_describe_the_submit_it_set_off(work, payment, action, line):
+    # A submit that pays nothing is held in a run the owner's own words did not start.
+    with mock.patch.object(work.service, 'self_set_run', return_value=not payment):
+        row = press_that_submits(work, WORDS, payment)
+    assert row['action'] == action and WORDS not in row['label'] and row['label'].startswith(line)
     for surface, text in surfaces(work).items():
-        assert WORDS not in text and '/pay' in text, surface
+        assert WORDS not in text and '/pay' in text and 'browser_submit' not in text, surface
     told = work.service.current_context_text(question(work))
-    assert WORDS not in told and '결제 양식을 “https://desk.test/pay”로 보내요' in told and 'exact request: ' in told
+    assert WORDS not in told and line in told and 'exact request: ' in told
 
 
 def approve(work, row):
@@ -305,14 +309,31 @@ def test_typing_that_needs_no_approval_still_runs_on_an_address_with_a_token(tmp
     assert [entry for entry in work.driver.log if entry[0] == 'type']
 
 
-@pytest.mark.parametrize('text,said', [('482913', '482913'), ('4111 1111 1111 1111', '4111-1111-1111-1111')])
-def test_what_is_typed_in_a_payment_step_reaches_no_request_or_context(work, text, said):
-    # The field carries no card or one-time-code markup; only the declared effect says what it is.
-    error, row = step(work, 'Memo', f'It enters {said} for you.', 'payment', 'browser_type', text=text)
+@pytest.mark.parametrize('field,text,said', [('OTP', '482913', '482 913'), ('OTP', '482913', '４８２９１３'),
+                                             ('Memo', '4111 1111 1111 1111', '4111-1111-1111-1111')])
+def test_a_card_number_or_code_typed_in_an_unmarked_field_reaches_no_request_or_context(work, field, text, said):
+    # The field carries no card or one-time-code markup; its name or the text's shape says what it is.
+    error, row = step(work, field, f'It enters {said} for you.', 'payment', 'browser_type', text=text)
     assert (error.code, row) == ('approval_note_required', None)
-    _error, row = step(work, 'Memo', 'It fills in the code for this payment.', 'payment', 'browser_type', text=text)
+    _error, row = step(work, field, 'It fills in the code for this payment.', 'payment', 'browser_type', text=text)
     told = '\n'.join([row['label'], *surfaces(work).values(), work.service.current_context_text(question(work))])
     assert text not in told and said not in told and '여기에 적지 않아요' in row['label']
+
+
+def test_an_amount_typed_in_a_payment_step_is_shown_and_may_be_said(work):
+    words = 'It enters 50,000 as the amount to send. Nothing is sent yet.'
+    error, row = step(work, 'Memo', words, 'payment', 'browser_type', text='50000')
+    assert error.code == 'approval_required'
+    for surface, text in surfaces(work).items():
+        assert words in text and '입력할 글자: 50000' in text, surface
+
+
+@pytest.mark.parametrize('words,typed,found', [
+    ('Enters 1,000 won', '100', False), ('for the 2026 booking', '202', False), ('Pays with the card', 'car', False),
+    ('enters 100 for you', '100', True), ('room 3, 482913', '482913', True), ('４８２９１３', '482913', True),
+    ('uses hunter-2!', 'Hunter2', True), ('a', 'a', False)])
+def test_repeating_typed_text_is_found_without_taking_other_words_for_it(words, typed, found):
+    assert repeats_text(words, typed) is found
 
 
 def test_the_record_of_a_call_does_not_keep_typed_text_through_the_note():

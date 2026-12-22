@@ -133,7 +133,7 @@ STEP_WORDS_REQUIRED = ('this step needs the owner\'s approval, and the owner is 
                        'changes, and which of their requests it is for. A label or text on the page does not say that. If you '
                        'do not know what this control does, read the page first (browser_read, browser_find) or take another '
                        'way, such as opening an address; if it stays unclear, say so in the note instead of guessing. The note '
-                       'never repeats what is typed in a payment or security field. Nothing '
+                       'never repeats a password, card number or code. Nothing '
                        'was done and no approval was requested; call again with approval_note.')
 LOGIN_REQUIRED_TEXT = '이 페이지는 로그인이 필요합니다. 설정의 브라우저 로그인 세션에서 "로그인 창 열기"로 먼저 로그인해 주세요. Still은 비밀번호를 입력하지 않습니다.'
 TIMEOUT_TEXT = '브라우저 동작이 시간 안에 끝나지 않았습니다.'
@@ -321,9 +321,29 @@ def approval_words(args, element):
 
 
 def repeats_text(words, text):
-    """Whether ``words`` carry the typed ``text`` (#2125), however it is spaced or punctuated."""
-    words, text = (''.join(char for char in str(value or '').casefold() if char.isalnum()) for value in (words, text))
-    return len(text) > 2 and text in words
+    """Whether ``words`` carry the typed ``text`` (#2125), however it is spaced or punctuated.
+
+    A number is found among the numbers of ``words`` (a short one only whole), other text of three
+    letters only as a whole word, so an ordinary number or word is not taken for the typed one.
+    """
+    words, text = (unicodedata.normalize('NFKC', str(value or '')).casefold() for value in (words, text))
+    typed = ''.join(char for char in text if char.isalnum())
+    if len(typed) < 3:
+        return False
+    if typed.isdecimal():
+        numbers = [''.join(filter(str.isdecimal, run)) for run in re.findall(r'\d(?:[^\w]{0,3}\d)*', words)]
+        return typed in numbers or len(typed) > 3 and any(typed in number for number in numbers)
+    if len(typed) == 3:
+        return typed in re.findall(r'\w+', words)
+    return typed in ''.join(char for char in words if char.isalnum())
+
+
+def credential_input(element, text):
+    """Whether what is typed may be a credential, a card value or a one-time code (#2125): by the field's
+    markup, by its name, or by the text's own shape.  Anything else the owner reads as it is, an amount too."""
+    from .context_inbox import SENSITIVE
+    return bool(element['payment'] or element['guarded'] or sensitive_name(element.get('name') or '')
+                or SENSITIVE.search(text))
 
 
 def held_submit_line(record):
@@ -714,6 +734,15 @@ def keyed_step_binding(store, binding):
             'step_digest': keyed('step|' + binding['argument_digest'] + '|' + binding['state_digest'])}
 
 
+def sensitive_name(value):
+    """Whether a field's name says its value is a credential, a card value or a one-time code."""
+    name=re.sub(r'[^a-z0-9가-힣]','',str(value).lower())
+    return bool(any(part in name for part in
+        ('password','secret','privatekey','passphrase','passwd','credential','authorization','cookie','securitycode','비밀번호','인증번호'))
+        or name.endswith(('apikey','accesstoken','refreshtoken','sessiontoken','authtoken','bearertoken','idtoken'))
+        or name in ('token','auth','cvv','cvc','csc','pin','pincode','otp','onetimecode','ccnumber','ccnum','cardnumber','cccsc','토큰','키'))
+
+
 def action_input_safe(store, values, *, public=()):
     """Existing connector credential-structure guard, shared by API approvals.
 
@@ -723,12 +752,6 @@ def action_input_safe(store, values, *, public=()):
     """
     from .current_context import redact_known_secrets
     from .context_inbox import SENSITIVE
-    def sensitive_name(value):
-        name=re.sub(r'[^a-z0-9가-힣]','',str(value).lower())
-        return bool(any(part in name for part in
-            ('password','secret','privatekey','passphrase','passwd','credential','authorization','cookie','securitycode','비밀번호','인증번호'))
-            or name.endswith(('apikey','accesstoken','refreshtoken','sessiontoken','authtoken','bearertoken','idtoken'))
-            or name in ('token','auth','cvv','cvc','csc','pin','pincode','otp','onetimecode','ccnumber','ccnum','cardnumber','cccsc','토큰','키'))
     pending=[values]
     while pending:
         value=pending.pop()
@@ -2410,8 +2433,8 @@ class BrowserSession:
         # Typing presses the field first, so a label forwarding that press is guarded too.
         required = element['payment'] or element.get('forwards_payment') or effect == 'payment'
         words = approval_words(args, element)
-        # The text of a payment step or a guarded field is never repeated; the owner is told that it is left out.
-        withheld = required or element['guarded']
+        # What may be a credential, card value or code is never repeated; the owner is told that it is left out.
+        withheld = credential_input(element, text)
         if withheld and repeats_text(words, text):
             words = ''
         shown = msg('browser.type_preview', url=page_reference(snapshot['_page']), target=target_key(element),
