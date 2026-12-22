@@ -1239,9 +1239,10 @@ class TelegramSurface(ConversationSurface):
             text='' if edited else (message.get('text') or message.get('caption',''))
             # Keep the original text available for the task, but a mixed-origin
             # message cannot provide the owner's words for an authority decision.
+            # #2137: Telegram's ``quote`` (a reply quoting part of another message) is
+            # not mixed origin: it is never read, and ``text`` is only what the owner typed.
             quoted = (contains_quote_entities(message.get('entities'))
-                      or contains_quote_entities(message.get('caption_entities'))
-                      or isinstance(message.get('quote'), dict))
+                      or contains_quote_entities(message.get('caption_entities')))
             owner_typed = not (quoted or self.forwarding_origin(message))
             replied=message.get('reply_to_message') if isinstance(message.get('reply_to_message'),dict) else {}
             replied_to=replied.get('message_id') if isinstance(replied.get('message_id'),int) else None

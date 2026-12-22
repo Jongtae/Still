@@ -511,16 +511,49 @@ class ConfirmationTests(_TermsCase):
         for metadata in (
             {'entities': [{'type': 'blockquote', 'offset': 0, 'length': len(words)}]},
             {'entities': [{'type': 'expandable_blockquote', 'offset': 0, 'length': len(words)}]},
-            {'quote': {'text': words, 'position': 0}},
         ):
             with self.subTest(metadata=metadata):
                 self.script = [{'content': None, 'tool_calls': [call('confirm', 'entrusted_line',
                                 action='confirm_terms', line=line, terms_version='1')]},
                                {'content': 'I read the quotation.'}]
-                work = self.receive(words if 'entities' in metadata else 'Please summarize the quote.', **metadata)
+                work = self.receive(words, **metadata)
                 self.assertIsNone(self.status(line)['running'])
                 self.assertEqual(self.judge.seen, [])
                 self.assertIsNone(self.store.job(work)['owner_typed'])
+
+    def test_a_reply_quoting_part_of_the_offer_is_the_owners_own_answer_2137(self):
+        # #2137: Telegram's ``quote`` is the part of Still's message the owner selected; ``text`` holds only what
+        # the owner typed.  The reply lost owner standing, so a typed yes to the offer settled nothing.
+        brief, _ = self.open_line()
+        line = brief['line_id']
+        self.draft(line)
+        offered = self.offer(1)
+        self.now = time.time() + 1
+        self.use_judge(True)
+        self.script = [{'content': '조건을 확정했어요.'}]
+        work = self.receive('yes', reply_to_message={'message_id': offered},
+                            quote={'text': 'Version 1 of the terms', 'position': 0})
+        self.assertEqual(self.store.job(work)['owner_typed'], 1)
+        self.assertEqual([act for act, _items, _target in self.acts], ['yes'])
+        self.deliver_all()
+        self.assertEqual(self.status(line)['state'], lt.RUNNING)
+
+    def test_the_quoted_part_never_supplies_the_owners_words_2137(self):
+        brief, _ = self.open_line()
+        line = brief['line_id']
+        self.draft(line)
+        offered = self.offer(1)
+        self.now = time.time() + 1
+        self.use_judge(True)
+        self.verdict = 'unrelated'
+        self.script = [{'content': 'I read the quotation.'}]
+        work = self.receive('Please summarize this part.', reply_to_message={'message_id': offered},
+                            quote={'text': 'yes', 'position': 0})
+        job = self.store.job(work)
+        self.assertEqual(job['message'], 'Please summarize this part.')
+        # Only the typed text is read as the owner's act; the quoted "yes" is not.
+        self.assertEqual([act for act, _items, _target in self.acts], ['Please summarize this part.'])
+        self.assertIsNone(self.status(line)['running'])
 
     def test_queued_owner_words_cannot_confirm_an_offer_delivered_after_they_spoke(self):
         brief, _ = self.open_line()
