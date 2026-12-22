@@ -55,6 +55,8 @@ KIND_STEP = 'action-approval'
 KIND_BUDGET = 'budget-continue'
 KIND_MEMORY_PROPOSAL = 'memory-proposal'
 KIND_BASELINE = 'opening-value'
+#: #2120: how long the plan is still told that an approval asked in this conversation lapsed.
+LAPSED_SHOWN_SECONDS = 86400
 KIND_PREPARATION = 'preparation-proposal'
 KIND_RESERVATIONS = 'reply-reservations'
 KIND_TERMS = 'reply-terms'
@@ -298,6 +300,30 @@ class OwnerActs:
                               'shown_at': max(float(notification['created']), float(sent_at or 0)), 'expires_at': None})
         return items
 
+    def lapsed_approvals(self, job):
+        """#2120: when each step approval asked in ``job``'s conversation was shown, if it lapsed unanswered; newest first.
+
+        A fact for the plan only: a lapsed approval is no open item, and nothing here can settle or run it.
+        """
+        conversation_of = self._conversation(job)
+        if not conversation_of:
+            return []
+        surface, chat, generation = conversation_of
+        service, now, lapsed = self.service, time.time(), []
+        for notification in service.store.telegram.sent_of_kinds(chat, ('browser_approval_needed',), limit=ITEM_LIMIT,
+                                                                surface=surface.name):
+            shown_at = float(notification.get('sent_at') or notification['created'])
+            if (notification['generation'] != generation or now - shown_at > LAPSED_SHOWN_SECONDS
+                    or service.open_step_notification(notification)):
+                continue
+            with service.store.db() as db:
+                ended = db.execute("SELECT 1 FROM tool_events WHERE job_id=? AND tool='action_continuation' AND status='withheld' "
+                                   "AND created>=? AND json_extract(detail,'$.reason')='expired'",
+                                   (notification['job_id'], shown_at)).fetchone()
+            if ended:
+                lapsed.append(shown_at)
+        return lapsed
+
     def _within_cost_bound(self, job, items):
         """The items an unbound typed act is judged against: what the owner's previous turn left open.
 
@@ -367,8 +393,12 @@ class OwnerActs:
                   'answers': ANSWERS[item['kind']]} for item in items]
         how = 'a reaction on' if reaction else 'a reply to'
         described = f'{how} the message that showed {", ".join(item["id"] for item in items)}' if target is not None else ''
+        # #2120: what the words answer.  An approval that lapsed is no longer an item, so an old open one looked
+        # like the only thing a yes could mean.  A reply-to or a reaction already names its message.
+        exchange = service.preparation_conversation(job, own_channel=True) if target is None and not reaction else ''
         try:
-            answer = service.decision_judge.owner_act_answer(act, shown, described, work_id=job.get('id'))
+            answer = service.decision_judge.owner_act_answer(act, shown, described, work_id=job.get('id'),
+                                                             exchange=exchange)
         except Exception as exc:  # an outage settles nothing
             LOG.warning('owner act judgment failed (%s)', type(exc).__name__)
             return None

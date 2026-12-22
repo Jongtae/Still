@@ -158,7 +158,7 @@ class McpContinuation(_Case):
         self.propose()
         self.service.conversation_focus.record(mock.Mock(intent='settings'),self.job['id'])
         # #172: the one owner-act judgment, scripted to read each reply as a plain yes to the open settings item.
-        def owner_act(act,items,target='',work_id=None):
+        def owner_act(act,items,target='',work_id=None,exchange=''):
             return {'item':next(item['id'] for item in items if item['kind']=='settings-drafts'),'answer':'approve','rest':''}
         with mock.patch.object(self.service.decision_judge,'owner_act_answer',side_effect=owner_act):
             for index,state in enumerate(states):

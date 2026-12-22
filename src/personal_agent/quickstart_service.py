@@ -1629,7 +1629,7 @@ class AgentService:
         """
         return self.preparations_service.prepared_text(job)
 
-    def preparation_conversation(self, job):
+    def preparation_conversation(self, job, **options):
         """The exchange before this Work's request, as the acceptance judgment reads it (#573).
 
         The last ``PREPARATION_CONVERSATION_TURNS`` earlier owner and assistant
@@ -1638,7 +1638,7 @@ class AgentService:
         '' when there is none or it cannot be read; the judgment then reads the
         message alone, as before.
         """
-        return self.preparations_service.preparation_conversation(job)
+        return self.preparations_service.preparation_conversation(job, **options)
 
     def preparation_fields(self, args, now, refused_watch=None):
         """The validated fields of one ``schedule_preparation`` call (#659), or a ``PreparationRefusal``.

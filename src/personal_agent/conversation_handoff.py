@@ -847,7 +847,7 @@ class ConversationJudgments:
         return Judgment(JUDGMENT_UNAVAILABLE if verdict == 'unknown' else verdict,
                         source=decision.confidence.provider or decision.outcome)
 
-    def owner_act_answer(self, act, items, target='', work_id=None):
+    def owner_act_answer(self, act, items, target='', work_id=None, exchange=''):
         """``{item, answer, rest, parts}``: which open item one owner act answers, and how (#172), or None.
 
         ``parts`` (#424) are the numbered entries of the item's shown text the act answers alone, sorted
@@ -861,7 +861,7 @@ class ConversationJudgments:
         unavailable or not confident enough; an ``approve`` or ``decline`` needs
         the binary threshold, as the per-type judgments it replaces did.  An
         ``item`` is always one of the given ids or ``none``.  Judgment only: it
-        settles nothing.
+        settles nothing.  ``exchange`` (#2120) is the conversation just before the act, bounded by the caller.
         """
         from .decision import OUTCOME_UNAVAILABLE, StructuredDecision
         ids = [str(item['id']) for item in items]
@@ -871,8 +871,10 @@ class ConversationJudgments:
             f"id: {item['id']}\nkind: {item['kind']}\nshown: {item['shown_at']}\nexpires: {item['expires_at']}\n"
             f"answers: {item['answers']}\nshown text:\n{item['shown_text']}" for item in items)
         context = self._context('owner-act', {'owner_message': act, 'act_target': target or 'none',
-                                              'open_items': listed},
-                                work_id=work_id, uncut=('owner_message', 'open_items'))
+                                              'open_items': listed,
+                                              **({'recent_conversation': exchange} if exchange else {})},
+                                work_id=work_id, uncut=('owner_message', 'open_items',
+                                                        *(('recent_conversation',) if exchange else ())))
         from .owner_acts import KIND_BASELINE
         accepts_value = any(item['kind'] == KIND_BASELINE for item in items)
         answers = (*OWNER_ACT_ANSWERS, 'provide') if accepts_value else OWNER_ACT_ANSWERS

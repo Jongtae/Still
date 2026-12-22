@@ -12,6 +12,7 @@ from .quickstart_service import (FINAL_JUDGMENT_SECONDS, LOG, NOT_JUDGED, NOT_RE
                                  OWNER_NEEDED, REACHED, STALLED, TOOL_INCOMPLETE, TOOL_INCOMPLETE_TEXT, UNJUDGED,
                                  WORKER_FAILED, incomplete_bridge_calls, native_observation_line,
                                  observations_with_pages, prep, ws)
+from .owner_acts import KIND_STEP
 
 
 class OrchestrationSteps:
@@ -108,11 +109,14 @@ class OrchestrationSteps:
 
         Each open item (``owner_acts.open_items``) as its kind and when it was shown, measured from
         this Work's own message so the text stays the same while the Work runs.  Kinds and times
-        only, never what was shown.  A failure leaves the fact out.
+        only, never what was shown.  #2120: an approval that lapsed unanswered is named as such, so the
+        turn can say that nothing ran.  A failure leaves the fact out.
         """
         service=self.service
         try:
-            items=service.owner_acts.open_items(job)
+            items=[(item,'waiting') for item in service.owner_acts.open_items(job)]
+            items+=[({'kind':KIND_STEP,'shown_at':at},'lapsed unanswered, nothing ran')
+                    for at in service.owner_acts.lapsed_approvals(job)]
         except Exception:
             LOG.info('open items unavailable job=%s',job.get('id'))
             return ''
@@ -123,7 +127,7 @@ class OrchestrationSteps:
             if moment>at:return 'shown after this message'
             minutes=int((at-moment)//60)
             return 'shown just before this message' if minutes<1 else f'shown {minutes} minutes before this message'
-        return '; '.join(f"{item['kind']} ({shown(item)}, waiting)" for item in items)
+        return '; '.join(f"{item['kind']} ({shown(item)}, {state})" for item,state in items)
 
     def early_work_plan(self, job, prompt, budget=None):
         """#1261: the Work's first plan call, asked while routing runs, over the inputs the
