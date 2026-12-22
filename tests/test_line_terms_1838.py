@@ -42,6 +42,9 @@ def judge(confirm=True, structured=None):
             seen.append(context.facts['open_offer'])
             return StructuredDecision(OUTCOME_DECIDED, {'offer_about': 'the terms', 'message_about': 'the terms',
                                                         'same_work': True, 'accepts': confirm}, fixture_confidence())
+        if context.purpose == 'later-words-replace':   # #2123: these tests' later messages replace no offered terms
+            return StructuredDecision(OUTCOME_DECIDED, {'prepared_about': 'the terms', 'later_about': 'other', 'same_subject': False,
+                                                        'replaced': False}, fixture_confidence())
         return structured(context, question, schema) if structured else None
     engine = FixtureDecisionEngine(judge=answer, structured=shaped)
     engine.seen = seen
