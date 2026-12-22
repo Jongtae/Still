@@ -266,8 +266,11 @@ OWNER_HISTORY_CHARS = 4000
 
 
 def authorize(service, job, binding, connection, operation, target, names=(), *, effect=None, description=None, request=True, values=None,
-              note='', require_note=False, link=False, form_method='', href='', caps_only=False):
-    """``caps_only`` (#1849 review): the worker held this submit because a standing delegation has a cap for the Work (not a
+              note='', require_note=False, link=False, form_method='', href='', caps_only=False, declared=None):
+    """``declared`` (#2110): what the step said a press does (``read`` or ``navigate``).  It decides nothing here;
+    a press no judgment classified keeps it on its approval request, so an answer that did not need the step
+    can withdraw the request.
+    ``caps_only`` (#1849 review): the worker held this submit because a standing delegation has a cap for the Work (not a
     self-set run); only the caps are judged, and with none holding on its origins it goes ahead as before (None).
     ``link`` (#971): the browser session's own snapshot found the press target a plain
     link (``browser_session.link_address``) under no payment/commit/submit floor, and the
@@ -442,7 +445,8 @@ def authorize(service, job, binding, connection, operation, target, names=(), *,
             # #953 (owner choice 2026-11-17): no approval request without the AI's plain words.
             from .code_run import APPROVAL_NOTE_REQUIRED
             raise not_run(ToolError(APPROVAL_NOTE_REQUIRED, 'approval_note_required'))
-        if request:service._request_browser_step(job, scoped, label)
+        looks = declared if effect is None and not cap_code and operation == 'browser_click' else None
+        if request:service._request_browser_step(job, scoped, label, **({'declared_effect': looks} if looks else {}))
         raise not_run(ToolError(msg('write_allowances.wait'), 'approval_required'))
     with service.store.db() as db:
         db.execute('BEGIN IMMEDIATE')

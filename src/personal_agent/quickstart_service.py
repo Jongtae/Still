@@ -4447,8 +4447,8 @@ class AgentService:
 
     def orchestration_step(self, orchestration, attempt, job_id, since, *, result=None, answer='', outcome=None,
                            owner_needed=False, failed=None, unmediated=False, engine_meta=None, pages=(), reply_source='worker',
-                           stall=None, local_need=False):
-        return self.orchestration_steps.orchestration_step(orchestration, attempt, job_id, since, result=result, answer=answer, outcome=outcome, owner_needed=owner_needed, failed=failed, unmediated=unmediated, engine_meta=engine_meta, pages=pages, reply_source=reply_source, stall=stall, local_need=local_need)
+                           stall=None, local_need=False, step_pending=False):
+        return self.orchestration_steps.orchestration_step(orchestration, attempt, job_id, since, result=result, answer=answer, outcome=outcome, owner_needed=owner_needed, failed=failed, unmediated=unmediated, engine_meta=engine_meta, pages=pages, reply_source=reply_source, stall=stall, local_need=local_need, step_pending=step_pending)
 
     def cancel_superseded_work(self, work_ids, notify=True):
         """Cancel parked Work whose resume path a newer request replaced.
@@ -5225,10 +5225,10 @@ class AgentService:
             return self.preparations.wait_refusal(db,job['id'],stamp,self_set_write=True) is None
 
     def self_set_write(self, job, binding, connection, operation, target, names=(), *, effect=None, description=None, request=True, values=None,
-                       note='', require_note=False, link=False, form_method='', href='', caps_only=False):
+                       note='', require_note=False, link=False, form_method='', href='', caps_only=False, declared=None):
         from .self_set_writes import authorize
         return authorize(self,job,binding,connection,operation,target,names,effect=effect,description=description,request=request,values=values,
-                         note=note,require_note=require_note,link=link,form_method=form_method,href=href,caps_only=caps_only)
+                         note=note,require_note=require_note,link=link,form_method=form_method,href=href,caps_only=caps_only,declared=declared)
 
     def self_set_write_check(self, job, ticket, *, db=None):
         from .self_set_writes import recheck
@@ -5532,8 +5532,8 @@ class AgentService:
     def _consume_browser_step(self, job, binding):
         return self.browser_signin._consume_browser_step(job, binding)
 
-    def _request_browser_step(self, job, binding, description):
-        return self.browser_signin._request_browser_step(job, binding, description)
+    def _request_browser_step(self, job, binding, description, *, declared_effect=None):
+        return self.browser_signin._request_browser_step(job, binding, description, declared_effect=declared_effect)
 
     @staticmethod
     def wait_explains_outcome(job, waits):

@@ -1255,9 +1255,9 @@ class WorkExecutor:
                                               result=None if run.subscription.get('id') else run.result,answer=run.response,
                                               reply_source=run.reply_source,
                                               outcome=run.outcome,owner_needed=(run.context_approval_needed[0]
-                                                                            or run.waits_for_sign_in
-                                                                            # #1468: never re-delegated past a pending approval.
-                                                                            or service.step_approval_pending(job['id'])),
+                                                                            or run.waits_for_sign_in),
+                                              # #1468: never re-delegated past a pending approval.
+                                              step_pending=service.step_approval_pending(job['id']),
                                               unmediated=run.unmediated_turn,engine_meta=run.engine_meta,
                                               local_need=bool(run.local_need))
             if run.local_need and following is None:

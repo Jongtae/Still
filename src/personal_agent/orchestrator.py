@@ -211,6 +211,8 @@ GAP_CHARS = 300
 #: The worker's reply as the outcome judgment reads it (#820): whole.  It is the
 #: delivered answer's own cap, so no claim in the reply is hidden from the judgment.
 REPLY_CHARS = 24000
+#: #2110: the held step's own words the withdrawal judgment reads; the page state after them is cut.
+HELD_STEP_CHARS = 600
 
 KIND_SUBSCRIPTION = 'subscription'
 KIND_API = 'api'
@@ -2190,6 +2192,24 @@ class Orchestration:
         if not self.orchestrated or not self.attempts or getattr(self.attempts[-1], 'steer', False):
             return False
         return len(self.attempts) <= MAX_REDELEGATIONS and self.budget_allows(calls=2)
+
+    def reply_needs_step(self, answer, step):
+        """#2110: whether the request still depends on ``step``, a press held for approval, after ``answer``.
+
+        True unless the judgment confidently says no: unavailable, unsure or out of budget keeps the request.
+        """
+        ask = getattr(self.judgments, 'reply_needs_step', None)
+        if ask is None or not self.may_judge():
+            return True
+        try:
+            if self.budget is not None and getattr(getattr(self.judgments, 'engine', None), 'work_budget', None) is not self.budget:
+                self.budget.spend_turn(reserve=True)
+            words = self.steers or '\n'.join(getattr(self, 'corrections', ()))
+            judged = ask(self.request + ('\n\n' + words if words else ''), self._redact(answer)[:REPLY_CHARS],
+                         self._redact(step)[:HELD_STEP_CHARS], work_id=self.work_id)
+        except Exception:
+            return True
+        return getattr(judged, 'outcome', None) != 'no'
 
     def may_judge(self):
         """Whether a judgment that can only end the Work may still be asked: not stopped, deadline not passed.

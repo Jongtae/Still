@@ -302,9 +302,16 @@ class OrchestrationSteps:
                 reply_source=reply_source,reply_delivery=reply_delivery,grants=grants)
         return evaluation
 
+    def _step_answered(self, orchestration, job_id, answer):
+        """#2110: withdraw this Work's held press when the reply served the request without it."""
+        signin=self.service.browser_signin
+        row=signin.withdrawable_step(job_id)
+        if row is None or orchestration.reply_needs_step(answer,row.get('label') or ''):return False
+        return signin.withdraw_step(job_id,row)
+
     def orchestration_step(self, orchestration, attempt, job_id, since, *, result=None, answer='', outcome=None,
                            owner_needed=False, failed=None, unmediated=False, engine_meta=None, pages=(), reply_source='worker',
-                           stall=None, local_need=False):
+                           stall=None, local_need=False, step_pending=False):
         """Evaluate one attempt and return the next one, or None (#710).
 
         Direct route: the run's own #657 completion judgment, no new call.
@@ -335,6 +342,9 @@ class OrchestrationSteps:
         stops for the owner only when that judgment names one of them as its gap (``grant_gap``,
         recorded as ``judged``) or gave no verdict; any other verdict follows the normal path
         (delivered when reached, re-planned or delivered short when not).
+        #2110: ``step_pending`` is a step approval this Work waits for, an owner prerequisite like
+        ``owner_needed``.  When it is the only one and the reply is judged to serve the request, a held press
+        that only looks is withdrawn if the request no longer depends on it (``_step_answered``).
         """
         service=self.service
         if orchestration is None or attempt is None or not orchestration.orchestrated:return None
@@ -359,6 +369,8 @@ class OrchestrationSteps:
         reasons=service.continuation_reasons(job_id,'redelegate',since=since,unaccounted=unaccounted)
         unknown=ws.is_effect_unknown(outcome) or bool({'unknown','unaccounted'}&set(reasons))
         if 'owner' in reasons:owner_needed=True
+        only_step=step_pending and not owner_needed
+        owner_needed=owner_needed or step_pending
         from .memory_service import recalled_tool_exchanges
         recalled=service.conversation_block_for_work(job_id,recalled_tool_exchanges(service.store,job_id),budget=9000)
         from .orchestrator import EFFECT_UNKNOWN_STOP
@@ -387,7 +399,7 @@ class OrchestrationSteps:
                 effect = False
                 orchestration.continues = receipt_note
 
-        reply_judged=False
+        reply_judged=served=False
         if failed is not None:
             # #1430: an attempt Still stopped for no progress is not a worker that cannot run.
             evaluation=STALLED if stall is not None else WORKER_FAILED
@@ -395,6 +407,7 @@ class OrchestrationSteps:
             summary+='; the worker itself failed: '+(service._redact_reason(failed) or 'failed')[:200]
         elif result is not None:
             reply_judged=getattr(result,'judgment',None) is not None
+            served=getattr(result,'goal_judgment',None)=='yes'
             # #820: the direct route's own outcome judgment (#657) is the one judgment.  A run that
             # asked none (ordinary conversation: no external tool ran) gets it here, as a CLI attempt
             # does (#820 review).  Only a verdict that the reply did not serve changes the run's own
@@ -408,6 +421,7 @@ class OrchestrationSteps:
                 judged=orchestration.evaluate_answer(answer,observations,failed_steps,effects=effects,
                     reply_source=reply_source,reply_delivery=reply_delivery,grants=grants)
                 reply_judged=True
+                served=judged==REACHED
                 if evaluation==REACHED:
                     if judged==NOT_REACHED:evaluation=NOT_REACHED
                 else:evaluation=judged
@@ -451,6 +465,11 @@ class OrchestrationSteps:
                 orchestration.grant_stop=(verdict not in (REACHED,NOT_REACHED)
                                           or (verdict==NOT_REACHED and (gaps is None or bool(gaps))))
                 orchestration.grant_served=verdict==REACHED
+        # #2110: on either route, a direct run already judged complete (``REACHED``) included, the one held
+        # press a judged reply did without is withdrawn.
+        if (only_step and not local_need and not unknown and failed is None and evaluation in (REACHED,OWNER_NEEDED)
+                and (served or judged==REACHED) and self._step_answered(orchestration,job_id,answer)):
+            evaluation,judged=REACHED,None
         # #1184: give the next owner worker a bounded draft without enlarging plan history.
         following = orchestration.next(attempt,evaluation,answer=str(answer or '')[:600],
                                        failed=summary,effect=effect,judged=judged,draft=str(answer or ''),

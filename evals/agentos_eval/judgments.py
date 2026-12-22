@@ -40,6 +40,7 @@ INPUTS = {
     'connector_effect': ({'tool_name', 'argument_names', 'owner_request'}, {'target', 'form_method'}),  # #1066: target = a browser press's role, name, form fields; #1192: its form's method
     'status_projection': ({'facts'}, set()),
     'owner_act_answer': ({'act', 'items'}, {'target'}),
+    'reply_needs_step': ({'owner_message', 'reply', 'step'}, set()),  # #2110
     'goal_reached': ({'request', 'observations', 'answer'}, {'failed_steps', 'conversation', 'owner_context', 'plan_reading',
                       # #2107: Still's own records of the schedule and of the state changes, as the Work's judgment reads them.
                       'schedule', 'recorded_changes'}),
