@@ -1,6 +1,6 @@
 # 2107: is setting up a later or repeated report judged by the part due now?
 
-Status: **second registration, committed before any held-out case was run** (the first is in the history).
+Status: **closed; a narrowed change is adopted** (see *Decision*). Both registrations and the failed steps are kept below.
 
 ## Finding
 
@@ -99,3 +99,12 @@ inputs are the same in all arms):
 Registered before it was run: on the real owner requests that set up a schedule (15 records, 5 repetitions), `no` for
 those labelled as real shortfalls must not fall by more than 10 points, and the total of `no` for those recorded as
 reached must not rise by more than 10 points. Otherwise the narrowed change is not adopted either.
+
+Result: within both limits, the first exactly at its limit. Real shortfalls (2 records): `no` 8/10 to 7/10. Recorded as reached (10
+records): `no` 41/50 to 38/50. This is weak evidence: few records, and the rebuild lacks the owner context and the
+plan's reading, so most reached Works are judged `no` in both arms.
+
+## Decision
+
+The narrowed change is adopted. It helps a Work that sets something up for the owner. It does nothing for scheduled runs, which are the
+larger group in the live counts above. Merge, installation and live effect are not part of this result.
