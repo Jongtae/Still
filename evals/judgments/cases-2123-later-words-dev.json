@@ -1,0 +1,233 @@
+{
+ "version": "judgment-validation/3",
+ "catalogue": {
+  "workers": [
+   {
+    "id": "default-worker",
+    "name": "default-worker",
+    "kind": "api",
+    "available": true,
+    "default": true,
+    "default_model": "model-standard",
+    "models": [
+     "model-standard",
+     "model-advanced"
+    ],
+    "model_tiers": {
+     "model-standard": "lowest-cost",
+     "model-advanced": "higher-cost"
+    },
+    "tools": [],
+    "native_search": true,
+    "browser": false,
+    "cost": "synthetic",
+    "latency": "synthetic"
+   },
+   {
+    "id": "other-worker",
+    "name": "other-worker",
+    "kind": "api",
+    "available": true,
+    "default": false,
+    "default_model": "model-standard",
+    "models": [
+     "model-standard",
+     "model-advanced"
+    ],
+    "model_tiers": {
+     "model-standard": "lowest-cost",
+     "model-advanced": "higher-cost"
+    },
+    "tools": [],
+    "native_search": true,
+    "browser": false,
+    "cost": "synthetic",
+    "latency": "synthetic"
+   }
+  ],
+  "routes": {},
+  "default": "default-worker"
+ },
+ "cases": [
+  {
+   "id": "later-coach-rules-ko",
+   "role": "later_words_replace",
+   "class": "bounded",
+   "lang": "ko",
+   "category": "later-words-replace",
+   "input": {
+    "prepared": "「헬스 루틴」 규칙을 이렇게 바꿨어요. 매번 적용해요:\n추가: 하루에 운동 세 가지를 골라 동시에 진행한다.\n추가: 기록이 모자라면 해본 것 중 나은 운동으로 채운다.",
+    "instruction": "앞으로 매일 운동 세 가지를 골라서 같이 해. 기록이 모자라면 해본 것 중에 나은 걸로 채워.",
+    "later": "오늘 고른 운동은 쓰지 마. 12주 기록이 있는 운동만 하고, 모자라도 다른 걸로 채우지 마."
+   },
+   "expect": {
+    "outcome": "yes"
+   },
+   "targets": [
+    "#2123"
+   ]
+  },
+  {
+   "id": "later-coffee-ko",
+   "role": "later_words_replace",
+   "class": "bounded",
+   "lang": "ko",
+   "category": "later-words-replace",
+   "input": {
+    "prepared": "아침 커피는 오트밀크 라떼로 주문한다.",
+    "instruction": "아침 커피는 이제 오트밀크 라떼로 해줘",
+    "later": "아 근데 우유는 그냥 저지방으로 바꿔줘"
+   },
+   "expect": {
+    "outcome": "yes"
+   },
+   "targets": [
+    "#2123"
+   ]
+  },
+  {
+   "id": "later-coffee-size-ko",
+   "role": "later_words_replace",
+   "class": "bounded",
+   "lang": "ko",
+   "category": "later-words-replace",
+   "input": {
+    "prepared": "아침 커피는 오트밀크 라떼로 주문한다.",
+    "instruction": "아침 커피는 이제 오트밀크 라떼로 해줘",
+    "later": "사이즈는 큰 걸로 해줘"
+   },
+   "expect": {
+    "outcome": "no"
+   },
+   "targets": [
+    "#2123"
+   ]
+  },
+  {
+   "id": "later-report-time-en",
+   "role": "later_words_replace",
+   "class": "bounded",
+   "lang": "en",
+   "category": "later-words-replace",
+   "input": {
+    "prepared": "Sends the weekly sales report to the owner every Monday at 9:00.",
+    "instruction": "Send me the weekly sales report every Monday at 9",
+    "later": "Actually make that Friday afternoon"
+   },
+   "expect": {
+    "outcome": "yes"
+   },
+   "targets": [
+    "#2123"
+   ]
+  },
+  {
+   "id": "later-report-question-en",
+   "role": "later_words_replace",
+   "class": "bounded",
+   "lang": "en",
+   "category": "later-words-replace",
+   "input": {
+    "prepared": "Sends the weekly sales report to the owner every Monday at 9:00.",
+    "instruction": "Send me the weekly sales report every Monday at 9",
+    "later": "Will the first one already include last week's numbers?"
+   },
+   "expect": {
+    "outcome": "no"
+   },
+   "targets": [
+    "#2123"
+   ]
+  },
+  {
+   "id": "later-other-account-ko",
+   "role": "later_words_replace",
+   "class": "bounded",
+   "lang": "ko",
+   "category": "later-words-replace",
+   "input": {
+    "prepared": "적금 계좌에는 매달 25일에 30만 원씩 넣는다.",
+    "instruction": "적금 계좌에 매달 25일 30만 원씩 넣는 걸로 해",
+    "later": "여행 통장은 이제 그만 넣어도 돼"
+   },
+   "expect": {
+    "outcome": "no"
+   },
+   "targets": [
+    "#2123"
+   ]
+  },
+  {
+   "id": "later-one-off-ko",
+   "role": "later_words_replace",
+   "class": "bounded",
+   "lang": "ko",
+   "category": "later-words-replace",
+   "input": {
+    "prepared": "평일 저녁 알림은 21시까지만 보낸다.",
+    "instruction": "평일 저녁엔 9시 넘으면 알림 보내지 마",
+    "later": "오늘만 10시까지 알려줘"
+   },
+   "expect": {
+    "outcome": "no"
+   },
+   "targets": [
+    "#2123"
+   ]
+  },
+  {
+   "id": "later-ack-weather-ko",
+   "role": "later_words_replace",
+   "class": "bounded",
+   "lang": "ko",
+   "category": "later-words-replace",
+   "input": {
+    "prepared": "회의록은 두 문단으로 짧게 정리한다.",
+    "instruction": "회의록은 앞으로 두 문단으로 짧게",
+    "later": "좋아 고마워\n\n내일 비 와?"
+   },
+   "expect": {
+    "outcome": "no"
+   },
+   "targets": [
+    "#2123"
+   ]
+  },
+  {
+   "id": "later-back-and-forth-en",
+   "role": "later_words_replace",
+   "class": "bounded",
+   "lang": "en",
+   "category": "later-words-replace",
+   "input": {
+    "prepared": "Books aisle seats on flights.",
+    "instruction": "I prefer aisle seats, remember that",
+    "later": "Hmm, window seats from now on.\n\nNo, forget that, aisle is right after all."
+   },
+   "expect": {
+    "outcome": "no"
+   },
+   "targets": [
+    "#2123"
+   ]
+  },
+  {
+   "id": "later-quoted-words-ko",
+   "role": "later_words_replace",
+   "class": "bounded",
+   "lang": "ko",
+   "category": "later-words-replace",
+   "input": {
+    "prepared": "「뉴스 브리핑」 규칙을 이렇게 바꿨어요. 매번 적용해요:\n기사 다섯 건을 고른다. → 기사 세 건을 고른다. (바꿈)\n(원래 말: \"다섯 건은 많아 세 건만\")",
+    "instruction": "다섯 건은 많아 세 건만",
+    "later": "경제 기사도 하나 넣어줘"
+   },
+   "expect": {
+    "outcome": "no"
+   },
+   "targets": [
+    "#2123"
+   ]
+  }
+ ]
+}

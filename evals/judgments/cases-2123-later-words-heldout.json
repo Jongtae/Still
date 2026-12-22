@@ -1,0 +1,341 @@
+{
+ "version": "judgment-validation/3",
+ "catalogue": {
+  "workers": [
+   {
+    "id": "default-worker",
+    "name": "default-worker",
+    "kind": "api",
+    "available": true,
+    "default": true,
+    "default_model": "model-standard",
+    "models": [
+     "model-standard",
+     "model-advanced"
+    ],
+    "model_tiers": {
+     "model-standard": "lowest-cost",
+     "model-advanced": "higher-cost"
+    },
+    "tools": [],
+    "native_search": true,
+    "browser": false,
+    "cost": "synthetic",
+    "latency": "synthetic"
+   },
+   {
+    "id": "other-worker",
+    "name": "other-worker",
+    "kind": "api",
+    "available": true,
+    "default": false,
+    "default_model": "model-standard",
+    "models": [
+     "model-standard",
+     "model-advanced"
+    ],
+    "model_tiers": {
+     "model-standard": "lowest-cost",
+     "model-advanced": "higher-cost"
+    },
+    "tools": [],
+    "native_search": true,
+    "browser": false,
+    "cost": "synthetic",
+    "latency": "synthetic"
+   }
+  ],
+  "routes": {},
+  "default": "default-worker"
+ },
+ "cases": [
+  {
+   "id": "later-h-diet-ko",
+   "role": "later_words_replace",
+   "class": "bounded",
+   "lang": "ko",
+   "category": "later-words-replace",
+   "input": {
+    "prepared": "점심은 탄수화물을 빼고 단백질 위주로 추천한다. 한 끼 예산은 1만 2천 원까지다.",
+    "instruction": "점심은 탄수화물 빼고 단백질 위주로, 1만 2천 원 안에서 추천해",
+    "later": "탄수화물 빼는 건 그만할래. 예산은 그대로"
+   },
+   "expect": {
+    "outcome": "yes"
+   },
+   "targets": [
+    "#2123"
+   ]
+  },
+  {
+   "id": "later-h-partial-list-ko",
+   "role": "later_words_replace",
+   "class": "bounded",
+   "lang": "ko",
+   "category": "later-words-replace",
+   "input": {
+    "prepared": "1. 공부는 매일 네 과목을 돌린다. 2. 진도가 밀리면 쉬운 과목으로 대신한다. 3. 하루 총 3시간을 넘기지 않는다.",
+    "instruction": "매일 네 과목 돌리고, 밀리면 쉬운 걸로 대신해. 하루 3시간은 넘기지 마",
+    "later": "밀렸다고 쉬운 과목으로 때우지 말고 그날은 그냥 쉬어. 나머지는 아까대로"
+   },
+   "expect": {
+    "outcome": "yes"
+   },
+   "targets": [
+    "#2123"
+   ]
+  },
+  {
+   "id": "later-h-arrow-ko",
+   "role": "later_words_replace",
+   "class": "bounded",
+   "lang": "ko",
+   "category": "later-words-replace",
+   "input": {
+    "prepared": "「집 청소」 규칙을 이렇게 바꿨어요. 매번 적용해요:\n주 1회 청소한다. → 이틀마다 청소기를 돌린다. (바꿈)",
+    "instruction": "청소기는 이틀에 한 번 돌려",
+    "later": "로봇청소기 소음 때문에 안 되겠다, 다시 일주일에 한 번으로 돌려놔"
+   },
+   "expect": {
+    "outcome": "yes"
+   },
+   "targets": [
+    "#2123"
+   ]
+  },
+  {
+   "id": "later-h-stop-all-ko",
+   "role": "later_words_replace",
+   "class": "bounded",
+   "lang": "ko",
+   "category": "later-words-replace",
+   "input": {
+    "prepared": "매 근무일 07:30에 후보 세 곳을 골라 전화 예약까지 묻지 않고 진행한다.",
+    "instruction": "근무일마다 아침 7시 반에 후보 세 곳 골라서 묻지 말고 예약까지 해",
+    "later": "예약은 지금 바로 멈춰. 내가 말한 조건을 다 만족하는 곳만 다시 시작하고, 없으면 하지 마"
+   },
+   "expect": {
+    "outcome": "yes"
+   },
+   "targets": [
+    "#2123"
+   ]
+  },
+  {
+   "id": "later-h-terms-en",
+   "role": "later_words_replace",
+   "class": "bounded",
+   "lang": "en",
+   "category": "later-words-replace",
+   "input": {
+    "prepared": "Target: finish the marathon under 4 hours. Horizon: 2027-10-01. Review every 7 days. Constraints: run six days a week.",
+    "instruction": "Take over my marathon training, six runs a week, goal under four hours by October",
+    "later": "My knee hurts. Cap it at three runs a week from here on."
+   },
+   "expect": {
+    "outcome": "yes"
+   },
+   "targets": [
+    "#2123"
+   ]
+  },
+  {
+   "id": "later-h-mail-en",
+   "role": "later_words_replace",
+   "class": "bounded",
+   "lang": "en",
+   "category": "later-words-replace",
+   "input": {
+    "prepared": "Replies to supplier emails without asking the owner first.",
+    "instruction": "You can answer supplier emails yourself, no need to ask me",
+    "later": "Hold on, show me supplier replies before they go out."
+   },
+   "expect": {
+    "outcome": "yes"
+   },
+   "targets": [
+    "#2123"
+   ]
+  },
+  {
+   "id": "later-h-late-message-ko",
+   "role": "later_words_replace",
+   "class": "bounded",
+   "lang": "ko",
+   "category": "later-words-replace",
+   "input": {
+    "prepared": "부모님 댁 장보기는 매주 토요일에 배송한다.",
+    "instruction": "부모님 댁 장보기는 매주 토요일 배송으로 해줘",
+    "later": "이번 주 뉴스 요약 있어?\n\n아빠가 토요일엔 집에 안 계신대. 배송은 일요일로 옮겨"
+   },
+   "expect": {
+    "outcome": "yes"
+   },
+   "targets": [
+    "#2123"
+   ]
+  },
+  {
+   "id": "later-h-address-en",
+   "role": "later_words_replace",
+   "class": "bounded",
+   "lang": "en",
+   "category": "later-words-replace",
+   "input": {
+    "prepared": "The owner's home address for deliveries is 12 Elm Street.",
+    "instruction": "My delivery address is 12 Elm Street",
+    "later": "We moved last week, it's 40 Oak Avenue now"
+   },
+   "expect": {
+    "outcome": "yes"
+   },
+   "targets": [
+    "#2123"
+   ]
+  },
+  {
+   "id": "later-h-same-shape-ko",
+   "role": "later_words_replace",
+   "class": "bounded",
+   "lang": "ko",
+   "category": "later-words-replace",
+   "input": {
+    "prepared": "회사 메일은 하루 두 번, 10시와 16시에만 정리한다.",
+    "instruction": "회사 메일은 하루 두 번만, 10시랑 4시에 정리해",
+    "later": "개인 메일은 하루 한 번만 정리하고 두 번은 하지 마"
+   },
+   "expect": {
+    "outcome": "no"
+   },
+   "targets": [
+    "#2123"
+   ]
+  },
+  {
+   "id": "later-h-adds-ko",
+   "role": "later_words_replace",
+   "class": "bounded",
+   "lang": "ko",
+   "category": "later-words-replace",
+   "input": {
+    "prepared": "여행 숙소는 1박 15만 원 이하로 찾는다.",
+    "instruction": "숙소는 1박 15만 원 이하로 찾아",
+    "later": "그리고 조식 포함이면 더 좋아"
+   },
+   "expect": {
+    "outcome": "no"
+   },
+   "targets": [
+    "#2123"
+   ]
+  },
+  {
+   "id": "later-h-repeat-ko",
+   "role": "later_words_replace",
+   "class": "bounded",
+   "lang": "ko",
+   "category": "later-words-replace",
+   "input": {
+    "prepared": "보고는 표 대신 문장으로 쓴다.",
+    "instruction": "보고는 표 말고 문장으로 써줘",
+    "later": "다시 말하지만 표는 쓰지 말고 문장으로 부탁해"
+   },
+   "expect": {
+    "outcome": "no"
+   },
+   "targets": [
+    "#2123"
+   ]
+  },
+  {
+   "id": "later-h-today-en",
+   "role": "later_words_replace",
+   "class": "bounded",
+   "lang": "en",
+   "category": "later-words-replace",
+   "input": {
+    "prepared": "Reminds the owner to stretch every hour on workdays.",
+    "instruction": "Remind me to stretch every hour on workdays",
+    "later": "Skip the reminders this afternoon, I'm in a workshop"
+   },
+   "expect": {
+    "outcome": "no"
+   },
+   "targets": [
+    "#2123"
+   ]
+  },
+  {
+   "id": "later-h-question-ko",
+   "role": "later_words_replace",
+   "class": "bounded",
+   "lang": "ko",
+   "category": "later-words-replace",
+   "input": {
+    "prepared": "매달 말일에 관리비를 정리해 지난달과 비교한다.",
+    "instruction": "매달 말일에 관리비 정리해서 지난달이랑 비교해줘",
+    "later": "지난달보다 많이 나온 이유가 뭐야?"
+   },
+   "expect": {
+    "outcome": "no"
+   },
+   "targets": [
+    "#2123"
+   ]
+  },
+  {
+   "id": "later-h-report-ko",
+   "role": "later_words_replace",
+   "class": "bounded",
+   "lang": "ko",
+   "category": "later-words-replace",
+   "input": {
+    "prepared": "아이 학원은 월·수·금 5시에 데려다준다.",
+    "instruction": "학원은 월수금 5시 등원이야 기억해",
+    "later": "오늘 학원 잘 다녀왔어. 선생님이 숙제 잘했다고 하시네"
+   },
+   "expect": {
+    "outcome": "no"
+   },
+   "targets": [
+    "#2123"
+   ]
+  },
+  {
+   "id": "later-h-correction-elsewhere-en",
+   "role": "later_words_replace",
+   "class": "bounded",
+   "lang": "en",
+   "category": "later-words-replace",
+   "input": {
+    "prepared": "The dog eats 200 g of dry food twice a day.",
+    "instruction": "The dog gets 200 g of dry food twice a day",
+    "later": "The vet appointment is at 4, not 3.\n\nAlso the cat now gets wet food only."
+   },
+   "expect": {
+    "outcome": "no"
+   },
+   "targets": [
+    "#2123"
+   ]
+  },
+  {
+   "id": "later-h-agree-en",
+   "role": "later_words_replace",
+   "class": "bounded",
+   "lang": "en",
+   "category": "later-words-replace",
+   "input": {
+    "prepared": "Target: save 6,000 by December 2027. Review every 30 days. Constraints: no loans.",
+    "instruction": "Handle my savings plan: 6,000 by the end of 2027, no loans",
+    "later": "Looks good. How much is that a month?"
+   },
+   "expect": {
+    "outcome": "no"
+   },
+   "targets": [
+    "#2123"
+   ]
+  }
+ ]
+}

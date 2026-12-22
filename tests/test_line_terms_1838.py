@@ -57,6 +57,14 @@ class _TermsCase(_LineCase):
         self.service.steer_spawn = lambda task: task()
 
     def owner_acts(self, engine):
+        original = engine.structured
+
+        def structured(context, question, schema, valid=None):
+            if context.purpose == 'later-words-replace':   # #2123: no later message here replaces the offered terms
+                return StructuredDecision(OUTCOME_DECIDED, {'prepared_about': 'the terms', 'later_about': 'other',
+                                                            'same_subject': False, 'replaced': False}, fixture_confidence())
+            return original(context, question, schema, valid)
+        engine.structured = structured
         with_owner_acts(engine, lambda act, items: (items[0]['id'], self.verdict, ''), asked=self.acts)
         return engine
 

@@ -13,6 +13,7 @@ import json
 import time
 
 from .agent_runtime import MEMORY_OWNER
+from .later_instructions import CLEAR, REPLACED, UNCHECKED, memory_item
 from .memory_service import MemoryService
 from .messages import msg
 from .providers import ProviderError
@@ -116,6 +117,9 @@ class MemoryPrompts:
         내 기록.  Under ``self.lock``, like the taps and the sends.
         """
         service=self.service
+        # #2123: a proposal the owner's later words replaced joins nothing; judged before the lock.
+        early=service.store.job(work_id)
+        if early and early.get('delivery')=='sent':service.later_instructions.check_memory(early)
         with service.lock:
             job=service.store.job(work_id)
             if not job or job.get('delivery')!='sent':return
@@ -289,6 +293,12 @@ class MemoryPrompts:
         if len(open_)>1:rows.append(pair('a',msg('quickstart_service.all_button', label=yes),msg('quickstart_service.all_button', label=no)))
         return {'inline_keyboard':rows}
 
+    def later_words(self, job_id, item):
+        """Whether the owner's words since ``item`` was proposed replaced it (#2123); no model call."""
+        service=self.service
+        job,row=service.store.job(job_id),service.store.memory_candidate(item['id'],MEMORY_OWNER,job_id)
+        return service.later_instructions.state(job,memory_item(row)) if job and row else CLEAR
+
     def decide_memory_item(self, job_id, item, accept):
         """One bound candidate decided: ``accepted``, ``rejected`` or ``outdated`` (#818).
 
@@ -297,8 +307,13 @@ class MemoryPrompts:
         otherwise it is ``outdated`` and nothing is written.  A yes is the
         existing owner approval path (exact approval bound to owner, Work,
         candidate and content digest, then accept); a no is the existing reject.
+        #2123: a yes the owner's later words may have replaced is ``unchecked`` until judged, and
+        ``outdated`` when they did.
         """
         service=self.service
+        later=self.later_words(job_id,item) if accept else CLEAR
+        if later==UNCHECKED:return UNCHECKED
+        if later==REPLACED:return 'outdated'
         if not service.memory_candidate_still(job_id,item['id'],item['digest']) or (
                 accept and service.current_memory_ref(item['key'])!=item.get('current')):
             return 'outdated'
@@ -314,12 +329,17 @@ class MemoryPrompts:
             return 'outdated'
 
     def decide_memory_prompt(self, job_id, binding, targets, accept):
-        """Apply one tap to the open ``targets`` (1-based) of a bound prompt; returns the ids it decided (#818)."""
+        """Apply one tap to the open ``targets`` (1-based) of a bound prompt; returns the ids it decided (#818).
+
+        An ``unchecked`` one stays open (#2123).
+        """
         service=self.service
         decided=[]
         for index in targets:
             item=binding['candidates'][index-1]
-            binding['done'][item['id']]=service.decide_memory_item(job_id,item,accept);decided.append(item['id'])
+            status=service.decide_memory_item(job_id,item,accept)
+            if status==UNCHECKED:continue
+            binding['done'][item['id']]=status;decided.append(item['id'])
         return decided
 
     def join_memory_prompt(self, notification, binding, now=None):
@@ -352,7 +372,8 @@ class MemoryPrompts:
                 beyond+=1
                 continue
             item=service.memory_prompt_item(row)
-            if answer=='rejected' or (answer=='accepted' and item['tap'] and item['current'] is None):
+            if answer=='rejected' or (answer=='accepted' and item['tap'] and item['current'] is None
+                                      and self.later_words(job_id,item)==CLEAR):
                 binding['candidates'].append(item)
                 binding['done'][item['id']]=service.decide_memory_item(job_id,item,answer=='accepted')
                 binding.setdefault('by_answer',[]).append(item['id'])
@@ -388,13 +409,16 @@ class MemoryPrompts:
         The button's path, shared with a judged reply or reaction: past its TTL
         the prompt expires and nothing is decided; otherwise each target is
         decided against what the message showed, the binding is stored and the
-        message is edited.  Returns ``{'expired', 'outdated', 'text'}``.
+        message is edited.  Returns ``{'expired', 'outdated', 'unchecked', 'text'}``.
         """
         service=self.service
         if time.time()-float(binding['sent'])>MEMORY_CANDIDATES_TTL_SECONDS:
             service.expire_memory_prompt(notification,binding)
-            return {'expired':True,'outdated':False,'text':MEMORY_CANDIDATES_EXPIRED_TEXT}
+            return {'expired':True,'outdated':False,'unchecked':False,'text':MEMORY_CANDIDATES_EXPIRED_TEXT}
         decided=service.decide_memory_prompt(notification['job_id'],binding,targets,accept)
+        unchecked=len(decided)<len(targets)
+        if unchecked and not decided:
+            return {'expired':False,'outdated':False,'unchecked':True,'text':msg('notice.later_words_unchecked')}
         finished=not service.memory_open(binding)
         service.store.update_notification(notification['id'],'memory_decided' if finished else 'sent',
                                        fingerprint=json.dumps(binding))
@@ -406,7 +430,7 @@ class MemoryPrompts:
             try:service.telegram.edit_message_text(notification['chat_id'],notification['message_id'],text,
                                                 service.memory_prompt_markup(notification['id'],binding))
             except ProviderError:pass
-        return {'expired':False,'outdated':outdated,'text':text}
+        return {'expired':False,'outdated':outdated,'unchecked':unchecked,'text':text}
 
     def expire_memory_prompt(self, notification, binding):
         """Refuse further taps on one memory prompt and remove its buttons (#818)."""

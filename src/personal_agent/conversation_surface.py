@@ -330,6 +330,12 @@ def notice_binding(service, notification):
         watch_text = service.watch_notification_text(notification)
         return None if watch_text is None else {'watch_text': watch_text}
     from . import entrusted_lines
+    if kind.startswith(entrusted_lines.NOTICE_TERMS):
+        # #2123: terms the owner's later words replaced are not offered.
+        later = service.later_instructions
+        job, item = service.store.job(notification.get('job_id')), later.terms_item(notification.get('fingerprint') or '')
+        if job and item and later.replaced(job, item):
+            return None
     if entrusted_lines.is_notice(kind):
         # #798: told once per line event, while it still applies (a superseded rule is not restated).
         line_text = service.preparations_service.line_notice_text(notification)

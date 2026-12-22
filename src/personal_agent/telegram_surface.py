@@ -45,7 +45,7 @@ from .providers import ProviderError
 from .conversation_handoff import TELEGRAM_UNSENT_BACKOFF_FIRST, TELEGRAM_UNSENT_BACKOFF_MAX, TelegramNotSent, TelegramRejected, transient_failure
 from .conversation_surface import (PRESENCE_REACT, PRESENCE_TYPING, ConversationSurface, SurfaceCapabilities, SurfacePairing,
                                    contains_quote_entities, notice_binding, notice_text)
-from .agent_runtime import WORK_STOP_KEEP, WORK_STOP_KEY
+from .agent_runtime import MEMORY_OWNER, WORK_STOP_KEEP, WORK_STOP_KEY
 from .messages import msg
 from .direct_message_surface import steer_if_owner_typed
 from . import owner_model as om
@@ -53,6 +53,7 @@ from . import entrusted_lines
 from . import preparations as prep
 from . import remote_login
 from . import work_mode
+from .later_instructions import CLEAR, memory_item
 from .quickstart_service import (APPROVE_BUTTON, BROWSER_LOGIN_PHONE_ALERT, BROWSER_LOGIN_PHONE_LABEL, BROWSER_LOGIN_REOPENED_TEXT,
                                  BROWSER_LOGIN_REOPENING_TEXT, BROWSER_LOGIN_SKIP_LABEL,
                                  DENY_BUTTON, LOG, MAX_OWNER_MESSAGE_CHARS,
@@ -336,7 +337,7 @@ class TelegramSurface(ConversationSurface):
         service=self.service
         if time.monotonic()<service._unsent_retry_at:return False
         # #213: only this surface's queued notices; another surface's are never claimed or cancelled here.
-        notification=service.store.next_notification(self.name,service.lane_work_ids())
+        notification=service.later_instructions.next_notice(self.name)
         if not notification:return False
         with service.lock:
             # #208 review: the row was read before the lock; a switch to work mode may have cancelled
@@ -678,6 +679,39 @@ class TelegramSurface(ConversationSurface):
             return service.ingest_engine_recovery_callback(callback,generation)
         if isinstance(callback.get('data'),str) and callback['data'].startswith('p7s:'):
             return service.ingest_settings_callback(callback,generation)
+        # #2123: a yes to something the owner may have replaced since is judged first, off this thread and the lock.
+        check=self._later_words_check(callback,generation)
+        if check is None:return self._ingest_callback(callback,generation)
+        def checked():
+            check()
+            self._ingest_callback(callback,generation)
+        service.steer_spawn(checked)
+
+    def _later_words_check(self, callback, generation):
+        """The judgment a yes button waits for because the owner wrote something after what it confirms, or None (#2123)."""
+        service=self.service
+        parts=str(callback.get('data') or '').split(':')
+        memory=len(parts)==4 and parts[0]=='p7m' and parts[3]=='accept'
+        terms=len(parts)==3 and parts[0]=='p7k' and parts[2]=='confirm'
+        message=callback.get('message') if isinstance(callback.get('message'),dict) else {}
+        if not (memory or terms) or not service._callback_authorized(service.store.config('telegram',{}),generation,
+                                                                    (callback.get('from') or {}).get('id'),message.get('chat') or {}):
+            return None
+        notification=service.store.notification(parts[1])
+        job=service.store.job(notification['job_id']) if notification and notification['state']=='sent' else None
+        if not job:return None
+        later=service.later_instructions
+        if memory:
+            shown={item['id'] for item in (service.memory_binding(notification) or {'candidates':[]})['candidates'] if isinstance(item,dict)}
+            rows=[row for row in service.store.memory_candidates(MEMORY_OWNER,job['id'],limit=101) if row['id'] in shown]
+            if all(later.state(job,memory_item(row))==CLEAR for row in rows):return None
+            return lambda:later.check_memory(job,only=shown)
+        item=later.terms_item(notification.get('fingerprint') or '')
+        if item is None or later.state(job,item)==CLEAR:return None
+        return lambda:later.judge(job,item)
+
+    def _ingest_callback(self, callback, generation):
+        service=self.service
         with service.lock:
             cfg=service.store.config('telegram',{})
             sender=callback.get('from',{}).get('id')
@@ -938,6 +972,7 @@ class TelegramSurface(ConversationSurface):
                             alert=(MEMORY_CANDIDATES_EXPIRED_TEXT,True)
                         else:
                             if answered['outdated']:alert=(MEMORY_CANDIDATES_OUTDATED_TEXT,True)
+                            elif answered['unchecked']:alert=(msg('notice.later_words_unchecked'),True)
                             changed=True
             elif authorized and isinstance(data,str) and data.startswith('p7q:'):
                 # #719: stop one watch from its own notification.  Exact: this
@@ -986,7 +1021,7 @@ class TelegramSurface(ConversationSurface):
                         except ProviderError:pass
                         changed=True
                     else:
-                        alert=(msg('lines.terms_stale_button'),False)
+                        alert=(service.preparations_service.terms_service.not_confirmed_text(notification),False)
                 elif exact and parts[2]=='protect' and notification['kind'].startswith(entrusted_lines.NOTICE_PROTECTIVE):
                     changed = service.preparations_service.protective_orders.confirm_by_button(notification)
                     if changed:

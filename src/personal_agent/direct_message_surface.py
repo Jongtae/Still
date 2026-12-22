@@ -684,7 +684,7 @@ class DirectMessageSurface(ConversationSurface):
 
     def deliver_notification(self):
         service = self.service
-        notification = service.store.next_notification(self.name, service.lane_work_ids())
+        notification = service.later_instructions.next_notice(self.name)
         if not notification:
             return False
         from .quickstart_service import MEMORY_PROMPT_KINDS

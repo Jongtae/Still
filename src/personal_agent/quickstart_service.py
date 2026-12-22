@@ -3879,6 +3879,12 @@ class AgentService:
         return MemoryPrompts(self)
 
     @cached_property
+    def later_instructions(self):
+        """Whether the owner's later words replaced what a prepared notice says or offers (#2123)."""
+        from .later_instructions import LaterInstructions
+        return LaterInstructions(self)
+
+    @cached_property
     def settings_continuation_service(self):
         """MCP setup and Settings Work continuation over existing service state (#21)."""
         from .settings_continuation import SettingsContinuation
@@ -4011,8 +4017,8 @@ class AgentService:
     @cached_property
     def owner_acts(self):
         """The open items waiting for the owner, the one judgment over an owner act, and its settlement (#172)."""
-        from .owner_acts import OwnerActs
-        return OwnerActs(self)
+        from .checked_owner_acts import CheckedOwnerActs
+        return CheckedOwnerActs(self)
 
     def telegram_call(self,token,method,body):
         return self.telegram_delivery.telegram_call(token, method, body)

@@ -24,6 +24,7 @@ from . import preparations as prep
 from .agent_runtime import ToolError, not_run
 from .conversation_handoff import JUDGMENT_YES
 from .conversation_projection import TELEGRAM_RESULT_PREVIEW_CHARS
+from .later_instructions import CLEAR, REPLACED, UNCHECKED
 from .messages import msg
 from .quickstart_service import LOG
 from .quickstart_store import owner_words_work
@@ -518,6 +519,8 @@ class TermsService:
         if len(parts) != 3 or not parts[1].isdecimal():
             return None
         line_id, version, terms_digest = parts
+        if self.later_words(notification['fingerprint'], notification.get('job_id')) != CLEAR:
+            return None
         job = self.service.store.job(notification['job_id']) if notification.get('job_id') else None
         try:
             terms, _changed = self.confirm(line_id, int(version), terms_digest, by=lt.BY_BUTTON, job=job)
@@ -531,12 +534,26 @@ class TermsService:
         if len(parts) != 3 or not parts[1].isdecimal():
             return None
         line_id, version, terms_digest = parts
+        if self.later_words(fingerprint, work_id) != CLEAR:
+            return None
         job = self.service.store.job(work_id) if work_id else None
         try:
             terms, _changed = self.confirm(line_id, int(version), terms_digest, by=by, job=job)
         except (lt.TermsRefusal, el.LineRefusal):
             return None
         return terms
+
+    def later_words(self, fingerprint, work_id):
+        """Whether the owner's words since these terms were written replaced them (#2123); no model call."""
+        later = self.service.later_instructions
+        job, item = self.service.store.job(work_id) if work_id else None, later.terms_item(fingerprint)
+        return later.state(job, item) if job and item else CLEAR
+
+    def not_confirmed_text(self, notification):
+        """Why a confirm press applied nothing."""
+        found = self.later_words(notification.get('fingerprint'), notification.get('job_id'))
+        return msg({UNCHECKED: 'notice.later_words_unchecked', REPLACED: 'notice.later_words_replaced'}.get(
+            found, 'lines.terms_stale_button'))
 
     def open_offer(self, fingerprint, db):
         """``(brief, latest, running)`` while ``fingerprint`` names the latest, unconfirmed version; else None."""
