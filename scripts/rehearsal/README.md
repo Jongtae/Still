@@ -23,7 +23,7 @@ PYTHONPATH=src python3 scripts/rehearsal/run.py --domains parcel     # one domai
     - a tracking lookup that takes the invoice as 12 digits without dashes, while the owner writes it with dashes.
   - Both count documentation fetches.
 - `run.py` sets up the scratch store:
-  - it copies only the owner's AI route (`family_setup.share_ai_route` plus the Judgment AI's recorded CLI checks);
+  - it copies only the owner's AI route (`copy_ai_route` in `run.py` plus the Judgment AI's recorded CLI checks);
   - the store lives in `~/.local/share/agentos-rehearsal`, so the Judgment AI's qualification, which is bound to the store path, is earned once;
   - every run starts without a secret set, and so without a function library.
 - **Per domain, two owner requests on the same connection.** The driver acts only where the owner acts: it confirms the proposed secret set and enters values on the one-time page, reading field names and labels as a person would.

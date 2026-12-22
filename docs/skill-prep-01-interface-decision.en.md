@@ -225,7 +225,7 @@ No live model, live GitHub download during tests, or owner account was used. Mod
 
 - **Content only.** It directs the worker to the existing `settings_read` and `settings_change` tools and their owning services. It adds no tool, setter or confirmation of its own.
 - **Not blocked by C16.** It names no owner task, site or provider. It describes Still's own settings, so it does not need the section 8 amendment that site and task know-how waits for.
-- **One bounded service change.** Repeating a request to create a family assistant (`family add`) is now refused when a paired assistant on this Mac already has that name, the owner's own assistant included. An unfinished setup can still be requested again; the existing setter reuses it. The change only narrows what a draft may do.
+- **One bounded service change.** Repeating a request to create a family assistant (`family add`) was refused (at the time of this decision) when a paired assistant on this Mac already had that name, the owner's own assistant included. An unfinished setup can still be requested again; the existing setter reuses it. The change only narrowed what a draft may do. The `family add` command has since been removed.
 - **Existing semantics are kept and cited, not changed:**
   - Main AI continuity: a running Work keeps its route snapshot (`test_ai_route_selection`).
   - The #814 draft contract: a Work that drafted a change reports that change as waiting for the owner.
