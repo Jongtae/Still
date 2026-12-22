@@ -596,20 +596,40 @@ class MemoryServiceTests(unittest.TestCase):
         self.assertEqual(accepted["content"], "one")
 
     def test_candidate_approval_secret_first_use_is_atomic_across_store_instances(self):
-        self.store.secret("memory_approval_secret", "legacy-secret")
         second_store = QuickStore(self.root)
         first = self.store.save_memory_candidate(None, "meeting-time", "morning", owner_id="owner-a", work_id="work-a")
         second = second_store.save_memory_candidate(None, "food", "vegetarian", owner_id="owner-a", work_id="work-b")
         barrier = threading.Barrier(2)
+        first_secret, second_secret = self.store.secret, second_store.secret
 
-        def issue(store, work_id, candidate):
-            barrier.wait(timeout=5)
-            return store.issue_candidate_memory_approval("owner-a", work_id, candidate["id"], candidate["content_digest"])
+        def coordinated(original):
+            def call(key, value=None, create=None):
+                if key != "memory_exact_approval_secret" or create is None:
+                    return original(key, value, create)
 
-        with ThreadPoolExecutor(max_workers=2) as pool:
-            first_future = pool.submit(issue, self.store, "work-a", first)
-            second_future = pool.submit(issue, second_store, "work-b", second)
-            first_approval, second_approval = first_future.result(), second_future.result()
+                def slow_create():
+                    # Without the cross-process lock both instances would reach this point having seen no
+                    # secret, and each would mint its own; with it the second waits until the first has written.
+                    try:
+                        barrier.wait(timeout=0.2)
+                    except threading.BrokenBarrierError:
+                        pass
+                    return create()
+                return original(key, value, slow_create)
+            return call
+
+        self.store.secret = coordinated(first_secret)
+        second_store.secret = coordinated(second_secret)
+        try:
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                first_future = pool.submit(self.store.issue_candidate_memory_approval,
+                                           "owner-a", "work-a", first["id"], first["content_digest"])
+                second_future = pool.submit(second_store.issue_candidate_memory_approval,
+                                            "owner-a", "work-b", second["id"], second["content_digest"])
+                first_approval, second_approval = first_future.result(), second_future.result()
+        finally:
+            self.store.secret, second_store.secret = first_secret, second_secret
+        # Each approval verifies through the other instance: both used the one secret.
         for store, work_id, candidate, approval in (
             (second_store, "work-a", first, first_approval), (self.store, "work-b", second, second_approval)
         ):
@@ -617,7 +637,6 @@ class MemoryServiceTests(unittest.TestCase):
                 "owner-a", work_id, candidate["id"], candidate["content_digest"], approval["approval_token"]
             )
             self.assertEqual(accepted["content"], candidate["content"])
-        self.assertEqual(second_store.secret("memory_approval_secret"), "legacy-secret")
 
     def test_private_rows_require_exact_owner_binding(self):
         memory = self.service.remember("owner-a", "work-a", "food", "vegetarian")
