@@ -86,11 +86,6 @@ OUTCOME_MALFORMED = 'malformed'
 OUTCOME_REJECTED = 'context_rejected'
 OUTCOME_CANCELLED = 'cancelled'
 
-#: Low confidence is not an engine outcome: a provider answers and reports
-#: its probability, and `DecisionPolicy` decides that the answer is unknown.
-NON_ANSWERS = frozenset({OUTCOME_UNAVAILABLE, OUTCOME_TIMEOUT, OUTCOME_MALFORMED,
-                         OUTCOME_REJECTED, OUTCOME_CANCELLED})
-
 #: A DecisionContext larger than this is rejected before any provider call.
 #: Decisions are bounded questions over a few attributable facts, not a
 #: channel for history, Memory or documents.
@@ -102,10 +97,6 @@ MAX_CONTEXT_CHARS = 6000
 # #155: the owner typed the approval and was asked for it again.
 # #674: the shortfalls the gap and note report, as handles on Still's typed record.
 GAP_INSTRUCTION = prompt('gap_instruction')
-
-#: ``DecisionConfidence.engine`` of a route that cannot answer ``choose_many``
-#: (the Jev API has no multi-selection type), so callers can say so truthfully.
-MULTI_SELECTION_UNSUPPORTED = 'multi-selection-unsupported'
 
 #: The selection candidate a provider may pick to say "none of these".
 NO_CANDIDATE = 'none-of-these'
@@ -272,16 +263,6 @@ class SelectionDecision(_Decision):
         self.choice = choice if outcome == OUTCOME_DECIDED else None
 
 
-class SelectionSetDecision(_Decision):
-    """Which of the declared candidates apply (zero or more)."""
-    __slots__ = ('choices', 'candidates')
-
-    def __init__(self, outcome, choices=None, candidates=(), confidence=None):
-        super().__init__(outcome, confidence)
-        self.candidates = tuple(candidates)
-        self.choices = frozenset(choices or ()) if outcome == OUTCOME_DECIDED else None
-
-
 class StructuredDecision(_Decision):
     """One answer shaped by a caller-declared JSON schema (#710).
 
@@ -294,15 +275,6 @@ class StructuredDecision(_Decision):
     def __init__(self, outcome, data=None, confidence=None):
         super().__init__(outcome, confidence)
         self.data = dict(data) if outcome == OUTCOME_DECIDED and isinstance(data, dict) else None
-
-
-class ScoreDecision(_Decision):
-    __slots__ = ('score', 'scale')
-
-    def __init__(self, outcome, score=None, scale=(0, 1), confidence=None):
-        super().__init__(outcome, confidence)
-        self.scale = tuple(scale)
-        self.score = score if outcome == OUTCOME_DECIDED else None
 
 
 # --- the contract ------------------------------------------------------------
@@ -327,18 +299,6 @@ class DecisionEngine:
         ``NO_CANDIDATE`` is always an admissible choice."""
         raise NotImplementedError
 
-    def score(self, context, question, scale=(0, 1)):
-        """Rate ``context`` against ``question`` on ``scale``.  -> ScoreDecision"""
-        raise NotImplementedError
-
-    def choose_many(self, context, candidates, question):
-        """Which of ``candidates`` (zero or more) answer ``question``?
-        -> SelectionSetDecision.  An engine that cannot answer a multi-selection
-        says so: the default is an explicit non-answer marked
-        ``MULTI_SELECTION_UNSUPPORTED``, never a guess."""
-        return SelectionSetDecision(OUTCOME_UNAVAILABLE, candidates=candidates,
-                                    confidence=DecisionConfidence(engine=MULTI_SELECTION_UNSUPPORTED))
-
     def structured(self, context, question, schema, valid=None):
         """One answer shaped by ``schema`` (a JSON-schema object whose
         properties the caller declares; ``confidence`` is added by the
@@ -362,15 +322,6 @@ class UnavailableDecisionEngine(DecisionEngine):
     def choose(self, context, candidates, question):
         return SelectionDecision(OUTCOME_UNAVAILABLE, candidates=candidates,
                                  confidence=DecisionConfidence(failure=self.reason, sent=False))
-
-    def score(self, context, question, scale=(0, 1)):
-        return ScoreDecision(OUTCOME_UNAVAILABLE, scale=scale,
-                             confidence=DecisionConfidence(failure=self.reason, sent=False))
-
-    def choose_many(self, context, candidates, question):
-        return SelectionSetDecision(OUTCOME_UNAVAILABLE, candidates=candidates,
-                                    confidence=DecisionConfidence(engine=MULTI_SELECTION_UNSUPPORTED, sent=False,
-                                                                  failure=self.reason))
 
     def structured(self, context, question, schema, valid=None):
         return StructuredDecision(OUTCOME_UNAVAILABLE, confidence=DecisionConfidence(engine=STRUCTURED_UNSUPPORTED,
@@ -428,12 +379,6 @@ class RoutedDecisionEngine(DecisionEngine):
     def choose(self, context, candidates, question):
         return self._engine(context).choose(context, candidates, question)
 
-    def score(self, context, question, scale=(0, 1)):
-        return self._engine(context).score(context, question, scale)
-
-    def choose_many(self, context, candidates, question):
-        return self._engine(context).choose_many(context, candidates, question)
-
     def structured(self, context, question, schema, valid=None):
         engine = self._engine(context)
         method = getattr(engine, 'structured', None)
@@ -453,8 +398,8 @@ class FixtureDecisionEngine(DecisionEngine):
     request the owner's route answers with HTTP 400.
     """
 
-    def __init__(self, judge=None, choose=None, score=None, choose_many=None, structured=None):
-        self._judge, self._choose, self._score, self._choose_many = judge, choose, score, choose_many
+    def __init__(self, judge=None, choose=None, structured=None):
+        self._judge, self._choose = judge, choose
         self._structured = structured
         self.asked = []
 
@@ -469,18 +414,6 @@ class FixtureDecisionEngine(DecisionEngine):
         self.asked.append(('choose', context, tuple(candidates), question))
         result = self._choose(context, candidates, question) if self._choose else None
         return result if result is not None else SelectionDecision(OUTCOME_UNAVAILABLE, candidates=candidates)
-
-    def score(self, context, question, scale=(0, 1)):
-        if not context.admit():return UnavailableDecisionEngine().score(context, question, scale)
-        self.asked.append(('score', context, question, scale))
-        result = self._score(context, question, scale) if self._score else None
-        return result if result is not None else ScoreDecision(OUTCOME_UNAVAILABLE, scale=scale)
-
-    def choose_many(self, context, candidates, question):
-        if not context.admit():return UnavailableDecisionEngine().choose_many(context, candidates, question)
-        self.asked.append(('choose_many', context, tuple(candidates), question))
-        result = self._choose_many(context, candidates, question) if self._choose_many else None
-        return result if result is not None else SelectionSetDecision(OUTCOME_UNAVAILABLE, candidates=candidates)
 
     def structured(self, context, question, schema, valid=None):
         # A fixture without a structured script is an engine that cannot
@@ -549,15 +482,6 @@ class DecisionPolicy:
             return 'unknown'
         return 'yes' if decision.answer else 'no'
 
-    def selection_set(self, decision):
-        """The chosen subset (possibly empty) when decided with enough
-        confidence and every choice is a declared candidate, else None."""
-        if not decision.decided or decision.choices is None or not self._confident(decision, self.selection_threshold):
-            return None
-        if not decision.choices <= set(decision.candidates):
-            return None
-        return frozenset(decision.choices)
-
     def confident_binary(self, decision):
         """True when a decided answer met the binary threshold."""
         return decision.decided and self._confident(decision, self.binary_threshold)
@@ -587,7 +511,6 @@ DEFAULT_DECISION_PROVIDER = {'provider': 'openai', 'endpoint': 'https://api.open
                              'model': DEFAULT_DECISION_MODEL}
 
 DECISION_SYSTEM = prompt('decision_system')
-_SYSTEM = DECISION_SYSTEM
 
 _DECIDE_TOOL = 'decide'
 
@@ -663,34 +586,6 @@ class SchemaDecisionEngine(DecisionEngine):
             lambda d: d.get('choice') in options)
         return SelectionDecision(outcome, data.get('choice'), candidates, confidence)
 
-    def score(self, context, question, scale=(0, 1)):
-        low, high = float(scale[0]), float(scale[1])
-        schema = {'type': 'object', 'additionalProperties': False,
-                  'properties': {'score': {'type': 'number', 'minimum': low, 'maximum': high},
-                                 'confidence': {'type': 'number', 'minimum': 0, 'maximum': 1}},
-                  'required': ['score', 'confidence']}
-        outcome, data, confidence = self._ask(
-            context, 'score', f'Question: {question}\nScore from {low:g} to {high:g}.', schema,
-            lambda d: isinstance(d.get('score'), (int, float)) and not isinstance(d.get('score'), bool)
-            and low <= d.get('score') <= high)
-        return ScoreDecision(outcome, data.get('score'), (low, high), confidence)
-
-    def choose_many(self, context, candidates, question):
-        options = [*dict.fromkeys(str(c) for c in candidates)]
-        schema = {'type': 'object', 'additionalProperties': False,
-                  # No `uniqueItems`: not every structured-output transport
-                  # accepts it; uniqueness is checked after parsing below.
-                  'properties': {'choices': {'type': 'array', 'items': {'type': 'string', 'enum': options},
-                                             'maxItems': len(options)},
-                                 'confidence': {'type': 'number', 'minimum': 0, 'maximum': 1}},
-                  'required': ['choices', 'confidence']}
-        outcome, data, confidence = self._ask(
-            context, 'choose_many',
-            f'Question: {question}\nList every candidate that applies (possibly none) from: {", ".join(options)}',
-            schema, lambda d: isinstance(d.get('choices'), list) and all(c in options for c in d['choices'])
-            and len(set(d['choices'])) == len(d['choices']))
-        return SelectionSetDecision(outcome, data.get('choices'), candidates, confidence)
-
     def structured(self, context, question, schema, valid=None):
         # The caller's object schema plus the confidence every answer carries.
         properties = dict(schema.get('properties') or {})
@@ -724,8 +619,7 @@ class SchemaDecisionEngine(DecisionEngine):
 
     #: The decided value an audit record keeps.  A ``structured`` answer
     #: (#710) may carry owner-derived text, so none of it is kept.
-    _ANSWER_FIELD = {'judge': 'answer', 'choose': 'choice', 'score': 'score', 'choose_many': 'choices',
-                     'structured': None}
+    _ANSWER_FIELD = {'judge': 'answer', 'choose': 'choice', 'structured': None}
 
     def _done(self, context, kind, outcome, data, confidence, started, failure='', diagnostics=None, sent=False,
               timing=None, usage=None, delivery=None):
@@ -873,7 +767,7 @@ class ModelDecisionEngine(SchemaDecisionEngine):
             return self._done(context, kind, OUTCOME_REJECTED, {}, DecisionConfidence(**identity), started)
         # #1139: the judgment instructions are fixed, so the Anthropic request caches them (and the
         # tool before them) for an hour.
-        messages = [{'role': 'system', 'content': _SYSTEM, STATIC_PREFIX_KEY: len(_SYSTEM)},
+        messages = [{'role': 'system', 'content': DECISION_SYSTEM, STATIC_PREFIX_KEY: len(DECISION_SYSTEM)},
                     {'role': 'user', 'content': f'Purpose: {context.purpose}\n{rendered}\n\n{question}'}]
         tools = [{'type': 'function', 'function': {'name': _DECIDE_TOOL, 'description': 'Record the judgment.',
                                                    'parameters': schema}}]

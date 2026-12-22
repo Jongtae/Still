@@ -38,7 +38,7 @@ The concrete Python interfaces are in [decision.py](../src/personal_agent/decisi
 | Interface | Purpose |
 | --- | --- |
 | `DecisionContext` | Bounded attributable caller input, including the applicable admission/budget context. |
-| `BinaryDecision`, `SelectionDecision`, `SelectionSetDecision`, `ScoreDecision` | A typed answer to the declared question, with confidence and explicit non-answer outcomes. |
+| `BinaryDecision`, `SelectionDecision` | A typed answer to the declared question, with confidence and explicit non-answer outcomes. |
 | `StructuredDecision` | A caller-schema answer, validated before use. |
 | `DecisionEngine` | Provider-neutral judgment interface. |
 | `DecisionPolicy` | Still-owned acceptance of the returned shape, candidates and confidence; never delegated authority. |

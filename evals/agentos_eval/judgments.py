@@ -434,7 +434,7 @@ class _MeasuredEngine:
 
     def __getattr__(self, name):
         method = getattr(self.engine, name)
-        if name not in ('judge', 'judge_explained', 'choose', 'choose_many', 'structured', 'score'):
+        if name not in ('judge', 'judge_explained', 'choose', 'structured'):
             return method
 
         def measured(context, *args, **kwargs):

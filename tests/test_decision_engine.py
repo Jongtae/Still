@@ -15,7 +15,7 @@ from personal_agent.decision import (DEFAULT_DECISION_MODEL, MAX_CONTEXT_CHARS, 
                                      OUTCOME_CANCELLED, OUTCOME_DECIDED, OUTCOME_MALFORMED, OUTCOME_REJECTED, OUTCOME_TIMEOUT,
                                      OUTCOME_UNAVAILABLE, BinaryDecision, DecisionContext,
                                      DecisionPolicy, FixtureDecisionEngine, ModelDecisionEngine,
-                                     ScoreDecision, SelectionDecision, UnavailableDecisionEngine,
+                                     SelectionDecision, UnavailableDecisionEngine,
                                      fixture_confidence)
 from personal_agent.providers import ModelAdapter, ProviderError
 from personal_agent.quickstart_service import AgentService
@@ -66,7 +66,6 @@ class ContractTests(unittest.TestCase):
     def test_only_a_decided_outcome_carries_an_answer(self):
         self.assertIsNone(BinaryDecision(OUTCOME_UNAVAILABLE, True).answer)
         self.assertIsNone(SelectionDecision(OUTCOME_TIMEOUT, 'a', ('a',)).choice)
-        self.assertIsNone(ScoreDecision(OUTCOME_MALFORMED, 0.5).score)
         self.assertTrue(BinaryDecision(OUTCOME_DECIDED, False, fixture_confidence()).decided)
 
     def test_the_unavailable_engine_never_answers(self):
@@ -74,7 +73,6 @@ class ContractTests(unittest.TestCase):
         context = DecisionContext('test', {'a': 'b'})
         self.assertEqual(engine.judge(context, 'p').outcome, OUTCOME_UNAVAILABLE)
         self.assertEqual(engine.choose(context, ('x',), 'q').outcome, OUTCOME_UNAVAILABLE)
-        self.assertEqual(engine.score(context, 'q').outcome, OUTCOME_UNAVAILABLE)
 
     def test_the_fixture_engine_records_questions_and_defaults_to_unavailable(self):
         engine = FixtureDecisionEngine(judge=lambda c, p: BinaryDecision(OUTCOME_DECIDED, True, fixture_confidence()))
@@ -234,20 +232,16 @@ class ModelEngineTests(unittest.TestCase):
         self.assertEqual(decision.confidence.model, DEFAULT_DECISION_MODEL)
         self.assertEqual(audit[0]['observed_model'], 'not reported')
 
-    def test_choose_and_score_validate_the_provider_answer_against_the_declared_range(self):
+    def test_choose_validates_the_provider_answer_against_the_declared_candidates(self):
         transport = ScriptedTransport(openai_tool_reply({'choice': 'b', 'confidence': 0.7}),
                                       openai_tool_reply({'choice': 'not-offered', 'confidence': 0.7}),
-                                      openai_tool_reply({'score': 4, 'confidence': 0.8}),
-                                      openai_tool_reply({'score': 11, 'confidence': 0.8}))
+)
         engine, _audit = engine_for(transport)
         chosen = engine.choose(self.context(), ('a', 'b'), 'which?')
         self.assertEqual((chosen.outcome, chosen.choice), (OUTCOME_DECIDED, 'b'))
         self.assertEqual(transport.calls[0]['body']['tools'][0]['parameters']['properties']['choice']['enum'],
                          ['a', 'b', NO_CANDIDATE])
         self.assertEqual(engine.choose(self.context(), ('a', 'b'), 'which?').outcome, OUTCOME_MALFORMED)
-        scored = engine.score(self.context(), 'how?', (0, 10))
-        self.assertEqual((scored.outcome, scored.score), (OUTCOME_DECIDED, 4))
-        self.assertEqual(engine.score(self.context(), 'how?', (0, 10)).outcome, OUTCOME_MALFORMED)
 
     def test_every_failure_is_an_explicit_outcome_and_none_becomes_an_answer(self):
         cases = (

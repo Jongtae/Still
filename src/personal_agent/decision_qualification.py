@@ -7,9 +7,7 @@ that passes, using the per-case latency recorded here.  The suite
 exercises the same typed ``DecisionEngine`` contract production uses: the
 conversation cases go through ``ConversationJudgments`` (the production
 caller) and the remaining cases through ``DecisionEngine.choose`` with
-Still ``DecisionPolicy``.  Since ``decision-qualification/2`` one case
-exercises the ``choose_many`` envelope (#605): a route that cannot answer a
-multi-selection (Jev) does not qualify for that role.  It does not benchmark coding or general
+Still ``DecisionPolicy``.  It does not benchmark coding or general
 knowledge, and passing it is fixture/probe evidence for this role only.
 
 Every case context is synthetic: no owner conversation, Memory, file or

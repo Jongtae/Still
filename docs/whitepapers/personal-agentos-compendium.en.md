@@ -335,7 +335,7 @@ On 2026-09-24 the owner chose model-backed semantic judgment as the default ([#4
 
 | Layer | What it does | Who |
 |---|---|---|
-| Judgment and inference | A bounded answer with uncertainty (`choose`, `score`, `judge`, `choose_many`, `structured`) | A replaceable decision engine |
+| Judgment and inference | A bounded answer with uncertainty (`choose`, `judge`, `structured`) | A replaceable decision engine |
 | Policy and authority | Thresholds, escalation conditions, authority checks | Still's deterministic rules |
 | Execution | Calling capabilities and runtimes under current Grants | Runtimes |
 
