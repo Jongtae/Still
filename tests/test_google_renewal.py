@@ -871,3 +871,54 @@ class OwnClientSettingsTest(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class CalendarReadFailureKeepsWriteTest(unittest.TestCase):
+    """#2139: a refused read revokes the read grant only, and the first read already says reconnect."""
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.raw = QuickStore(temp.name)
+        key = Fernet.generate_key()
+        self.clock = [1_000.0]
+        self.store = EncryptedCalendarSecretStore(self.raw, lambda: key)
+        self.registry = ConnectorRegistry(self.store, (), clock=lambda: self.clock[0])
+        self.oauth = CalendarOAuth(self.store, 'n.apps.googleusercontent.com',
+                                   'http://127.0.0.1:8787/oauth/calendar/callback', registry=self.registry,
+                                   now=lambda: self.clock[0], allow_localhost=True)
+        self.exchange = Exchange(' '.join(CALENDAR_SPEC.required_scopes))
+        write = Exchange(' '.join(CALENDAR_WRITE_SPEC.required_scopes))
+        for write_grant, exchange in ((False, self.exchange), (True, write)):
+            offer = self.oauth.begin_oauth(OWNER, write=write_grant)
+            self.oauth.complete_oauth(OWNER, {'state': state_of(offer), 'code': 'c'}, exchange)
+
+    def query(self, opener):
+        from personal_agent.calendar import CalendarError
+        transport = calendar_transport(self.store, self.registry, OWNER, now=lambda: self.clock[0],
+                                       oauth=self.oauth, exchange=self.exchange, opener=opener)
+        with self.assertRaises(CalendarError) as caught:
+            CalendarConnector(self.raw, GoogleCalendar(transport), registry=self.registry).query(
+                OWNER, '2026-10-09T00:00:00+00:00', '2026-10-10T00:00:00+00:00', 'UTC')
+        return caught.exception
+
+    def states(self):
+        return tuple(self.registry.status(OWNER, spec.connector_id).state.value
+                     for spec in (CALENDAR_SPEC, CALENDAR_WRITE_SPEC))
+
+    def test_a_refused_token_and_refused_renewal_revoke_only_the_read_grant(self):
+        def opener(*args):
+            raise GoogleCalendarHTTPError(401)
+        self.exchange.renewal = lambda: oauth_error(400, 'invalid_grant')
+        error = self.query(opener)
+        self.assertEqual((error.reason, error.recovery), ('scope-expired', 'reconnect'))
+        self.assertEqual(self.states(), ('reauth_required', 'connected'))
+
+    def test_an_expired_read_token_whose_renewal_is_refused_says_reconnect_on_the_first_read(self):
+        self.clock[0] += 7200
+        self.exchange.renewal = lambda: oauth_error(400, 'invalid_grant')
+        sent = []
+        error = self.query(lambda *args: sent.append(args) or {'items': []})
+        self.assertEqual(sent, [], 'nothing is sent with an expired token')
+        self.assertEqual((error.reason, error.recovery), ('scope-expired', 'reconnect'))
+        self.assertEqual(self.states(), ('reauth_required', 'connected'))

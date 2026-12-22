@@ -92,7 +92,12 @@ class GoogleCalendar:
             raise GoogleCalendarError("provider-rejected") from None
         except (TimeoutError, OSError):
             raise GoogleCalendarError("provider-timeout") from None
-        except Exception:
+        except Exception as error:
+            from .calendar_oauth import CalendarOAuthError
+            # #2139: a read grant that must be (re)connected is an expiry, so
+            # the first refused read already offers the connection.
+            if isinstance(error, CalendarOAuthError) and error.reason in {"reauth_required", "connection_required"}:
+                raise GoogleCalendarError("scope-expired") from None
             # Injected transports and response decoders are an external trust
             # boundary. Never expose their exception text.
             raise GoogleCalendarError("provider-error") from None
