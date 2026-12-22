@@ -127,6 +127,46 @@ class JudgedContinuityTests(_Case):
         self.assertEqual(self.model_calls[before]['messages'][-1]['content'], '4시로 해 줘')
 
 
+    def scheduled_run(self, goal):
+        """#2137: a scheduled run of an accepted row, started as the scheduler starts it."""
+        from personal_agent import preparations as prep
+        row = self.service.preparations.create(kind='prepare', goal=goal, due_at=self.now, timezone='Asia/Seoul',
+                                               recurrence=None, channel='telegram', created_from='settings',
+                                               state=prep.STATE_SCHEDULED, accepted_by=prep.ACCEPTED_OWNER_SETTINGS)
+        return self.service.preparations.start(self.service.preparations.get(row['id']), channel='telegram',
+                                               chat_id=CHAT, now=self.now)
+
+    def test_a_scheduled_run_is_not_read_as_the_owners_follow_up_2137(self):
+        # #2137: the run's goal is the owner's earlier words, not a message typed now.  It was judged as a
+        # follow-up and linked to the owner's earlier Work as a correction, and became the conversation focus.
+        earlier = self.earlier_work()
+        focus_before = self.service.conversation_focus.current().get('work_id')
+        self.relations({'4시로 해 줘': FOLLOWUP_CORRECTION})
+        self.script = [{'content': '확인했어요.'}] * 2
+        run = self.scheduled_run('4시로 해 줘')
+        self.assertTrue(self.service.run_one())
+        job = self.store.job(run)
+        self.assertEqual(job['status'], 'succeeded', job.get('error'))
+        self.assertEqual((job['relation_kind'], job['related_job_id']), (None, None))
+        self.assertEqual(self.followup_facts(), [])
+        self.assertEqual(self.service.conversation_focus.current().get('work_id'), focus_before)
+        self.assertEqual(self.store.job(earlier)['status'], 'succeeded')
+
+    def test_a_scheduled_run_is_never_judged_a_cancel_of_the_owners_work_2137(self):
+        # A goal that reads like "cancel that" is the schedule's own instruction; it is not asked against the
+        # owner's Works (``cancel_focused_work`` could withdraw a queued or parked owner Work).
+        from personal_agent.conversation_handoff import FOLLOWUP_CANCEL
+        earlier = self.earlier_work()
+        self.relations({'그거 취소해': FOLLOWUP_CANCEL})
+        self.script = [{'content': '확인했어요.'}] * 2
+        run = self.scheduled_run('그거 취소해')
+        self.assertTrue(self.service.run_one())
+        job = self.store.job(run)
+        self.assertEqual(job['status'], 'succeeded', job.get('error'))
+        self.assertEqual((job['relation_kind'], job['related_job_id']), (None, None))
+        self.assertEqual(self.followup_facts(), [])
+        self.assertEqual(self.store.job(earlier)['status'], 'succeeded')
+
 SAVED_CONTEXT_REQUEST = '저장한 기록 참고해서 회의 준비해줘'
 
 

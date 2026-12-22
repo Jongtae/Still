@@ -1723,11 +1723,26 @@ class QuickStore:
                  work_id, OWNER_FACT_TURNS)).fetchall()
         return [row['message'] for row in rows]
 
+    def delivered_owner_steers(self, work_id):
+        """#2137: the owner's typed messages that reached this running Work's worker, newest first.
+
+        A fact typed while the Work ran is as much the owner's words as the request (#1951); forwarded or
+        quoted messages, forgotten turns and messages not yet handed to the worker are left out.
+        """
+        with self.db() as db:
+            rows = db.execute(
+                f"SELECT j.message FROM work_steers s JOIN jobs j ON j.id=s.source_job_id "
+                f"WHERE s.job_id=? AND s.delivered_at IS NOT NULL AND {OWNER_WORDS_SQL} "
+                f"AND NOT {forgotten_turn('user', 'j.id')} ORDER BY s.created DESC LIMIT ?",
+                (work_id, OWNER_FACT_TURNS)).fetchall()
+        return [row['message'] for row in rows]
+
     def owner_stated_value(self, work_id, value):
         """Literal containment uses the same owner-only window as the paraphrase judgment."""
         from .owner_model import normalized
         value = normalized(value)
-        return bool(value) and any(value in normalized(words) for words in self.owner_fact_words(work_id))
+        return bool(value) and any(value in normalized(words) for words in
+                                   (*self.delivered_owner_steers(work_id), *self.owner_fact_words(work_id)))
 
     def save_memory_candidate(self, job_id, memory_key, content, owner_id='local-owner', work_id=None, *, source=None):
         memory_key,content=self._memory_value(memory_key,content)

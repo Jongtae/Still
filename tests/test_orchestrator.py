@@ -423,11 +423,18 @@ class EarlyPlanContinuity(Harness):
             return future
 
         def record_continuity(*args, **kwargs):
-            # #1759: only a retry (which migrates the budget) or a cancel waits for the speculative plan;
+            # #1759: only a retry (which migrates the budget) waits for the speculative plan here;
             # a reference or correction link is recorded without waiting (test_routing_stale_plan_1759).
-            if relation in ('retry', 'cancel'):
-                self.assertTrue(futures[0].done(), 'settle before migrating the budget or ending the turn')
+            if relation == 'retry':
+                self.assertTrue(futures[0].done(), 'settle before migrating the budget')
             return record(*args, **kwargs)
+
+        complete = self.service.complete_continuity_turn
+
+        def complete_continuity_turn(*args, **kwargs):
+            # #2137: an executed cancel waits for it only where the turn ends.
+            self.assertTrue(futures[0].done(), 'settle before ending the turn')
+            return complete(*args, **kwargs)
 
         runs, route = [], self.service._route_work
 
@@ -436,6 +443,7 @@ class EarlyPlanContinuity(Harness):
             return route(run)
         with mock.patch.object(self.service, 'start_early_judgment', start_early), \
                 mock.patch.object(self.service, 'record_continuity', record_continuity), \
+                mock.patch.object(self.service, 'complete_continuity_turn', complete_continuity_turn), \
                 mock.patch.object(self.service, '_route_work', routed):
             job, row = self.run_work('Current request')
         self.assertTrue(futures[0].done(), 'no speculative judgment outlives its Work')

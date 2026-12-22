@@ -3556,14 +3556,14 @@ class AgentService:
 
         `/context id[,id] -- request` prevents a pasted inbox item from ever
         being selected implicitly from a natural-language Telegram message.
+        Any other ``/context`` text is the guided choice (``guided_context_request``).
+        #2137: this never raises; it runs inside the intake transaction that
+        advances the Telegram cursor, so a refusal there stopped all later intake.
         """
         if not isinstance(text,str) or not text.startswith('/context '):return None
-        # ``/context <request>`` with no ids is the guided choice (``guided_context_request``).
-        if ' -- ' not in text:return None
         match=re.fullmatch(r'/context\s+([0-9a-fA-F-]{1,36}(?:\s*,\s*[0-9a-fA-F-]{1,36}){0,19})\s+--\s+(.+)',text.strip(),re.S)
-        if not match:raise ValueError(msg('quickstart_service.context_command_format'))
-        event_ids=[item.strip() for item in match.group(1).split(',')]
-        if len(set(event_ids))!=len(event_ids):raise ValueError(msg('quickstart_service.duplicate_context'))
+        if not match:return None
+        event_ids=list(dict.fromkeys(item.strip() for item in match.group(1).split(',')))
         request=match.group(2).strip()
         if not request:return None
         return event_ids,request
@@ -3580,7 +3580,7 @@ class AgentService:
         never attaches anything by itself: it only opens an owner-only choice
         message whose labels contain no captured content.
         """
-        if not isinstance(text,str) or not text.startswith('/context ') or ' -- ' in text:return None
+        if not isinstance(text,str) or not text.startswith('/context ') or AgentService.parse_context_request(text):return None
         request=text[len('/context '):].strip()
         return request or None
 

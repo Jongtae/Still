@@ -8699,18 +8699,6 @@
   "ja": "先にモデルを接続してください。",
   "zh": "请先连接模型。"
  },
- "quickstart_service.context_command_format": {
-  "ko": "컨텍스트 요청은 /context 항목ID[,항목ID] -- 요청 형식으로 보내세요.",
-  "en": "Send context requests as /context itemID[,itemID] -- request.",
-  "ja": "コンテキストのリクエストは /context 項目ID[,項目ID] -- リクエスト の形式で送ってください。",
-  "zh": "请按 /context 项目ID[,项目ID] -- 请求 的格式发送上下文请求。"
- },
- "quickstart_service.duplicate_context": {
-  "ko": "같은 컨텍스트 항목을 두 번 연결할 수 없어요.",
-  "en": "The same context item cannot be attached twice.",
-  "ja": "同じコンテキスト項目を2回添付できません。",
-  "zh": "同一上下文项目不能附加两次。"
- },
  "quickstart_service.recent_context": {
   "ko": "최근 {kind} {index}",
   "en": "Recent {kind} {index}",
