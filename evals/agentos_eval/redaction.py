@@ -45,8 +45,8 @@ class Redactor:
         self.pattern = pattern if pattern is not None else secret_pattern()
 
     @classmethod
-    def for_seed(cls, seed=None):
-        return cls(secret_values([seed, LIVE_DATA]))
+    def for_seed(cls, seed=None, *folders):
+        return cls(secret_values([seed, LIVE_DATA, *folders]))
 
     def __call__(self, text):
         text = str(text or '')
