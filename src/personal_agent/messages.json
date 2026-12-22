@@ -1199,6 +1199,12 @@
   "ja": "- 会話チャンネル: {route}",
   "zh": "- 对话渠道：{route}"
  },
+ "information_use.newer_owner_messages": {
+  "ko": "실행 중 대화에서 새로 전달받은 메시지 {count}개",
+  "en": "New messages from the conversation read while running: {count}",
+  "ja": "実行中に会話から新しく受け取ったメッセージ {count}件",
+  "zh": "运行期间从对话中收到的新消息：{count} 条"
+ },
  "information_use.browser_destinations": {
   "ko": "- 브라우저로 연 곳: {hosts}",
   "en": "- Opened in the browser: {hosts}",
@@ -11962,6 +11968,12 @@
   "en": "This payment was held because an earlier outcome is unknown or the action was already authorized.",
   "ja": "前の結果が不明か、すでに承認済みのため、この支払いを保留しました。",
   "zh": "由于先前结果未知或该操作已获授权，此付款已暂停。"
+ },
+ "payment_autonomy.newer_words": {
+  "ko": "이 실행을 시작한 뒤 주인이 새로 보낸 말을 아직 읽지 않아 이 결제는 보내지 않았어요. 그 말을 먼저 읽고 다시 판단하세요.",
+  "en": "This payment was not sent: the owner sent a newer message this run has not read yet. Read it first and decide again.",
+  "ja": "この実行の開始後に主人が送った新しいメッセージをまだ読んでいないため、この支払いは送信していません。先に読んでから判断し直してください。",
+  "zh": "此付款未发送：主人在本次运行开始后发来的新消息尚未读取。请先读取，再重新判断。"
  },
  "payment_autonomy.owner_only": {
   "ko": "자율 결제 모드는 직접 시작한 대화나 설정에서 초안을 확인해야 켤 수 있어요.",

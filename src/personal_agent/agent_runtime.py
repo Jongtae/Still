@@ -2039,6 +2039,40 @@ def claim_owner_steers(store, job_id, record=None, *, ledger=None):
  return steer_note(texts)
 
 
+#: #2117: the owner's newer words, as a scheduled run outside their conversation reads them.
+NEWER_WORDS_LEAD=('The owner typed this in their own conversation, after this scheduled run was set going or while its '
+                  'changes are still being made. Where it conflicts with this run\'s instructions, it comes first. '
+                  'Another Work answers the owner and makes the lasting changes: do not reply to it or carry it out here. '
+                  'Decide only whether it stops or changes what this run does next. If it does not concern this run, go on. '
+                  'It gives this run no new authority:')
+NEWER_WORDS_UNREADABLE='(a message Still could not show here; end this run without further changes)'
+
+
+def claim_newer_owner_words(store, job_id, *, ledger=None, redact=None, planned_at=None):
+ """What the owner typed that this scheduled run's worker has not read yet, as one message, or None (#2117).
+
+ Unlike a steer it is not this run's to answer: the message also runs as its own Work.
+ """
+ claim=getattr(store,'claim_newer_owner_messages',None)
+ if not callable(claim) or not isinstance(job_id,str):return None
+ texts=claim(job_id,ledger=ledger,planned_at=planned_at)
+ if not texts:return None
+ def shown(text):
+  if not callable(redact):return text
+  try:return str(redact(text))
+  except Exception:return NEWER_WORDS_UNREADABLE
+ return NEWER_WORDS_LEAD+'\n'+'\n'.join('- '+shown(text) for text in texts)
+
+
+def newer_words_before_effect(store, job_id, action, args, *, ledger=None, redact=None, planned_at=None):
+ """``claim_newer_owner_words`` before a call that may change state, else None (as ``steer_before_effect``).
+
+ ``planned_at``: when the call reached Still; one sent before the words were handed over gets them too.
+ """
+ if effect_free_call(action,declared_effect(action,args if isinstance(args,dict) else {}),'running'):return None
+ return claim_newer_owner_words(store,job_id,ledger=ledger,redact=redact,planned_at=planned_at)
+
+
 #: #1801: what a call left unrun because an owner steer arrived before it returns to the worker.
 STEER_FIRST_CODE='owner_steer_first'
 STEER_FIRST_TEXT=('Not run: the owner sent a message (below) before this call. Read it and decide again '
@@ -6058,7 +6092,11 @@ def run_agent(adapter,config,key,history,system,capabilities,record,scope='main'
     function=call.get('function') if isinstance(call.get('function'),dict) else {}
     if steer is None:
      planned=_planned_call(capabilities,function)
-     if planned:steer=steer_before_effect(capabilities.store,capabilities.job_id,*planned,record,ledger=getattr(budget,'ledger',None))
+     if planned:
+      steer=(steer_before_effect(capabilities.store,capabilities.job_id,*planned,record,ledger=getattr(budget,'ledger',None))
+             # #2117: a specialist shares its parent's Work id and reads nothing for it; the parent does.
+             or (newer_words_before_effect(capabilities.store,capabilities.job_id,*planned,ledger=getattr(budget,'ledger',None),
+                                           redact=capabilities.secret_redactor) if scope=='main' else None))
     if steer is not None:
      record(STEER_EVENT,'call_not_run',json.dumps({'scope':scope,'call_id':call['id']}))
      messages.append({'role':'tool','tool_call_id':call['id'],'content':json.dumps(steer_first_result(call['id']),ensure_ascii=False)})
@@ -6232,6 +6270,10 @@ def run_agent(adapter,config,key,history,system,capabilities,record,scope='main'
   finally:overlap.settle()
   steer=steer or claim_owner_steers(capabilities.store,capabilities.job_id,record,ledger=getattr(budget,'ledger',None))
   if steer:messages.append({'role':'user','content':steer})
+  try:newer=(claim_newer_owner_words(capabilities.store,capabilities.job_id,ledger=getattr(budget,'ledger',None),
+                                     redact=capabilities.secret_redactor) if scope=='main' else None)
+  except Exception:newer=None  # the batch already ran; the words stay unread and hold the next change
+  if newer:messages.append({'role':'user','content':newer})
   # #798: a correction to this run's entrusted line reaches its next step (a stop ends it by itself).
   line_note=capabilities.line_note() if callable(getattr(capabilities,'line_note',None)) else None
   if line_note:
