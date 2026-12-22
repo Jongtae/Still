@@ -161,8 +161,13 @@ class MemoryProposalTests(TelegramHarness):
         self.assertEqual([memory['content'] for memory in self.store.memories()], [VALUE])
         self.assertEqual(self.seen, [])
 
-    def test_the_later_messages_own_work_records_that_the_judgment_read_it(self):
+    def test_every_work_whose_words_the_judgment_read_records_it(self):
         job = self.proposed()
+        steer = self.store.enqueue('하나 더', 'steer', channel=f'telegram:{GENERATION}', chat_id=CHAT, owner_typed=True, owner_words=True)
+        with self.store.db() as db:
+            db.execute('UPDATE jobs SET owner_typed=1 WHERE id=?', (job,))
+            db.execute('INSERT INTO work_steers(source_job_id,job_id,content,created,delivered_at) VALUES (?,?,?,?,?)',
+                       (steer, job, '하나 더', 1.0, 1.0))
         later = self.said(OTHER)
 
         def judged(_text):
@@ -170,8 +175,9 @@ class MemoryProposalTests(TelegramHarness):
             return False
         self.verdict = judged
         self.service.deliver_notification()
-        self.assertEqual([(row['purpose'], row.get('read_for')) for row in self.store.work_decisions(later)],
-                         [('later-words-replace', job)])
+        for read in (steer, later):
+            self.assertEqual([(row['purpose'], row.get('read_for')) for row in self.store.work_decisions(read)],
+                             [('later-words-replace', job)])
 
     def test_a_no_needs_no_judgment(self):
         job = self.proposed()
