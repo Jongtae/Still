@@ -638,8 +638,8 @@ class MainAiRoutes:
             # The owner's 확인하고 사용 is the login attestation; the CLI's own
             # login check runs first and a known sign-out refuses the switch.
             # `activate` re-points a following Judgment AI itself, once, below.
-            self.service.engine_setup.connect_subscription_engine(
-                {'engine': route_id, 'officially_authenticated': True}, follow=False)
+            self.service.connect_subscription_engine({'engine': route_id, 'officially_authenticated': True},
+                                                     follow=False)
         except ValueError as exc:
             self._record_check(route_id, {'state': 'failed', 'failure': str(exc)[:300]})
             raise MainAiError(f'{exc} 현재 기본 AI와 판단 AI는 그대로입니다.') from None

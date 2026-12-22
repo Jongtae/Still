@@ -3658,8 +3658,8 @@ class AgentService:
     def _validate_usage_limit_recovery(self, work_id, target_engine, expected_current):
         return self.engine_setup._validate_usage_limit_recovery(work_id, target_engine, expected_current)
 
-    def connect_subscription_engine(self, body, *, expected_current=None, require_signed_in=False):
-        return self.engine_setup.connect_subscription_engine(body, expected_current=expected_current, require_signed_in=require_signed_in)
+    def connect_subscription_engine(self, body, *, expected_current=None, require_signed_in=False, follow=True):
+        return self.engine_setup.connect_subscription_engine(body, expected_current=expected_current, require_signed_in=require_signed_in, follow=follow)
 
     def runtime_packages(self):
         return PluginRegistry(self.store.root).runtime_packages()
