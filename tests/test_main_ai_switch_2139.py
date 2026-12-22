@@ -41,3 +41,26 @@ class FirstSetupKeyIsSeen(JobFixture):
         self.assertEqual(self.store.secret(key_slot('openai')), 'sk-first-setup')
         row = next(r for r in service.main_ai.status()['routes'] if r['id'] == 'openai')
         self.assertEqual((row['key']['saved'], row['key']['pending']), (True, False), row)
+
+
+class ApiProviderChangeFollows(JobFixture):
+    def test_a_new_direct_api_provider_queues_the_judgment_check(self):
+        service = self.service()
+        service.save_model({'provider': 'openai', 'endpoint': 'https://api.openai.com/v1',
+                            'model': 'gpt-4o-mini', 'api_key': 'sk-a'})
+        self.assertEqual(service.main_ai.current(), 'openai')
+        job = service.decision_routes.qualification()
+        self.assertEqual((job['state'], job['main']), (JOB_QUEUED, 'openai'))
+        service.save_model({'provider': 'anthropic', 'endpoint': 'https://api.anthropic.com',
+                            'model': 'claude-opus-5-5', 'api_key': 'sk-b'})
+        self.assertEqual(service.main_ai.current(), 'anthropic')
+        job = service.decision_routes.qualification()
+        self.assertEqual((job['state'], job['main']), (JOB_QUEUED, 'anthropic'))
+
+    def test_settings_activate_queues_once(self):
+        service = self.service()
+        calls = []
+        original = service.decision_routes.follow_main_switched
+        service.decision_routes.follow_main_switched = lambda main: calls.append(main) or original(main)
+        service.activate_main_ai({'route': 'claude-code'})
+        self.assertEqual(calls, ['claude-code'])
