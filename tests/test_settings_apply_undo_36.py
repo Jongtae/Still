@@ -9,6 +9,11 @@ from test_owner_settings_conversation import _Case
 from personal_agent.settings_orchestrator import SettingsError
 
 
+def pending_for(settings, owner, channel):
+    """One conversation's drafts still awaiting the owner, oldest first (#855)."""
+    return [row for row in settings.pending_drafts() if row.get('owner') == owner and row.get('channel') == channel]
+
+
 class ApplyAndUndo(_Case):
     def tools(self, asked=True, owner='owner', channel='http'):
         self.asks = []
@@ -38,7 +43,7 @@ class ApplyAndUndo(_Case):
         self.assertTrue(result['undoable'])
         self.assertIn('되돌리고 싶으면', result['response'])
         self.assertIn(f'undo="{result["draft_id"]}"', result['next_step'])
-        self.assertEqual(self.settings.pending_for_conversation('owner', 'http'), [], 'nothing waits')
+        self.assertEqual(pending_for(self.settings, 'owner', 'http'), [], 'nothing waits')
         self.assertEqual(self.terminals().count('applied'), 1)
         with self.assertRaises(SettingsError):  # a repeated callback of the same draft applies nothing
             row = self.settings._drafts()[result['draft_id']]
@@ -54,7 +59,7 @@ class ApplyAndUndo(_Case):
         self.assertEqual(result['state'], 'awaiting-confirmation')
         self.assertNotIn('digest', result, 'the model never gets the confirmation digest')
         self.assertEqual(self.timezone(), before)
-        self.assertEqual(len(self.settings.pending_for_conversation('owner', 'http')), 1)
+        self.assertEqual(len(pending_for(self.settings, 'owner', 'http')), 1)
 
     def test_undo_restores_the_exact_prior_value_once(self):
         tools = self.tools()
@@ -81,7 +86,7 @@ class ApplyAndUndo(_Case):
         second = self.change(tools, category='developer_mode', setting='enabled', value='off', undo=applied['draft_id'])
         self.assertEqual((first['state'], first['applied']), ('awaiting-confirmation', False))
         self.assertEqual(second['draft_id'], first['draft_id'], 'asking again returns the same waiting undo')
-        self.assertEqual(len(self.settings.pending_for_conversation('owner', 'http')), 1)
+        self.assertEqual(len(pending_for(self.settings, 'owner', 'http')), 1)
         self.assertEqual(self.settings.read('owner', 'developer_mode')['settings']['developer_mode']['enabled']['value'], 'on')
 
     def test_undo_never_overwrites_a_later_change(self):

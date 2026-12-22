@@ -996,17 +996,16 @@ class InFlowLogin(LoginHarness):
             pass
         self.assertEqual([body for method, body in self.calls if method in ('sendMessage', 'editMessageText')], [])
 
-    def test_the_web_decision_is_optional_and_settled_by_the_work_loop(self):
+    def test_the_first_login_decision_wins_and_is_settled_by_the_work_loop(self):
+        # The path the Telegram 로그인 완료 button and the phone link take (#709, #716).
         job_id, _prompt, _buttons, _notification = self.login_work()
-        with self.assertRaises(ValueError):
-            self.service.browser_login_decision({'work_id': job_id, 'decision': 'maybe'})
-        with self.assertRaises(ValueError):
-            self.service.browser_login_decision({'work_id': 'other', 'decision': 'done'})
+        nonce = self.service._browser_login(job_id)['nonce']
+        self.assertIsNone(self.service._request_login_decision('other', nonce, 'resume')['state'])
+        self.assertIsNone(self.service._request_login_decision(job_id, 'not-the-nonce', 'resume')['state'])
         self.window().login()
-        self.assertEqual(self.service.browser_login_decision({'work_id': job_id, 'decision': 'done'}),
+        self.assertEqual(self.service._request_login_decision(job_id, nonce, 'resume'),
                          {'work_id': job_id, 'state': 'closing', 'intent': 'resume'})
-        with self.assertRaises(ValueError):
-            self.service.browser_login_decision({'work_id': job_id, 'decision': 'done'})
+        self.assertIsNone(self.service._request_login_decision(job_id, nonce, 'resume')['state'])
         self.settle(job_id)
         self.assertEqual(self.store.job(job_id)['status'], 'queued')
         # The resumed run meets the login page again: a resumed login is not asked a second time.

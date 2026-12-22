@@ -141,8 +141,8 @@ def test_first_use_worker_paths_without_http_transport():
         case.drain()
         draft = {'provider': 'compatible', 'endpoint': 'http://127.0.0.1:11434/v1',
                  'model': 'test-model', 'api_key': 'local-model-key'}
-        checked = case.service.test_model(draft)
-        case.service.save_model({**draft, 'test_proof': checked['test_proof']}, strict=True)
+        case.service.save_model(draft)
+        assert case.service.test_model()['ok']
         case.model_plan = [('web_search', '{"query":"fixture research"}'),
                            ('public_page_read', json.dumps({'url': PAGE_URL}))]
         research = case.says(14, '웹에서 찾아봐')

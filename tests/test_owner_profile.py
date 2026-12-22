@@ -98,7 +98,7 @@ class ProfileFactsInConversation(_OwnerSurface):
                          [('profile.allergy.peanut', '땅콩 알러지', 'current')])
         self.assertEqual(self.store.memory_candidates(), [], 'nothing left pending')
         self.assertEqual(self.store.job(job)['status'], 'succeeded')
-        [link] = next(task for task in self.web('/api/tasks')['tasks'] if task['id'] == job)['retained']
+        [link] = next(task for task in self.web('/api/refresh')['tasks']['tasks'] if task['id'] == job)['retained']
         self.assertEqual((link['kind'], link['label']), ('memory', 'profile.allergy.peanut'))
         # The Settings group and the prompt snapshot see the same row.
         listed = self.web('/api/personal-space/profile')

@@ -14,7 +14,7 @@ from personal_agent.self_set_writes import value_lines
 #: Messages the owner reads directly (settings cards, payment mode, sign-in, status lines).
 OWNER_READ = ('payment_autonomy.risk', 'payment_autonomy.owner_only', 'settings_orchestrator.money_note',
               'settings_orchestrator.rung_note', 'settings_orchestrator.provider_sign_in_note',
-              'settings_orchestrator.owner_confirm_only', 'settings_orchestrator.not_owner_typed',
+              'settings_orchestrator.not_owner_typed',
               'settings_orchestrator.browser_login', 'settings_orchestrator.telegram_pending_action',
               'telegram_surface.cancelled_by_owner', 'steer.not_applied.owner',
               'information_use.browser_provider_sign_in', 'write_allowances.owner_only')

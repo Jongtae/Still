@@ -94,7 +94,7 @@ class _Case(unittest.TestCase):
         self.service.activate_main_ai({'route': 'openrouter'})
 
     def draft(self, category, setting, value, owner='owner', channel='http'):
-        return self.settings.draft(owner, channel, {'category': category, 'setting': setting, 'value': value})
+        return self.settings.propose(owner, channel, category, setting, value)
 
     def context(self):
         return self.service.context_observations.settings()
@@ -779,9 +779,8 @@ class ReviewRemediation(ConversationConfirmation):
                        {'category': 'current_context', 'setting': 'timezone', 'value': ['Asia/Seoul']},
                        {'category': 'current_context', 'setting': 'timezone', 'value': 'Asia/Seoul', 'reason': 7}):
             with self.subTest(intent=intent), self.assertRaises(SettingsError):
-                self.settings.draft('owner', 'http', intent)
-        with self.assertRaises(ValueError):
-            self.service.conversation_settings_request({'operation': 'draft', 'intent': {'category': 1, 'setting': 2, 'value': 3}})
+                self.settings.propose('owner', 'http', intent['category'], intent['setting'], intent['value'],
+                                      intent.get('reason'))
 
     def test_p3_timezone_is_stored_in_its_canonical_spelling(self):
         self.assertEqual(canonical_timezone('asia/seoul'), 'Asia/Seoul')

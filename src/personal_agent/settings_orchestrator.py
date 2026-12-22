@@ -2244,10 +2244,6 @@ class SettingsOrchestrator:
                 and row["id"] not in unavailable and not self._work_cancelled(row)]
         return sorted(rows, key=lambda row: (row.get("created_at") or 0, row["id"]))
 
-    def pending_for_conversation(self, owner, channel):
-        """This conversation's drafts still awaiting the owner, oldest first (#855)."""
-        return [row for row in self.pending_drafts() if row.get("owner") == owner and row.get("channel") == channel]
-
     def settle_pending(self, owner, channel, rows, apply, notify=None):
         """Confirm (``apply``) or cancel every offered draft of one conversation; one owner-facing result (#855).
 
@@ -2665,21 +2661,6 @@ class SettingsOrchestrator:
             if error_class: event["error_class"] = error_class
             self.store.append_config_list("settings_audit", event, 100)
 
-    def draft(self, owner, channel, intent):
-        """No lifecycle draft exists any more: say so and change nothing.
-
-        #814: a structured ``{category, setting, value}`` intent drafts one
-        owner setting change (``propose``); free text is still not parsed.
-        """
-        if not isinstance(owner, str) or not owner or not isinstance(channel, str) or not channel:
-            raise SettingsError(msg('settings_orchestrator.check_owner_channel'))
-        if isinstance(intent, dict) and self.service is not None:
-            return self.propose(owner, channel, intent.get("category"), intent.get("setting"), intent.get("value"),
-                                intent.get("reason"))
-        if not isinstance(intent, str):
-            raise SettingsError(msg('settings_orchestrator.specify_reviewed_request'))
-        return {"state": "unsupported", "response": RETIRED_CONTROL_MESSAGE}
-
     def _owned(self, owner, channel, draft_id):
         row = self._drafts().get(draft_id)
         if not row or row.get("owner") != owner or row.get("channel") != channel:
@@ -2714,15 +2695,6 @@ class SettingsOrchestrator:
                 self.service.resume_settings_work()
         return {"state": "canceled", "idempotent": False,
                 "response": RECOVERY_DECLINED_MESSAGE if row.get('recovery_of') else msg('settings_orchestrator.the_settings_change_was_canceled_nothing')}
-
-    def recovery(self, owner, subject):
-        if not isinstance(owner, str) or not owner or not isinstance(subject, str):
-            raise SettingsError(msg('settings_orchestrator.select_recovery_connection'))
-        rows = {str(row.get("id")): row for row in self.connections() or [] if isinstance(row, dict)}
-        row = rows.get(subject)
-        if not row:
-            raise SettingsError(msg('settings_orchestrator.select_recovery_connection'))
-        return {"state": "recovery", "target": subject, "action": next_action(row)}
 
     def handle_text(self, owner, channel, text, owner_typed=True, notify=None):
         """``owner_typed`` (#814 review P1): False for a message Still ran on the owner's

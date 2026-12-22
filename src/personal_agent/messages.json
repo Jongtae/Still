@@ -2477,18 +2477,6 @@
   "ja": "アカウントの接続を完了できませんでした。",
   "zh": "没能完成账户连接。"
  },
- "quickstart.free_models_not_fetched": {
-  "ko": "무료 모델 목록을 가져오지 못했어요.",
-  "en": "I could not get the list of free models.",
-  "ja": "無料モデルの一覧を取得できませんでした。",
-  "zh": "没能获取免费模型列表。"
- },
- "quickstart.model_list_unreadable": {
-  "ko": "모델 목록을 읽을 수 없어요.",
-  "en": "The model list could not be read.",
-  "ja": "モデルの一覧を読み取れません。",
-  "zh": "无法读取模型列表。"
- },
  "quickstart.native_tool_calls_unconfirmed": {
   "ko": "이 모델은 네이티브 도구 호출을 확인하지 못했어요. 도구 호출 지원 모델을 선택해 주세요.",
   "en": "Native tool calling could not be confirmed for this model. Choose a model that supports tool calling.",
@@ -5549,12 +5537,6 @@
   "ja": "continue_work は yes または no で指定してください。",
   "zh": "请将 continue_work 设为 yes 或 no。"
  },
- "settings_orchestrator.specify_reviewed_request": {
-  "ko": "검토된 설정 요청을 구체적으로 말해 주세요.",
-  "en": "Describe the reviewed settings request specifically.",
-  "ja": "確認済みの設定リクエストを具体的に伝えてください。",
-  "zh": "请具体说明已审查的设置请求。"
- },
  "settings_orchestrator.draft_not_found": {
   "ko": "확인할 설정 초안을 찾지 못했어요.",
   "en": "The settings draft to confirm was not found.",
@@ -5572,12 +5554,6 @@
   "en": "This settings draft cannot be canceled.",
   "ja": "この設定案は取り消せません。",
   "zh": "此设置草案无法取消。"
- },
- "settings_orchestrator.select_recovery_connection": {
-  "ko": "복구할 연결을 선택하세요.",
-  "en": "Select a connection to recover.",
-  "ja": "復旧する接続を選んでください。",
-  "zh": "请选择要恢复的连接。"
  },
  "settings_orchestrator.check_request": {
   "ko": "설정 요청을 확인하세요.",
@@ -8849,23 +8825,11 @@
   "ja": "接続先が変わりました。新しいAPIキーを入力してから適用してください。",
   "zh": "连接目标已更改。请重新输入API密钥后应用。"
  },
- "quickstart_service.apply_tested_settings_only": {
-  "ko": "테스트한 정확한 설정만 적용할 수 있어요. 다시 테스트해 주세요.",
-  "en": "Only the exact tested settings can be applied. Test again.",
-  "ja": "テストした設定だけを適用できます。もう一度テストしてください。",
-  "zh": "只能应用测试过的确切设置。请重新测试。"
- },
  "quickstart_service.restart_connection": {
   "ko": "연결을 다시 시작해 주세요.",
   "en": "Start the connection again.",
   "ja": "接続をやり直してください。",
   "zh": "请重新开始连接。"
- },
- "quickstart_service.api_target_changed_test": {
-  "ko": "연결 대상이 바뀌었어요. 새 API 키를 입력한 뒤 테스트해 주세요.",
-  "en": "The connection target changed. Enter a new API key before testing.",
-  "ja": "接続先が変わりました。新しいAPIキーを入力してからテストしてください。",
-  "zh": "连接目标已更改。请重新输入API密钥后测试。"
  },
  "quickstart_service.select_model_first": {
   "ko": "먼저 모델을 선택하세요.",
@@ -9022,18 +8986,6 @@
   "en": "this site",
   "ja": "このサイト",
   "zh": "此网站"
- },
- "quickstart_service.check_login_decision": {
-  "ko": "로그인 요청과 결정을 확인하세요.",
-  "en": "Check the sign-in request and decision.",
-  "ja": "ログインのリクエストと判断を確認してください。",
-  "zh": "请确认登录请求及决定。"
- },
- "quickstart_service.no_waiting_login": {
-  "ko": "로그인을 기다리는 요청이 없어요.",
-  "en": "No request is waiting for sign-in.",
-  "ja": "ログインを待つリクエストはありません。",
-  "zh": "没有等待登录的请求。"
  },
  "quickstart_service.login_window_title": {
   "ko": "{site} 로그인 창 (‘{request}’ 요청, 약 {minutes}분 뒤 자동으로 닫혀요)",
@@ -10901,12 +10853,6 @@
   "ja": "ブラウザーページを確認しました",
   "zh": "已检查浏览器页面"
  },
- "quickstart.ai_model": {
-  "ko": "AI 모델",
-  "en": "AI model",
-  "ja": "AIモデル",
-  "zh": "AI 模型"
- },
  "quickstart.intranet_addresses": {
   "ko": "사내 주소 목록",
   "en": "Intranet addresses",
@@ -11056,12 +11002,6 @@
   "en": "Temporary material sharing settings for Telegram",
   "ja": "一時資料のTelegram共有設定",
   "zh": "临时资料 Telegram 共享设置"
- },
- "quickstart.context_inbox_share_policy": {
-  "ko": "임시 자료 공유 설정",
-  "en": "Temporary material sharing settings",
-  "ja": "一時資料の共有設定",
-  "zh": "临时资料共享设置"
  },
  "quickstart.browser_login_session": {
   "ko": "브라우저 로그인 세션",
@@ -12078,12 +12018,6 @@
   "en": "Payment autonomy can be switched only in Still's Settings on this computer.",
   "ja": "自律決済モードはこのコンピューターの Still 設定でのみ切り替えられます。",
   "zh": "自主付款模式只能在这台电脑的 Still 设置中切换。"
- },
- "settings_orchestrator.owner_confirm_only": {
-  "ko": "설정 변경은 직접 확인해야 적용돼요.",
-  "en": "A settings change applies only when you confirm it.",
-  "ja": "設定の変更は、ご自身で確認したときだけ適用されます。",
-  "zh": "设置更改只有在你确认后才会生效。"
  },
  "developer_mode.category_line": {
   "ko": "개발자 모드 · {details}",

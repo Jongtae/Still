@@ -24,7 +24,7 @@ from personal_agent.messages import msg
 from personal_agent.quickstart_service import AgentService
 from personal_agent.quickstart_store import QuickStore
 from legacy_capability_registry import store_legacy_registry
-from personal_agent.settings_orchestrator import RETIRED_CONTROL_MESSAGE, SettingsError, SettingsOrchestrator
+from personal_agent.settings_orchestrator import SettingsError, SettingsOrchestrator
 from personal_agent.quickstart import make_handler
 
 
@@ -91,7 +91,6 @@ class SettingsOrchestratorTests(unittest.TestCase):
             with self.subTest(text=text):
                 result = self.settings.handle_text('owner', 'http', text)
                 self.assertEqual(result['state'], 'read')
-                self.assertEqual(self.settings.draft('owner', 'http', text)['response'], RETIRED_CONTROL_MESSAGE)
         self.assertEqual(self.store.config('settings_change_drafts', {}), {})
         self.assertEqual(self.store.config('capability_registry'), self.history)
 
@@ -112,13 +111,9 @@ class SettingsOrchestratorTests(unittest.TestCase):
         self.assertTrue(self.settings.cancel('owner', 'http', 'legacy-draft')['idempotent'])
 
     def test_recovery_answers_from_connection_state(self):
-        result = self.settings.recovery('owner', 'google-gmail-read')
-        self.assertEqual((result['state'], result['target']), ('recovery', 'google-gmail-read'))
-        self.assertIn('다시 연결', result['action'])
         answer = self.settings.handle_text('owner', 'http', 'Gmail 어떻게 복구해?')
         self.assertEqual(answer['state'], 'read')
         self.assertIn('Google Gmail · 다시 인증 필요 · 설정 > 외부 연결에서 다시 연결하세요.', answer['response'])
-        with self.assertRaises(SettingsError): self.settings.recovery('owner', 'builtin-mcp-read')
 
 
 class ServiceSettingsProjectionTests(unittest.TestCase):
@@ -139,7 +134,7 @@ class ServiceSettingsProjectionTests(unittest.TestCase):
                 'probe': {'url': probe, 'required_fields': ['$.result']},
                 'oauth': {'token_url': token, 'client_auth': 'basic', 'scope': ['records.read']}}
         draft = settings.propose(owner, 'web', 'api_connections', 'connect', json.dumps(data), work_id=work_id)
-        row = settings.pending_for_conversation(owner, 'web')[0]
+        row = [row for row in settings.pending_drafts() if row.get('owner') == owner and row.get('channel') == 'web'][0]
         summary, exact = settings.confirmation_text([row], folded=True).split('<blockquote expandable>')
         self.assertIn('records', summary)
         self.assertIn(msg('settings_orchestrator.api_money'), summary)
@@ -252,10 +247,10 @@ class ServiceSettingsProjectionTests(unittest.TestCase):
             with client.open(req, timeout=3) as response: return json.load(response)
         try:
             request('/api/login', {'password': 'long-password-test'})
-            self.assertEqual(request('/api/settings/request', {'operation': 'draft', 'intent': 'Drive pause'})['state'], 'unsupported')
             self.assertEqual(request('/api/settings')['connections'][0]['id'], 'telegram')
-            with self.assertRaises(HTTPError) as caught: request('/api/capabilities')
-            self.assertEqual(caught.exception.code, 404)
+            for path, body in (('/api/capabilities', None), ('/api/settings/request', {'operation': 'draft', 'intent': 'Drive pause'})):
+                with self.assertRaises(HTTPError) as caught: request(path, body)
+                self.assertEqual(caught.exception.code, 404)
         finally:
             server.shutdown(); thread.join(); server.server_close()
 

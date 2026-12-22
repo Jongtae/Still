@@ -42,7 +42,7 @@ const part=(start,end)=>app.slice(app.indexOf(start),app.indexOf(end));
 const source=part('const LANGUAGES=','function normalizeEndpoint(')+
  part('function element(', 'function setError(')+
  part('const providers=', 'let claimed=')+
- part('function aiFact(', 'function renderSubscriptionEngines(')+
+ part('function aiFact(', '// #580: 대화 해석 (the DecisionEngine route)')+
  part('const DECISION_TRANSPORT_LABEL=','function decisionFailedSuffix(')+part('function decisionActiveTitle(','function decisionCheckText(')+
  part('function renderTelegram(', "$('telegram-change').onclick")+part("$('ai-chooser-cancel').onclick","$('ai-chooser-apply').onclick")+part('function modelListNote(','function decisionModelList(');
 const calls=[];let refreshes=0,failRoute=false,consumeNotice=false,gate=null;
@@ -485,11 +485,6 @@ def test_refresh_does_not_replace_active_editing_surfaces():
     assert "if(!contextDraftDirty" in APP
     assert "telegramDraftOpen" in APP
     assert "if(!telegramDraftOpen)" in APP
-
-
-def test_mobile_checkbox_is_not_full_width_input():
-    assert ".check-row input{width:auto" in CSS
-    assert "@media(max-width:620px)" in CSS
 
 
 def test_owner_flow_has_two_destinations_and_optional_projects():

@@ -17,11 +17,11 @@ class BulkRefresh(_OwnerSurface):
     def test_one_request_returns_what_the_six_polled_endpoints_return(self):
         bulk = self.web('/api/refresh')
         self.assertEqual(set(bulk), {'tasks', 'home', 'state', 'personal_space', 'owner_model', 'folder_requests'})
-        self.assertEqual(bulk['home'], self.web('/api/home'))
+        self.assertEqual(bulk['home'], self.service.home())
         self.assertEqual(bulk['personal_space'], self.web('/api/personal-space'))
         self.assertEqual(bulk['owner_model'], self.web('/api/owner-model'))
         self.assertEqual(bulk['folder_requests'], self.web('/api/folder-requests'))
-        self.assertEqual(bulk['tasks'], self.web('/api/tasks'))
+        self.assertEqual(bulk['tasks'], self.service.task_progress())
         state = self.web('/api/state')
         self.assertEqual(set(bulk['state']), set(state))
         self.assertEqual(bulk['state']['jobs'], state['jobs'])

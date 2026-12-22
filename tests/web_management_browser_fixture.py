@@ -19,7 +19,6 @@ LONG_MEMORY = "prefix-" + "x" * 300 + "needle-after-truncation"
 class Fixture:
     events = [{"id": 1, "tool": "fixture", "status": "running", "created": 1, "summary": "첫 이벤트", "details": {}}]
     test_requests = 0
-    apply_requests = 0
     task_polls = 0
     requests = []
     results = []
@@ -321,7 +320,7 @@ class Handler(BaseHTTPRequestHandler):
                 time.sleep(1.5)
                 Fixture.workspace_detail_inflight = False
             self.send_json(detail)
-        elif path == "/control/counts": self.send_json({"test_requests": Fixture.test_requests, "apply_requests": Fixture.apply_requests, "events": len(Fixture.events), "task_polls": Fixture.task_polls})
+        elif path == "/control/counts": self.send_json({"test_requests": Fixture.test_requests, "events": len(Fixture.events), "task_polls": Fixture.task_polls})
         elif path == "/control/requests": self.send_json({"requests": Fixture.requests})
         elif path == "/control/state-inflight": self.send_json({"state_inflight": Fixture.state_inflight})
         elif path == "/control/workspace-detail-inflight": self.send_json({"workspace_detail_inflight": Fixture.workspace_detail_inflight})
@@ -433,12 +432,7 @@ class Handler(BaseHTTPRequestHandler):
         elif path == "/api/model/test":
             Fixture.test_requests += 1
             time.sleep(0.8)
-            self.send_json({"ok": True, "test_proof": "p" * 43})
-        elif path == "/api/model":
-            Fixture.apply_requests += 1
             self.send_json({"ok": True})
-        elif path == "/api/openrouter/models":
-            self.send_json({"models": [{"id": "fixture/free", "name": "Fixture Free"}]})
         elif path == "/api/openrouter/connect":
             Fixture.model = {"provider": "compatible", "endpoint": "https://openrouter.ai/api/v1", "model": "fixture/connected"}
             self.send_json({"connected": True})

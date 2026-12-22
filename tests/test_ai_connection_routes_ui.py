@@ -218,7 +218,6 @@ class ConnectionRouteUiTests(unittest.TestCase):
     def test_existing_draft_and_primary_route_wiring_are_preserved(self):
         app = (WEB / "app.js").read_text(encoding="utf-8")
         self.assertIn("renderExecutionConnection(settings);", app)
-        self.assertIn("renderSubscriptionEngines(settings.subscription_engines);", app)
         self.assertIn("api('/api/main-ai/activate',body)", app)
         self.assertIn("api('/api/main-ai/key',{provider:route.id,key:input.value})", app)
         self.assertIn("contextDraftDirty", app)

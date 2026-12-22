@@ -18,6 +18,11 @@ from test_connector_revocation import RevocationTestCase, TOKEN_OWNER
 CHANNEL = 'telegram:42'
 
 
+def pending_for(settings, owner, channel):
+    """One conversation's drafts still awaiting the owner, oldest first (#855)."""
+    return [row for row in settings.pending_drafts() if row.get('owner') == owner and row.get('channel') == channel]
+
+
 class ConnectionDisconnectDraftTests(RevocationTestCase):
     def setUp(self):
         super().setUp()
@@ -92,7 +97,7 @@ class ConnectionDisconnectDraftTests(RevocationTestCase):
     def test_the_owners_plain_yes_takes_the_same_path(self):
         self.connect_gmail()
         draft = self.propose()
-        rows = self.settings.pending_for_conversation(OWNER, CHANNEL)
+        rows = pending_for(self.settings, OWNER, CHANNEL)
         self.assertEqual([row['id'] for row in rows], [draft['draft_id']])
         result = self.settings.settle_pending(OWNER, CHANNEL, rows, apply=True)
         self.assertEqual(result['state'], 'applied')
@@ -101,7 +106,7 @@ class ConnectionDisconnectDraftTests(RevocationTestCase):
     def test_a_declined_expired_foreign_or_stale_draft_changes_nothing(self):
         self.connect_gmail()
         declined = self.propose()
-        self.settings.settle_pending(OWNER, CHANNEL, self.settings.pending_for_conversation(OWNER, CHANNEL), apply=False)
+        self.settings.settle_pending(OWNER, CHANNEL, pending_for(self.settings, OWNER, CHANNEL), apply=False)
         self.assertEqual(self.draft_row(declined['draft_id'])['state'], 'canceled')
 
         foreign = self.draft_row(self.propose()['draft_id'])
@@ -222,7 +227,7 @@ class ConnectionDisconnectDraftTests(RevocationTestCase):
                 self.propose(value, setting)
             if setting != 'disconnect':
                 self.assertEqual(str(caught.exception), RETIRED_CONTROL_MESSAGE)
-        self.assertEqual(self.settings.pending_for_conversation(OWNER, CHANNEL), [])
+        self.assertEqual(pending_for(self.settings, OWNER, CHANNEL), [])
         self.assertIs(self.gmail_state(), ConnectorState.CONNECTED)
 
     def test_a_blocked_connection_is_not_offered(self):
@@ -286,7 +291,7 @@ class WorkerDraftsTheDisconnect(RevocationTestCase):
         self.assertEqual(self.google.requests, [])
         settings = self.service.settings_orchestrator
         result = settings.settle_pending(draft['owner'], draft['channel'],
-                                         settings.pending_for_conversation(draft['owner'], draft['channel']), apply=True)
+                                         pending_for(settings, draft['owner'], draft['channel']), apply=True)
         self.assertEqual(result['state'], 'applied')
         self.assertIs(self.gmail_state(), ConnectorState.DISCONNECTED)
         self.assertEqual(len(self.google.requests), 1)

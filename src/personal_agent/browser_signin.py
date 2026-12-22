@@ -94,7 +94,7 @@ class BrowserSignin:
                 'host':row.get('host',''),'state':row.get('state'),'requested_at':row.get('requested_at'),
                 'digest':row.get('offer_digest'),
             })
-        # #709: logins waiting for the owner (host and times only); decided at /api/browser/login/decision.
+        # #709: logins waiting for the owner (host and times only).
         # #749: the Settings login window's observed outcome after its request answered ``opening``.
         settings_login=service._settings_login or {}
         status['settings_login']={'state':settings_login.get('state'),'at':settings_login.get('at'),
@@ -987,18 +987,6 @@ class BrowserSignin:
             site=site,address=BROWSER_LOGIN_ADDRESS_LINE.format(host=host) if host and host!=site else '',
             moved=BROWSER_LOGIN_MOVED_LINE.format(site=requested) if row.get('landed_site') and requested and requested!=site else '',
             session=BROWSER_LOGIN_NO_SESSION_LINE if row.get('stored_session') is False else '')
-
-    def browser_login_decision(self, body):
-        """The owner's optional web decision on one offered login: ``done`` resumes once, ``skip`` finishes.
-
-        The work loop closes the window and settles it; this only records the decision.
-        """
-        service=self.service
-        if not isinstance(body,dict) or not isinstance(body.get('work_id'),str) or body.get('decision') not in ('done','skip'):
-            raise ValueError(msg('quickstart_service.check_login_decision'))
-        row=service._browser_login(body['work_id'])
-        if not row or row.get('state')!='offered':raise ValueError(msg('quickstart_service.no_waiting_login'))
-        return service._request_login_decision(body['work_id'],row['nonce'],'resume' if body['decision']=='done' else 'skip')
 
     @staticmethod
     def _login_window_mark(nonce):

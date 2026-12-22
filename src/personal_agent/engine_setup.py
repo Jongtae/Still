@@ -5,9 +5,6 @@ entry point forwards here; calls within the moved code still go through the
 service so existing callers and method patches retain their behavior.
 """
 
-import hashlib
-import hmac
-import secrets
 import sys
 import time
 
@@ -328,7 +325,7 @@ class EngineSetup:
             service.decision_routes.follow_main_switched(record['id'])
         return service.subscription_engine_status()
 
-    def save_model(self, body, strict=False):
+    def save_model(self, body):
         service=self.service
         config=validate_model(body)
         key=body.get('api_key','')
@@ -342,23 +339,8 @@ class EngineSetup:
                     config.get('endpoint')==previous.get('endpoint')):
                 effective_key=service.store.secret('model_key')
             # Never silently send an existing key to a newly selected host/provider.
-            if changed and config.get('provider') != 'ollama' and not key and (strict or body.get('require_key')):
+            if changed and config.get('provider') != 'ollama' and not key and body.get('require_key'):
                 raise ValueError(msg('quickstart_service.api_target_changed_apply'))
-            tested=None
-            if strict:
-                proof=body.get('test_proof','')
-                pending=service.store.config('model_draft_test',{})
-                valid=(isinstance(proof,str) and len(proof)>=32 and isinstance(pending,dict) and
-                       hmac.compare_digest(hashlib.sha256(proof.encode()).hexdigest(),str(pending.get('proof_hash',''))) and
-                       pending.get('fingerprint')==service.model_fingerprint(config) and
-                       hmac.compare_digest(
-                           hmac.new(proof.encode(),effective_key.encode(),hashlib.sha256).hexdigest(),
-                           str(pending.get('credential_digest','')),
-                       ) and isinstance(pending.get('record'),dict) and
-                       service.model_ready(config,pending.get('record')))
-                if not valid:
-                    raise ValueError(msg('quickstart_service.apply_tested_settings_only'))
-                tested=dict(pending['record'])
             if key or changed or body.get('clear_key'):
                 service.store.secret('model_key',key)
             if key:
@@ -366,7 +348,7 @@ class EngineSetup:
                 # `model_key` migration has already run once Settings was opened.
                 service.main_ai.store_slot_key(config,key)
             service.store.put('model',config)
-            service.store.put('model_test',tested)
+            service.store.put('model_test',None)
             service.store.put('model_draft_test',None)
         after=service.main_ai.current()
         if after and after!=before:
@@ -407,39 +389,19 @@ class EngineSetup:
             response=''
         return record,response
 
-    def test_model(self, draft=None, strict=False):
+    def test_model(self):
         service=self.service
         with service.lock:
-            config=validate_model(draft) if draft is not None else service.store.config('model',{})
-            key=(draft or {}).get('api_key','') if draft is not None else ''
-            current=service.store.config('model',{})
-            if not key and config.get('provider')==current.get('provider') and config.get('endpoint')==current.get('endpoint'):
-                key=service.store.secret('model_key')
-            if (draft is not None and config.get('provider') != 'ollama' and
-                    (strict or draft.get('require_key')) and
-                    any(config.get(k)!=current.get(k) for k in ('provider','endpoint')) and not key):
-                raise ValueError(msg('quickstart_service.api_target_changed_test'))
+            config=service.store.config('model',{})
+            key=service.store.secret('model_key') if config else ''
         if not config:
             raise ValueError(msg('quickstart_service.select_model_first'))
         record,response=service._probe_model(config,key)
         with service.lock:
             if service.store.config('model',{})==config:
                 service.store.put('model_test',record)
-            proof=''
-            if draft is not None:
-                if record['ok']:
-                    proof=secrets.token_urlsafe(32)
-                    service.store.put('model_draft_test',{
-                        'proof_hash':hashlib.sha256(proof.encode()).hexdigest(),
-                        'credential_digest':hmac.new(proof.encode(),key.encode(),hashlib.sha256).hexdigest(),
-                        'fingerprint':service.model_fingerprint(config),
-                        'record':record,
-                    })
-                else:
-                    service.store.put('model_draft_test',None)
         return {'ok':record['ok'],'text_ok':record['text_ok'],'tools_ok':record['tools_ok'],
-                'response':response,'error':record.get('error',''),'model':record['model'],
-                'test_proof':proof}
+                'response':response,'error':record.get('error',''),'model':record['model']}
 
     def model_ready(self, config=None, result=None):
         service=self.service
