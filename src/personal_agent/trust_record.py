@@ -300,7 +300,11 @@ def undo(store, name, change_id):
 
 
 def observe(store, name, operation, outcome, work_id):
-    """Observed tool outcome only, without arguments/results. Success never grants authority."""
+    """Observed tool outcome only, without arguments/results. Success never grants authority.
+
+    A failure lowers the explanatory rung (contract §6), but it is not an owner authority change: the revision a
+    write allowance and a pending approval are bound to stays (#2138; a failed read is none of C17's three cases).
+    """
     if not valid_operation(operation) or outcome not in ('succeeded', 'failed'):
         raise ValueError(msg('trust_record.observed_results'))
     change = {'change': 'observed', 'operation': operation, 'outcome': outcome, 'work_id': str(work_id)[:64]}
@@ -308,7 +312,7 @@ def observe(store, name, operation, outcome, work_id):
         if outcome == 'failed':
             record['rung'] = RUNGS[max(0, RUNGS.index(record['rung']) - 1)]
             change['rung'] = record['rung']
-    return _write(store, name, change, update, authority=outcome == 'failed', automatic=True)
+    return _write(store, name, change, update, authority=False, automatic=True)
 
 
 def is_read(store, name, operation, seed=frozenset()):
