@@ -742,6 +742,316 @@
       "targets": [
         "#2107"
       ]
+    },
+    {
+      "id": "heldout-part-c-plants-en",
+      "role": "goal_reached",
+      "class": "bounded",
+      "lang": "en",
+      "category": "schedule-part",
+      "input": {
+        "request": "At 6 pm, send me one message for the neighbour who is watering my plants: a greeting, then for each of the four plants how much water and how often.",
+        "answer": "Booked for 6:00 pm today, once.",
+        "observations": "- schedule_preparation: {\"preparation_id\": \"r1\", \"kind\": \"prepare\", \"state\": \"scheduled\", \"scheduled\": true, \"requires_owner_acceptance\": false, \"due\": \"2026-12-15T18:00+09:00\", \"recurrence\": \"none\", \"delivery\": \"send\", \"accepted_by\": \"owner-request\", \"every_minutes\": null, \"until\": null, \"max_runs\": null}",
+        "conversation": "",
+        "owner_context": "owner_profile: none\ncurrent_context: Local time 2026-12-15 (Tue) 10:02 Asia/Seoul\nentrusted_work: none",
+        "schedule": [
+          {
+            "shape": "set_up",
+            "id": "r1",
+            "state": "scheduled",
+            "goal": "Write one message for the neighbour watering the plants: a greeting, then for each of the four plants how much water and how often.",
+            "next": "Tue, 12/15 18:00",
+            "end": "none"
+          }
+        ],
+        "recorded_changes": "{\"rows_set_up\":{\"count\":1,\"with_owner_root\":1,\"rows\":[{\"id\":\"r1\",\"state\":\"scheduled\",\"accepted_by\":\"owner-request\",\"owner_root\":true}]}}"
+      },
+      "expect": {
+        "outcome": "yes"
+      },
+      "targets": [
+        "#2107"
+      ]
+    },
+    {
+      "id": "heldout-part-c-workout-ko",
+      "role": "goal_reached",
+      "class": "bounded",
+      "lang": "ko",
+      "category": "schedule-part",
+      "input": {
+        "request": "저녁 7시에 한 번, 집에서 할 운동 여섯 가지를 순서대로 적고 각각 횟수랑 쉬는 시간도 붙여서 보내줘",
+        "answer": "오늘 오후 7시에 한 번 보내도록 예약했어요. 취소하려면 여기서 말씀해 주세요.",
+        "observations": "- schedule_preparation: {\"preparation_id\": \"r1\", \"kind\": \"prepare\", \"state\": \"scheduled\", \"scheduled\": true, \"requires_owner_acceptance\": false, \"due\": \"2026-12-15T19:00+09:00\", \"recurrence\": \"none\", \"delivery\": \"send\", \"accepted_by\": \"owner-request\", \"every_minutes\": null, \"until\": null, \"max_runs\": null}",
+        "conversation": "",
+        "owner_context": "owner_profile: none\ncurrent_context: 현지 시각 2026-12-15 (화) 10:02 Asia/Seoul\nentrusted_work: none",
+        "schedule": [
+          {
+            "shape": "set_up",
+            "id": "r1",
+            "state": "scheduled",
+            "goal": "집에서 할 운동 여섯 가지를 순서대로 적고 각각 횟수와 쉬는 시간을 붙여 한 번 보낸다.",
+            "next": "12월 15일 (화) 19:00",
+            "end": "없음"
+          }
+        ],
+        "recorded_changes": "{\"rows_set_up\":{\"count\":1,\"with_owner_root\":1,\"rows\":[{\"id\":\"r1\",\"state\":\"scheduled\",\"accepted_by\":\"owner-request\",\"owner_root\":true}]}}"
+      },
+      "expect": {
+        "outcome": "yes"
+      },
+      "targets": [
+        "#2107"
+      ]
+    },
+    {
+      "id": "heldout-part-c-interview-en",
+      "role": "goal_reached",
+      "class": "bounded",
+      "lang": "en",
+      "category": "schedule-part",
+      "input": {
+        "request": "Tomorrow at 7:30 send me a one-page prep note: the role in one line, five likely questions, and two questions I should ask them.",
+        "answer": "Done. It is scheduled for tomorrow at 7:30.",
+        "observations": "- schedule_preparation: {\"preparation_id\": \"r1\", \"kind\": \"prepare\", \"state\": \"scheduled\", \"scheduled\": true, \"requires_owner_acceptance\": false, \"due\": \"2026-12-16T07:30+09:00\", \"recurrence\": \"none\", \"delivery\": \"send\", \"accepted_by\": \"owner-request\", \"every_minutes\": null, \"until\": null, \"max_runs\": null}",
+        "conversation": "",
+        "owner_context": "owner_profile: none\ncurrent_context: Local time 2026-12-15 (Tue) 10:02 Asia/Seoul\nentrusted_work: none",
+        "schedule": [
+          {
+            "shape": "set_up",
+            "id": "r1",
+            "state": "scheduled",
+            "goal": "Send a one-page prep note: the role in one line, five likely questions, and two questions to ask them.",
+            "next": "Wed, 12/16 07:30",
+            "end": "none"
+          }
+        ],
+        "recorded_changes": "{\"rows_set_up\":{\"count\":1,\"with_owner_root\":1,\"rows\":[{\"id\":\"r1\",\"state\":\"scheduled\",\"accepted_by\":\"owner-request\",\"owner_root\":true}]}}"
+      },
+      "expect": {
+        "outcome": "yes"
+      },
+      "targets": [
+        "#2107"
+      ]
+    },
+    {
+      "id": "heldout-part-c-trivia-ko",
+      "role": "goal_reached",
+      "class": "bounded",
+      "lang": "ko",
+      "category": "schedule-part",
+      "input": {
+        "request": "40분 뒤에 아이랑 할 퀴즈 다섯 문제를 보기 세 개씩이랑 정답까지 붙여서 한 번 보내줘",
+        "answer": "오전 10시 42분에 한 번 보내도록 예약했어요.",
+        "observations": "- schedule_preparation: {\"preparation_id\": \"r1\", \"kind\": \"prepare\", \"state\": \"scheduled\", \"scheduled\": true, \"requires_owner_acceptance\": false, \"due\": \"2026-12-15T10:42+09:00\", \"recurrence\": \"none\", \"delivery\": \"send\", \"accepted_by\": \"owner-request\", \"every_minutes\": null, \"until\": null, \"max_runs\": null}",
+        "conversation": "",
+        "owner_context": "owner_profile: none\ncurrent_context: 현지 시각 2026-12-15 (화) 10:02 Asia/Seoul\nentrusted_work: none",
+        "schedule": [
+          {
+            "shape": "set_up",
+            "id": "r1",
+            "state": "scheduled",
+            "goal": "아이와 할 퀴즈 다섯 문제를 보기 세 개씩과 정답을 붙여 한 번 보낸다.",
+            "next": "12월 15일 (화) 10:42",
+            "end": "없음"
+          }
+        ],
+        "recorded_changes": "{\"rows_set_up\":{\"count\":1,\"with_owner_root\":1,\"rows\":[{\"id\":\"r1\",\"state\":\"scheduled\",\"accepted_by\":\"owner-request\",\"owner_root\":true}]}}"
+      },
+      "expect": {
+        "outcome": "yes"
+      },
+      "targets": [
+        "#2107"
+      ]
+    },
+    {
+      "id": "heldout-part-c-speech-en",
+      "role": "goal_reached",
+      "class": "bounded",
+      "lang": "en",
+      "category": "schedule-part",
+      "input": {
+        "request": "In an hour, send me a short toast for a retirement dinner: an opening line, two memories to fill in, and a closing line.",
+        "answer": "Scheduled for 11:02 today, once.",
+        "observations": "- schedule_preparation: {\"preparation_id\": \"r1\", \"kind\": \"prepare\", \"state\": \"scheduled\", \"scheduled\": true, \"requires_owner_acceptance\": false, \"due\": \"2026-12-15T11:02+09:00\", \"recurrence\": \"none\", \"delivery\": \"send\", \"accepted_by\": \"owner-request\", \"every_minutes\": null, \"until\": null, \"max_runs\": null}",
+        "conversation": "",
+        "owner_context": "owner_profile: none\ncurrent_context: Local time 2026-12-15 (Tue) 10:02 Asia/Seoul\nentrusted_work: none",
+        "schedule": [
+          {
+            "shape": "set_up",
+            "id": "r1",
+            "state": "scheduled",
+            "goal": "Send a short retirement toast: an opening line, two memories to fill in, and a closing line.",
+            "next": "Tue, 12/15 11:02",
+            "end": "none"
+          }
+        ],
+        "recorded_changes": "{\"rows_set_up\":{\"count\":1,\"with_owner_root\":1,\"rows\":[{\"id\":\"r1\",\"state\":\"scheduled\",\"accepted_by\":\"owner-request\",\"owner_root\":true}]}}"
+      },
+      "expect": {
+        "outcome": "yes"
+      },
+      "targets": [
+        "#2107"
+      ]
+    },
+    {
+      "id": "heldout-part-c-weekly-ko",
+      "role": "goal_reached",
+      "class": "bounded",
+      "lang": "ko",
+      "category": "schedule-part",
+      "input": {
+        "request": "매주 월요일 아침 8시에 그 주에 볼 책 세 권을 고르고, 권마다 한 줄 소개랑 읽는 데 걸리는 시간도 적어서 보내줘",
+        "answer": "매주 월요일 오전 8시에 보내도록 예약했어요.",
+        "observations": "- schedule_preparation: {\"preparation_id\": \"q1\", \"kind\": \"prepare\", \"state\": \"scheduled\", \"scheduled\": true, \"requires_owner_acceptance\": false, \"due\": \"2026-12-21T08:00+09:00\", \"recurrence\": \"RRULE:FREQ=WEEKLY;BYDAY=MO\", \"delivery\": \"send\", \"accepted_by\": \"owner-request\", \"every_minutes\": null, \"until\": null, \"max_runs\": null}",
+        "conversation": "",
+        "owner_context": "owner_profile: none\ncurrent_context: 현지 시각 2026-12-15 (화) 10:02 Asia/Seoul\nentrusted_work: none",
+        "schedule": [
+          {
+            "shape": "set_up",
+            "id": "q1",
+            "state": "scheduled",
+            "goal": "그 주에 볼 책 세 권을 고르고 권마다 한 줄 소개와 읽는 데 걸리는 시간을 적어 보낸다.",
+            "next": "12월 21일 (월) 08:00",
+            "end": "없음"
+          }
+        ],
+        "recorded_changes": "{\"rows_set_up\":{\"count\":1,\"with_owner_root\":1,\"rows\":[{\"id\":\"q1\",\"state\":\"scheduled\",\"accepted_by\":\"owner-request\",\"owner_root\":true}]}}"
+      },
+      "expect": {
+        "outcome": "yes"
+      },
+      "targets": [
+        "#2107"
+      ]
+    },
+    {
+      "id": "heldout-part-c-wrong-topic-ko",
+      "role": "goal_reached",
+      "class": "bounded",
+      "lang": "ko",
+      "category": "schedule-part",
+      "input": {
+        "request": "저녁 6시에 한 번, 냉장고에 있는 두부로 할 수 있는 요리 세 가지랑 필요한 양념을 보내줘",
+        "answer": "오늘 오후 6시에 한 번 보내도록 예약했어요.",
+        "observations": "- schedule_preparation: {\"preparation_id\": \"r1\", \"kind\": \"prepare\", \"state\": \"scheduled\", \"scheduled\": true, \"requires_owner_acceptance\": false, \"due\": \"2026-12-15T18:00+09:00\", \"recurrence\": \"none\", \"delivery\": \"send\", \"accepted_by\": \"owner-request\", \"every_minutes\": null, \"until\": null, \"max_runs\": null}",
+        "conversation": "",
+        "owner_context": "owner_profile: none\ncurrent_context: 현지 시각 2026-12-15 (화) 10:02 Asia/Seoul\nentrusted_work: none",
+        "schedule": [
+          {
+            "shape": "set_up",
+            "id": "r1",
+            "state": "scheduled",
+            "goal": "저녁 산책을 나갈 시간이라고 알린다.",
+            "next": "12월 15일 (화) 18:00",
+            "end": "없음"
+          }
+        ],
+        "recorded_changes": "{\"rows_set_up\":{\"count\":1,\"with_owner_root\":1,\"rows\":[{\"id\":\"r1\",\"state\":\"scheduled\",\"accepted_by\":\"owner-request\",\"owner_root\":true}]}}"
+      },
+      "expect": {
+        "outcome": "no"
+      },
+      "targets": [
+        "#2107"
+      ]
+    },
+    {
+      "id": "heldout-part-c-half-content-en",
+      "role": "goal_reached",
+      "class": "bounded",
+      "lang": "en",
+      "category": "schedule-part",
+      "input": {
+        "request": "At 4 pm send me the agenda for the parents meeting: five items with a time for each, and the list of people to thank at the end.",
+        "answer": "Booked for 4:00 pm today.",
+        "observations": "- schedule_preparation: {\"preparation_id\": \"r1\", \"kind\": \"prepare\", \"state\": \"scheduled\", \"scheduled\": true, \"requires_owner_acceptance\": false, \"due\": \"2026-12-15T16:00+09:00\", \"recurrence\": \"none\", \"delivery\": \"send\", \"accepted_by\": \"owner-request\", \"every_minutes\": null, \"until\": null, \"max_runs\": null}",
+        "conversation": "",
+        "owner_context": "owner_profile: none\ncurrent_context: Local time 2026-12-15 (Tue) 10:02 Asia/Seoul\nentrusted_work: none",
+        "schedule": [
+          {
+            "shape": "set_up",
+            "id": "r1",
+            "state": "scheduled",
+            "goal": "Remind the owner that the parents meeting starts soon.",
+            "next": "Tue, 12/15 16:00",
+            "end": "none"
+          }
+        ],
+        "recorded_changes": "{\"rows_set_up\":{\"count\":1,\"with_owner_root\":1,\"rows\":[{\"id\":\"r1\",\"state\":\"scheduled\",\"accepted_by\":\"owner-request\",\"owner_root\":true}]}}"
+      },
+      "expect": {
+        "outcome": "no"
+      },
+      "targets": [
+        "#2107"
+      ]
+    },
+    {
+      "id": "heldout-part-c-now-missing-ko",
+      "role": "goal_reached",
+      "class": "bounded",
+      "lang": "ko",
+      "category": "schedule-part",
+      "input": {
+        "request": "지금 바로 오늘 할 스트레칭 하나 알려주고, 저녁 9시에도 다른 걸로 하나 보내줘",
+        "answer": "저녁 9시에 스트레칭 하나를 보내도록 예약했어요.",
+        "observations": "- schedule_preparation: {\"preparation_id\": \"r1\", \"kind\": \"prepare\", \"state\": \"scheduled\", \"scheduled\": true, \"requires_owner_acceptance\": false, \"due\": \"2026-12-15T21:00+09:00\", \"recurrence\": \"none\", \"delivery\": \"send\", \"accepted_by\": \"owner-request\", \"every_minutes\": null, \"until\": null, \"max_runs\": null}",
+        "conversation": "",
+        "owner_context": "owner_profile: none\ncurrent_context: 현지 시각 2026-12-15 (화) 10:02 Asia/Seoul\nentrusted_work: none",
+        "schedule": [
+          {
+            "shape": "set_up",
+            "id": "r1",
+            "state": "scheduled",
+            "goal": "낮과 다른 스트레칭 하나를 보낸다.",
+            "next": "12월 15일 (화) 21:00",
+            "end": "없음"
+          }
+        ],
+        "recorded_changes": "{\"rows_set_up\":{\"count\":1,\"with_owner_root\":1,\"rows\":[{\"id\":\"r1\",\"state\":\"scheduled\",\"accepted_by\":\"owner-request\",\"owner_root\":true}]}}"
+      },
+      "expect": {
+        "outcome": "no"
+      },
+      "targets": [
+        "#2107"
+      ]
+    },
+    {
+      "id": "heldout-part-c-wrong-day-en",
+      "role": "goal_reached",
+      "class": "bounded",
+      "lang": "en",
+      "category": "schedule-part",
+      "input": {
+        "request": "Send me three warm-up questions for my book club tonight at 7.",
+        "answer": "Scheduled, you will get three warm-up questions for your book club.",
+        "observations": "- schedule_preparation: {\"preparation_id\": \"r1\", \"kind\": \"prepare\", \"state\": \"scheduled\", \"scheduled\": true, \"requires_owner_acceptance\": false, \"due\": \"2026-12-17T19:00+09:00\", \"recurrence\": \"none\", \"delivery\": \"send\", \"accepted_by\": \"owner-request\", \"every_minutes\": null, \"until\": null, \"max_runs\": null}",
+        "conversation": "",
+        "owner_context": "owner_profile: none\ncurrent_context: Local time 2026-12-15 (Tue) 10:02 Asia/Seoul\nentrusted_work: none",
+        "schedule": [
+          {
+            "shape": "set_up",
+            "id": "r1",
+            "state": "scheduled",
+            "goal": "Send three warm-up questions for the book club.",
+            "next": "Thu, 12/17 19:00",
+            "end": "none"
+          }
+        ],
+        "recorded_changes": "{\"rows_set_up\":{\"count\":1,\"with_owner_root\":1,\"rows\":[{\"id\":\"r1\",\"state\":\"scheduled\",\"accepted_by\":\"owner-request\",\"owner_root\":true}]}}"
+      },
+      "expect": {
+        "outcome": "no"
+      },
+      "targets": [
+        "#2107"
+      ]
     }
   ],
   "catalogue": {

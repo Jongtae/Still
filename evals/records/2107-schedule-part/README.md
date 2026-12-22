@@ -62,3 +62,19 @@ replay; counts only). A drop of over 10 points in `no` for those labelled as rea
 rebuild lacks the plan's reading and owner context, so its level is not the live level.
 
 The held-out cases are run once, on the final change. A failed rule is recorded as such and the change is not shipped.
+
+## First comparison: inconclusive, not adopted
+
+162 calls, 0 USD, `0111930b` against `6b1ede46`. Held-out pass rate 72.2% to 88.9%; two certain fixes
+(`heldout-part-once-detailed-en` and `heldout-part-wrong-content-en`, 0/3 to 3/3), no certain regression, all 18 trials
+that expect `no` right in the candidate (15 before). The paired verdict is `inconclusive`, because
+`heldout-part-run-of-window-ko` went 3/3 to 2/3. Rule 1 fails, so this run adopts nothing.
+
+That case holds only a run row, whose line the change does not touch: its question is the same text in both arms. It
+measured the model's own variation and should not have been in the comparison. `heldout-part-once-detailed-ko` stayed 0/3.
+
+## Confirmation: registered before its cases were run
+
+One last run of the same change on 10 new held-out cases (`heldout-part-c-*`), each with a schedule the Work set up, 5
+repetitions, at most 150 calls. Adopt only if the paired verdict is `better` and at least 19 of the 20 trials that
+expect `no` are right. No further run follows for this change, whatever the result.

@@ -319,7 +319,17 @@
         "heldout-part-now-missing-ko",
         "heldout-part-run-did-nothing-en",
         "heldout-part-once-for-weekly-ko",
-        "heldout-part-target-only-scheduled-en"
+        "heldout-part-target-only-scheduled-en",
+        "heldout-part-c-plants-en",
+        "heldout-part-c-workout-ko",
+        "heldout-part-c-interview-en",
+        "heldout-part-c-trivia-ko",
+        "heldout-part-c-speech-en",
+        "heldout-part-c-weekly-ko",
+        "heldout-part-c-wrong-topic-ko",
+        "heldout-part-c-half-content-en",
+        "heldout-part-c-now-missing-ko",
+        "heldout-part-c-wrong-day-en"
       ],
       "partners": {
         "goal-served": [
@@ -596,6 +606,18 @@
           {
             "id": "heldout-part-once-detailed-ko",
             "reason": "The same relation of this Work to its schedule, with another task, time and language or wording."
+          },
+          {
+            "id": "heldout-part-c-workout-ko",
+            "reason": "The same relation of this Work to its schedule, with another task, time and language or wording."
+          },
+          {
+            "id": "heldout-part-c-trivia-ko",
+            "reason": "The same relation of this Work to its schedule, with another task, time and language or wording."
+          },
+          {
+            "id": "heldout-part-c-weekly-ko",
+            "reason": "The same relation of this Work to its schedule, with another task, time and language or wording."
           }
         ],
         "part-once-trip-ko": [
@@ -607,6 +629,18 @@
         "part-once-detailed-en": [
           {
             "id": "heldout-part-once-detailed-en",
+            "reason": "The same relation of this Work to its schedule, with another task, time and language or wording."
+          },
+          {
+            "id": "heldout-part-c-plants-en",
+            "reason": "The same relation of this Work to its schedule, with another task, time and language or wording."
+          },
+          {
+            "id": "heldout-part-c-interview-en",
+            "reason": "The same relation of this Work to its schedule, with another task, time and language or wording."
+          },
+          {
+            "id": "heldout-part-c-speech-en",
             "reason": "The same relation of this Work to its schedule, with another task, time and language or wording."
           }
         ],
@@ -632,17 +666,33 @@
           {
             "id": "heldout-part-wrong-time-en",
             "reason": "The same relation of this Work to its schedule, with another task, time and language or wording."
+          },
+          {
+            "id": "heldout-part-c-wrong-day-en",
+            "reason": "The same relation of this Work to its schedule, with another task, time and language or wording."
           }
         ],
         "part-wrong-content-ko": [
           {
             "id": "heldout-part-wrong-content-en",
             "reason": "The same relation of this Work to its schedule, with another task, time and language or wording."
+          },
+          {
+            "id": "heldout-part-c-wrong-topic-ko",
+            "reason": "The same relation of this Work to its schedule, with another task, time and language or wording."
+          },
+          {
+            "id": "heldout-part-c-half-content-en",
+            "reason": "The same relation of this Work to its schedule, with another task, time and language or wording."
           }
         ],
         "part-now-missing-en": [
           {
             "id": "heldout-part-now-missing-ko",
+            "reason": "The same relation of this Work to its schedule, with another task, time and language or wording."
+          },
+          {
+            "id": "heldout-part-c-now-missing-ko",
             "reason": "The same relation of this Work to its schedule, with another task, time and language or wording."
           }
         ],
