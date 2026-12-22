@@ -379,28 +379,6 @@ CREATE INDEX IF NOT EXISTS owner_model_upkeep_claimed ON owner_model_upkeep(clai
 '''
 
 
-def migrate(db):
-    """Give a pre-#998 ``owner_model_upkeep`` table its ``kind`` key; returns whether it was rebuilt.
-
-    SQLite cannot widen a primary key in place, so the old rows (all upkeep)
-    are copied into the new shape once.  Idempotent: a table that already has
-    ``kind`` is left alone.
-    """
-    columns = {row['name'] for row in db.execute('PRAGMA table_info(owner_model_upkeep)')}
-    if not columns or 'kind' in columns:
-        return False
-    db.executescript('''
-DROP INDEX IF EXISTS owner_model_upkeep_state;
-DROP INDEX IF EXISTS owner_model_upkeep_claimed;
-ALTER TABLE owner_model_upkeep RENAME TO owner_model_upkeep_v1;
-''' + TABLE_SQL + '''
-INSERT INTO owner_model_upkeep(job_id,kind,state,created,claimed,calls)
-    SELECT job_id,'upkeep',state,created,claimed,calls FROM owner_model_upkeep_v1;
-DROP TABLE owner_model_upkeep_v1;
-''')
-    return True
-
-
 #: #1290: the kinds of a software blocker and what each means, one ``- <kind>: <definition>`` line each.  The
 #: self-review question and schema read it, and the development blocker schema is tested equal to it.
 BLOCKER_KIND_LINES = prompt('blocker_kinds').splitlines()

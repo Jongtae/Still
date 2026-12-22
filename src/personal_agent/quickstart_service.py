@@ -29,7 +29,7 @@ from .agent_runtime import (Capabilities, ToolError, not_run, cut_to_fit, run_ag
                             MEMORY_OWNER, context_sections, ENGINE_UNMEDIATED, OWNER_CONVERSATION, lookup_sources, WORK_SOURCES_KEY, WORK_SOURCES_LIMIT, base_label,
                             history_provenance, WorkBudget, PresentationBudget, WORK_TOOL_ATTEMPTS, WORK_DEADLINE_SECONDS, EFFECT_FREE_READS, explicit_search_query, outcome_from_events,
                             WORK_STOP_KEY, WORK_STOPPED, work_stop_requested, LedgerSuperseded, WorkLedger, WORK_LEDGER_KEY, goal_summary, work_source_records,
-                            backfill_work_sources, recorded_private_sources, NOTES_SUMMARY_COMMANDS, WORK_SOURCES_BACKFILL_KEY, WORK_SOURCES_BACKFILL_VERSION,
+                            recorded_private_sources, NOTES_SUMMARY_COMMANDS,
                             progress_step, OWNER_LOCAL_ACTIONS, CONNECTOR_APPROVAL_NOTE)
 from .plugins import PluginRegistry
 from .quickstart_store import NON_REPLY_PROJECTIONS, PREVIEW_PROJECTION, UPDATE_PROJECTION, QuickStore, copy_read_checkpoint_context, owner_words_work
@@ -3785,12 +3785,6 @@ class AgentService:
 
     def shown_history_provenance(self, rows, document_jobs):
         return self.workspace_sources.shown_history_provenance(rows, document_jobs)
-
-    def backfill_legacy_work_sources(self, tools=None, document_jobs=None):
-        return self.workspace_sources.backfill_legacy_work_sources(tools, document_jobs)
-
-    def legacy_splice_chats(self):
-        return self.workspace_sources.legacy_splice_chats()
 
     def read_file_workspace(self, job_id):
         return self.workspace_sources.read_file_workspace(job_id)

@@ -7,8 +7,8 @@ service so existing callers and method patches retain their behavior.
 
 import time
 
-from .quickstart_service import (LOG, WORK_SOURCES_BACKFILL_KEY, WORK_SOURCES_BACKFILL_VERSION, WORK_SOURCES_KEY,
-                                 WORK_SOURCES_LIMIT, backfill_work_sources, base_label, chrome_history,
+from .quickstart_service import (LOG, WORK_SOURCES_KEY,
+                                 WORK_SOURCES_LIMIT, base_label, chrome_history,
                                  FileWorkspace, folder_grants, history_provenance, LedgerSuperseded,
                                  lookup_sources, msg, OwnerLocalRequired)
 
@@ -163,64 +163,7 @@ class WorkspaceSources:
         service=self.service
         if not rows:return set()
         tools={tool['id']:tool for package in service.runtime_packages() for tool in package['tools']}
-        service.backfill_legacy_work_sources(tools,document_jobs)
         return history_provenance(service.store,rows,tools,document_jobs)
-
-    def backfill_legacy_work_sources(self, tools=None, document_jobs=None):
-        """Record deterministic sources for pre-#605 Works once per store (#701).
-
-        ``agent_runtime.backfill_work_sources`` derives them from durable
-        signals only; this writes the result under the service lock and marks
-        the store so later turns read the same records instead of re-deriving.
-        A legacy Work with any private signal stays unrecorded (private).
-        A store an earlier version already backfilled is corrected by
-        widening the records that version could have written (#703).
-        Returns the number of records written.
-        """
-        service=self.service
-        marker=service.store.config(WORK_SOURCES_BACKFILL_KEY,{})
-        if isinstance(marker,dict) and marker.get('version')==WORK_SOURCES_BACKFILL_VERSION:return 0
-        corrected_before=None
-        if isinstance(marker,dict) and marker.get('version') is not None:
-            at=marker.get('at')
-            # Without a usable run time every record may have been written by it.
-            corrected_before=float(at) if isinstance(at,(int,float)) and not isinstance(at,bool) else float('inf')
-        if tools is None:tools={tool['id']:tool for package in service.runtime_packages() for tool in package['tools']}
-        if document_jobs is None:document_jobs=set(service.store.config('file_workspace_document_jobs',[]) or [])
-        try:
-            with service.lock:
-                updates=backfill_work_sources(service.store,tools,document_jobs,corrected_before=corrected_before,
-                                              splice_chats=service.legacy_splice_chats())
-                rows=service.store.config(WORK_SOURCES_KEY,{})
-                rows=rows if isinstance(rows,dict) else {}
-                # Backfilled legacy Works go first: they are the oldest, so the
-                # WORK_SOURCES_LIMIT pruning below never drops a newer record for them.
-                merged={job:labels for job,labels in updates.items() if job not in rows}
-                for job,labels in rows.items():merged[job]=updates.get(job,labels)
-                while len(merged)>WORK_SOURCES_LIMIT:merged.pop(next(iter(merged)))
-                service.store.put(WORK_SOURCES_KEY,merged)
-                service.store.put(WORK_SOURCES_BACKFILL_KEY,{'version':WORK_SOURCES_BACKFILL_VERSION,'at':time.time(),
-                                                          'recorded':len(updates)})
-        except Exception:
-            LOG.warning('legacy work source backfill failed')
-            return 0
-        return len(updates)
-
-    def legacy_splice_chats(self):
-        """Chats a pre-#570 connector file splice could have reached (#703).
-
-        The removed Drive handoff spliced the owner's selected files into a turn
-        of the chat it was offered to, and before #570 left no trace of it.
-        Its durable state names that chat (the offer's owner and the
-        selection's owner) and survives disconnect.  Connector state only; no
-        message text is read.
-        """
-        service=self.service
-        chats=set()
-        for value in service.store.config('retired_drive_739',{}).values():
-            owner=value.get('owner') if isinstance(value,dict) else None
-            if isinstance(owner,int) and not isinstance(owner,bool):chats.add(owner)
-        return frozenset(chats)
 
     def read_file_workspace(self, job_id):
         """Whether this Work's worker read a file-workspace reference or saved result (#182).

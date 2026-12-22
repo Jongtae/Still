@@ -196,9 +196,6 @@ CLASSIFIED_TABLES = {
     ('quickstart_service.py', '_SUBSCRIPTION_SECRET'): (
         'enforcement', 'secret names: a /search query that names a secret is not sent in the subscription CLI '
                        'preflight; a match only withholds'),
-    ('lookup_privacy.py', 'NOTES_SUMMARY_COMMANDS'): (
-        'enforcement', 'source backfill: a past Work whose message was the notes-summary command may have spliced '
-                       'every note, so it is never marked clean; a match only keeps a Work private'),
     ('telegram_presence.py', 'MASK_MARK'): (
         'enforcement', "redaction: the masking marks Still's own redaction writes, older records included; a "
                        'repeated call carrying one is never treated as the same invocation (#881, #819)'),
