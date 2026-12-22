@@ -306,7 +306,11 @@ class OrchestrationSteps:
         """#2110: withdraw this Work's held press when the reply served the request without it."""
         signin=self.service.browser_signin
         row=signin.withdrawable_step(job_id)
-        if row is None or orchestration.reply_needs_step(answer,row.get('label') or ''):return False
+        if row is None:return False
+        from .quickstart_service import split_approval_preview
+        label=row.get('label') or ''
+        # #2125: the judgment reads the exact step, not what the AI that asked says about its own request.
+        if orchestration.reply_needs_step(answer,split_approval_preview(label)[1] or label):return False
         return signin.withdraw_step(job_id,row)
 
     def orchestration_step(self, orchestration, attempt, job_id, since, *, result=None, answer='', outcome=None,

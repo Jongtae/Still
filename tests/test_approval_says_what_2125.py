@@ -337,3 +337,12 @@ def test_waiting_approvals_and_the_snapshot_do_not_cut_each_other():
     assert WAITING_APPROVALS_LEAD in fact and all(item in fact for item in items) and '"local_time"' in fact
     assert len(fact) <= WAITING_APPROVALS_FACT_CHARS + CURRENT_CONTEXT_FACT_CHARS + 1
     assert current_context_fact(snapshot) == snapshot and current_context_fact('') == 'none'
+
+
+def test_whether_an_answer_still_needs_the_step_is_judged_on_the_step_not_on_the_words(work):
+    from personal_agent.orchestration_steps import OrchestrationSteps
+    _error, row = step(work, CARD, WORDS)
+    asked = []
+    orchestration = SimpleNamespace(reply_needs_step=lambda answer, held: asked.append(held) or True)
+    assert OrchestrationSteps._step_answered(SimpleNamespace(service=work.service), orchestration, work.job['id'], 'At 14:00.') is False
+    assert asked == [split_approval_preview(row['label'])[1]] and WORDS not in asked[0] and CARD in asked[0]
