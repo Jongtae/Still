@@ -379,7 +379,7 @@ class BrowserSignin:
             if not exact:summary,exact='',row.get('label') or ''
             held_submit='browser_submit' in (row.get('action'),row.get('source_action'))
             minutes=max(0,int((at-float(row.get('requested_at') or 0))//60)) if at else 0
-            asked=service._redact_known_secrets(part(work.get('message'))) if service.owner_typed_work(work) else ''
+            asked=part(service._redact_known_secrets(work.get('message') or '')) if service.owner_typed_work(work) else ''
             lines.append(' | '.join(item for item in (
                 f'{WAITING_APPROVAL_ITEM}{minutes} minutes before this message',
                 f'while working on the owner request: {asked}' if asked else '',

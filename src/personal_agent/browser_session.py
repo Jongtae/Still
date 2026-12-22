@@ -1822,6 +1822,17 @@ class BrowserSession:
             pass
         raise ToolError(APPROVAL_TEXT, 'approval_required', requires='browser-step-approval')
 
+    def _redacted(self, text):
+        """``text`` without a stored secret (#2125), taken out before any cut, which would leave part of one."""
+        redact = getattr(self.approvals, 'redact', None)
+        return redact(text) if callable(redact) and isinstance(text, str) else text
+
+    def _page_label(self, text, limit=PAGE_LABEL_CHARS):
+        return page_label(self._redacted(text), limit)
+
+    def _approval_words(self, args, element):
+        return approval_words({'approval_note': self._redacted(args.get('approval_note'))}, element)
+
     def _unattended(self):
         ask = getattr(self.approvals, 'unattended', None)
         return bool(callable(ask) and ask())
@@ -2237,7 +2248,7 @@ class BrowserSession:
         # receive the minimized reversibility judgment below (#717).
         required = bool(element['submit_guarded'] or element['commit'] or effect == 'payment')
         state, summary, exact = self._click_preview(snapshot, element, scope=not required)
-        words = approval_words(args, element)
+        words = self._approval_words(args, element)
         form = self._press_form(snapshot, element)
         binding = step_binding(self.work_id, 'browser_click', snapshot['_page'], key, key, bind_form_state(state, form))
         write_ticket=None
@@ -2323,16 +2334,16 @@ class BrowserSession:
         state = self._state_of(snapshot, element, scope=scope)
         name = str(element.get('name') or element.get('role') or '')
         # #2125: the page's words are quoted as the page's; a control with no usable name is said to have none.
-        label, site = page_label(element.get('name')), _host(urlsplit(snapshot['_page']))
+        label, site = self._page_label(element.get('name')), _host(urlsplit(snapshot['_page']))
         description = msg('browser.press_step', site=site, name=label) if label else msg('browser.press_step_unnamed', site=site)
         if element.get('commit'):
             matched, context = element.get('detail') or ('', '')
             matched, context = scrub(matched)[0], scrub(context)[0]
             state += '\n\x1ecommit ' + matched + '\n' + context
             if matched and matched != name:
-                description += ' · ' + msg('browser.press_payment_word', text=page_label(matched))
+                description += ' · ' + msg('browser.press_payment_word', text=self._page_label(matched))
             if context:
-                description += ' · ' + msg('browser.press_page_text', text=page_label(context, 300))
+                description += ' · ' + msg('browser.press_page_text', text=self._page_label(context, 300))
         forms = {element.get('form'), element.get('label_form')}
         forms.update(row.get('form') for row in snapshot.get('_elements', ()) if row.get('payment'))
         # Queries are readable here and bound too; page_reference alone drops them.
@@ -2427,12 +2438,12 @@ class BrowserSession:
         form = self._press_form(snapshot, element)
         binding = step_binding(self.work_id, 'browser_type', snapshot['_page'], target_key(element), text,
                                bind_form_state(self._state_of(snapshot, element), form))
-        name = page_label(element.get('name'))
+        name = self._page_label(element.get('name'))
         site = _host(urlsplit(snapshot['_page']))
         description = msg('browser.type_step', site=site, name=name) if name else msg('browser.type_step_unnamed', site=site)
         # Typing presses the field first, so a label forwarding that press is guarded too.
         required = element['payment'] or element.get('forwards_payment') or effect == 'payment'
-        words = approval_words(args, element)
+        words = self._approval_words(args, element)
         # What may be a credential, card value or code is never repeated; the owner is told that it is left out.
         withheld = credential_input(element, text)
         if withheld and repeats_text(words, text):

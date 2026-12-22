@@ -376,3 +376,30 @@ def test_whether_an_answer_still_needs_the_step_is_judged_on_the_step_not_on_the
     orchestration = SimpleNamespace(reply_needs_step=lambda answer, held: asked.append(held) or True)
     assert OrchestrationSteps._step_answered(SimpleNamespace(service=work.service), orchestration, work.job['id'], 'At 14:00.') is False
     assert asked == [split_approval_preview(row['label'])[1]] and WORDS not in asked[0] and CARD in asked[0]
+
+
+SECRET = 'opaque-value-1234567890'
+
+
+@pytest.mark.parametrize('where', ['request', 'words', 'label'])
+def test_a_stored_secret_is_taken_out_before_anything_is_cut(tmp_path, where):
+    """At every offset, so one of them puts the secret across each cut."""
+    from personal_agent.code_run import APPROVAL_NOTE_CHARS
+    cut = {'request': 400, 'words': APPROVAL_NOTE_CHARS, 'label': 120}[where]
+    for index, before in enumerate((cut - 2, cut - 12, cut - len(SECRET) + 1)):
+        filled = ('w ' * cut)[:before] + SECRET + ' tail'
+        name = filled if where == 'label' else CARD
+        with mock.patch.dict(PAGES, {'/list': PAGES['/list'].replace(CARD, name)}):
+            work = setup(tmp_path / str(index))
+            work.store.secret('telegram_token', SECRET)
+            if where == 'request':
+                with work.store.db() as db:
+                    db.execute('UPDATE jobs SET message=? WHERE id=?', (filled, work.job['id']))
+            control = next(str(row['n']) for row in work.elements if row['role'] == 'button' and row['name'].startswith(name[:20]))
+            with mock.patch(f'{__name__}.target', return_value=control):
+                # Any other press on such a label is refused outright; a payment step is asked about.
+                error, row = step(work, name, filled if where == 'words' else WORDS,
+                                  'payment' if where == 'label' else 'navigate')
+            assert error.code == 'approval_required'
+            told = '\n'.join([row['label'], *surfaces(work).values(), work.service.current_context_text(question(work))])
+            assert SECRET[:6] not in told, (where, before)

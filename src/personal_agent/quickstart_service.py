@@ -5415,6 +5415,7 @@ class AgentService:
         service=self
         class Approvals:
             def exact_step_ready(self,binding):return service._exact_effect_step_ready(job,binding)
+            def redact(self,text):return service._redact_known_secrets(text)
             def self_set_writes_required(self):return service.self_set_run(job)
             # Hold non-GET submits while a delegation can trip so even a timer between steps reaches the gate.
             def submits_held(self):
