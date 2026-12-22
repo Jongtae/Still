@@ -18,7 +18,6 @@ Renaming any entry below changes an installed owner's commands, data location, b
 | Extra instances | `~/.local/share/agentos-instances/<name>` | `src/personal_agent/quickstart.py` | Same reason as the data directory. |
 | Environment variables | `AGENTOS_*` (for example `AGENTOS_DATA`, `AGENTOS_GOOGLE_CLIENT_FILE`) | `src/personal_agent/` | Existing owner configuration and service files set them. |
 | macOS background service | launchd label `com.personal-agentos` | `src/personal_agent/service_control.py`, `deploy/com.personal-agentos.plist` | Installed jobs are found and removed by this label. |
-| Linux service template | `personal-agentos.service` | `deploy/personal-agentos.service` | Example unit file; kept consistent with the launchd label. |
 | macOS keychain item | `personal-agentos.browser-jar` | `src/personal_agent/browser_jar.py` | The browser sign-in store's encryption key. Renaming it would orphan existing keys. |
 | Bundled skill package | `agentos-skills` | `src/personal_agent/bundled_skills/agentos-skills/` | Bundled skill identity. Its links now point to this repository's `skills/`. |
 

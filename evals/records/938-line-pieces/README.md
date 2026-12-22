@@ -4,7 +4,7 @@ Design D2 in [`docs/design/line-pieces-938.en.md`](../../../docs/design/line-pie
 
 **Evidence class:** live local observation. It used one checkout (`ca3cec16`), one model (OpenAI `gpt-6.2-sol` on the Responses API, the owner's configured main AI) and two epochs per arm. It is not a calibrated quality score.
 
-**Method** (`evals/line_pieces_938.py`):
+**Method** (`evals/line_pieces_938.py`, removed in #2140; in git history):
 - **Setup:** The model-free line fixture (`tests/test_entrusted_lines_798._LineCase`) provides the temporary store, fake clock, tick, worker and fixture decision engine. The real model replaces the scripted one only for the line's run. The setup turn that opens the line stays scripted, so both arms start from the same state.
 - **Outside reads:** They go to a fixed synthetic world, one page per scenario.
 - **Arms:** The `without` arm blanks only `lines.piece_guidance`. Everything else in the run is identical.
@@ -52,8 +52,4 @@ In several replies the worker told the owner that the next check's result would 
 
 ## Reproduce
 
-```sh
-PYTHONPATH=src:tests python evals/line_pieces_938.py --epochs 2 --out evals/records/938-line-pieces
-```
-
-The model and key are read read-only from the owner's live data folder, unless `--model` is given and the `OPENAI_API_KEY` environment variable is set. Twelve runs took about six minutes.
+The script was removed in #2140; check out the revision before that change to rerun it.

@@ -72,7 +72,7 @@ Improve instructions and routing based on failures: goal, relevant context, tool
 
 ## Evaluation specification
 
-Seed: [owner-usefulness-v0.1.json](../evals/owner-usefulness-v0.1.json), 24 synthetic cases across U1/U2/U3. **The seed and its static validation are not an executable agent evaluation or a performance result.** USE-01 first supplies a minimal runner, fixtures and graders, then measures the untuned baseline, improves the product and compares the pinned candidate. Preserve failed and unsupported baseline cases.
+Seed: `owner-usefulness-v0.1.json` (24 synthetic cases; removed in #2140 and kept in git history) across U1/U2/U3. **The seed and its static validation are not an executable agent evaluation or a performance result.** USE-01 first supplies a minimal runner, fixtures and graders, then measures the untuned baseline, improves the product and compares the pinned candidate. Preserve failed and unsupported baseline cases.
 
 Each case defines input/continuation, expected result, supporting fixtures, necessary proof and forbidden effects. Grade allowed observable outcomes rather than one exact wording or exact order of harmless reads. Correct abstention passes only where the case explicitly expects it. Blocking everything or marking every required fact unknown does not pass useful positive cases.
 
