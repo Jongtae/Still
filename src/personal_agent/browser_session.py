@@ -2446,7 +2446,8 @@ class BrowserSession:
         words = self._approval_words(args, element)
         # What may be a credential, card value or code is never repeated; the owner is told that it is left out.
         withheld = credential_input(element, text)
-        if withheld and repeats_text(words, text):
+        # The note is checked as the AI wrote it: cut first, it could keep part of the typed text.
+        if withheld and repeats_text(args.get('approval_note'), text):
             words = ''
         shown = msg('browser.type_preview', url=page_reference(snapshot['_page']), target=target_key(element),
                     text=msg('browser.type_text_withheld') if withheld else text)

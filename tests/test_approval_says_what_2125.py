@@ -403,3 +403,10 @@ def test_a_stored_secret_is_taken_out_before_anything_is_cut(tmp_path, where):
             assert error.code == 'approval_required'
             told = '\n'.join([row['label'], *surfaces(work).values(), work.service.current_context_text(question(work))])
             assert SECRET[:6] not in told, (where, before)
+
+
+@pytest.mark.parametrize('before', range(293, 301))
+def test_a_note_that_repeats_a_code_across_its_cut_is_refused(work, before):
+    words = ('w ' * 200)[:before - 1] + ' 492817 for you'
+    error, row = step(work, 'OTP', words, 'payment', 'browser_type', text='492817')
+    assert (error.code, row) == ('approval_note_required', None)
