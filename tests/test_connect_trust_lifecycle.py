@@ -91,7 +91,7 @@ class LifecycleTests(unittest.TestCase):
         trust.observe(self.store, self.target, 'list_notes', 'succeeded', 'work-1')
         self.assertEqual(trust.hand(self.store, self.target)['revision'], revision)
         failed = trust.observe(self.store, self.target, 'list_notes', 'failed', 'work-2')
-        self.assertEqual(failed['rung'], 'propose')
+        self.assertEqual(failed['rung'], 'approve')  # #2138: a failure is recorded, not a lowering
         self.forget.forget(MEMORY_OWNER, self.ref)
         trust.observe(self.store, self.target, 'list_notes', 'succeeded', 'work-3')
         trust.lower(self.store, self.target, 'failure')
@@ -316,7 +316,9 @@ class LifecycleTests(unittest.TestCase):
                                                    'result': 'private-result-never-retained'}], engine='codex')
         with self.store.db() as db:
             events = db.execute('SELECT tool,status,detail FROM tool_events WHERE job_id=?', (job['id'],)).fetchall()
-        self.assertTrue(any('신뢰 단계' in text for text in work_disclosures(events)))
+        # #2138: a failed call changes no rung, so nothing is told about one.
+        self.assertFalse(any('신뢰 단계' in text for text in work_disclosures(events)))
+        self.assertEqual(trust.hand(self.store, self.target)['history'][-1]['outcome'], 'failed')
         self.assertNotIn('private-result-never-retained', json.dumps(self.store.config(trust.KEY)))
         self.assertEqual(trust.hand(self.store, self.target)['history'][-1]['work_id'], job['id'])
 

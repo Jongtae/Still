@@ -244,12 +244,10 @@ class ConnectorAuthority:
             evidence=detail['evidence']
             target=trust_record.connection(evidence['engine'],evidence['kind'],evidence['identity'],evidence['service'])
             try:
-                record=trust_record.observe(service.store,target,evidence['operation'],outcome,job_id)
+                trust_record.observe(service.store,target,evidence['operation'],outcome,job_id)
             except ValueError:
                 evidence['trust_record_unavailable']=True
-            else:
-                if outcome=='failed' and record['state']=='active':evidence['trust_rung']=record['rung']
-            if evidence.get('trust_record_unavailable') or evidence.get('trust_rung'):
+            if evidence.get('trust_record_unavailable'):
                 with service.store.db() as db:
                     service.store.require_read_checkpoint_writer(db)
                     db.execute('UPDATE tool_events SET detail=? WHERE id=?',(json.dumps(detail,ensure_ascii=False),event_id))

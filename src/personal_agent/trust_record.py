@@ -9,7 +9,7 @@ service may run is owner state, not a repository list:
   changes and corrections.
 * **Raising is an owner decision.** Classes, money marking and a higher rung
   change only through a confirmed settings draft.  ``lower`` is the one
-  automatic change (after a failure or an owner correction) and is recorded.
+  automatic change (after an undecided call or an owner correction) and is recorded.
 * **The seed list** (``connector_read_operations.json``) still answers for an
   operation the owner never decided, except on a money-capable hand, where
   only the owner's own ``read`` decision makes a call a read.
@@ -273,7 +273,7 @@ def set_rung(store, name, rung, *, expected_revision=None):
 
 
 def lower(store, name, reason):
-    """The one automatic change: one rung down after a failure or an owner correction (recorded)."""
+    """The one automatic change: one rung down after an undecided call or an owner correction (recorded)."""
     change = {'change': 'lowered', 'reason': str(reason)[:120]}
     def update(record):
         rung = RUNGS[max(0, RUNGS.index(record['rung']) - 1)]
@@ -300,15 +300,16 @@ def undo(store, name, change_id):
 
 
 def observe(store, name, operation, outcome, work_id):
-    """Observed tool outcome only, without arguments/results. Success never grants authority."""
+    """Observed tool outcome only, without arguments/results. Success never grants authority.
+
+    #2138: a failure is recorded, not an authority change.  It moves neither the revision a write allowance and a
+    pending approval are bound to, nor the rung (C17: a failed call is none of the three retained cases).  An
+    undecided call still lowers the rung through ``lower``, as an authority change.
+    """
     if not valid_operation(operation) or outcome not in ('succeeded', 'failed'):
         raise ValueError(msg('trust_record.observed_results'))
     change = {'change': 'observed', 'operation': operation, 'outcome': outcome, 'work_id': str(work_id)[:64]}
-    def update(record):
-        if outcome == 'failed':
-            record['rung'] = RUNGS[max(0, RUNGS.index(record['rung']) - 1)]
-            change['rung'] = record['rung']
-    return _write(store, name, change, update, authority=outcome == 'failed', automatic=True)
+    return _write(store, name, change, lambda record: None, authority=False, automatic=True)
 
 
 def is_read(store, name, operation, seed=frozenset()):
