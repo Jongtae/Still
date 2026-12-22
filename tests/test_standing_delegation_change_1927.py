@@ -105,12 +105,15 @@ def test_a_limit_reached_after_the_first_also_keeps_the_latch(case):
 
 @pytest.mark.parametrize('raised, sent', [({'cumulative_loss_limit': 200}, False), ({'cumulative_loss_pct': 60}, False),
                                           ({'cumulative_loss_limit': 200, 'cumulative_loss_pct': 60}, True)])
-def test_a_cumulative_share_measured_from_another_base_keeps_its_own_latch(case, raised, sent):
-    """Codex P1 on #1932: 1000, then the delegation, 1450 and 850: 150 lost by amount, 600 by share (30 % is 435)."""
+def test_a_cumulative_amount_and_share_each_keep_their_own_latch(case, raised, sent):
+    """Codex P1 on #1932: 1000, then the delegation, 1450 and 850: 150 lost by amount and by share (10 % is 100).
+
+    Both are measured from when the line was entrusted (#2138); raising one limit leaves the other's latch.
+    """
     c = case
     line = open_line(c, 'Account')
     observe(c, line, 1000)
-    delegate(c, line, cumulative_loss_limit=100, cumulative_loss_pct=30)
+    delegate(c, line, cumulative_loss_limit=100, cumulative_loss_pct=10)
     observe(c, line, 1450)
     observe(c, line, 850)
     switch(c, True)

@@ -297,9 +297,8 @@ def reached_caps(root, losses):
     return reached
 
 
-def _cap_measurements(losses, window, *, share=False):
-    return [item.get(f'{window}_pct', item[window]) if share else item[window]
-            for item in (losses or {}).values()]
+def _cap_measurements(losses, window):
+    return [item[window] for item in (losses or {}).values()]
 
 
 def share_amount(root, losses, window):
@@ -307,17 +306,17 @@ def share_amount(root, losses, window):
     pct = root.get(f'{window}_loss_pct')
     if pct is None:
         return None
-    bases = [item.get('basis') for item in _cap_measurements(losses, window, share=True)]
+    bases = [item.get('basis') for item in _cap_measurements(losses, window)]
     if not bases or any(value is None or value <= 0 for value in bases):
         return None
     return sum(bases) * Decimal(str(pct)) / 100
 
 
 def _limit_state(root, losses, window, key):
-    """``(loss, limit, unknown)`` of one configured limit, on its own measurement (a share may start from another base)."""
+    """``(loss, limit, unknown)`` of one configured limit."""
     share = key in LOSS_PCTS
     limit = share_amount(root, losses, window) if share else root[key]
-    measurements = _cap_measurements(losses, window, share=share)
+    measurements = _cap_measurements(losses, window)
     known = [item['loss'] for item in measurements if not item['unknown'] and item['loss'] is not None]
     unknown = limit is None or not measurements or len(known) < len(measurements)
     # A known subtotal is a lower bound because one source's gain never offsets a loss.
@@ -371,16 +370,6 @@ def loss_cap_state(root, losses):
             found.append((LOSS_UNKNOWN, None, root.get(f'{window}_loss_limit')))
         loss_unknown |= unknown
     return sorted(found, key=lambda item: item[0] == LOSS_UNKNOWN), loss_unknown
-
-
-def share_start(db, root):
-    """Narrowing or changing keeps the original delegation's start."""
-    root_id = root.get('narrow') or root.get('change') or root.get('id')
-    if root_id is None:
-        return root.get('created_at')
-    ids = lineage(db, root_id)
-    return db.execute(f"SELECT min(created_at) FROM owner_roots WHERE id IN ({','.join('?' * len(ids))})",
-                      ids).fetchone()[0]
 
 
 def lineage(db, root_id):

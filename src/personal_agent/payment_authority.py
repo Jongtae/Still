@@ -328,14 +328,9 @@ class PaymentAuthority:
     def _cap_measurements(self, root, db):
         from . import owner_roots
         try:
-            start = None
-            if root.get('cumulative_loss_pct') is not None:
-                start = owner_roots.share_start(db, root)
-                if start is None:
-                    start = self.service.preparations.clock()
             ledger = self.service.preparations_service.ledger_service
             root_id = root.get('narrow') or root.get('change') or root.get('id')
-            return ledger.losses_in(root['line_id'], db, delegation_start=start, root_id=root_id)
+            return ledger.losses_in(root['line_id'], db, root_id=root_id)
         except Exception as exc:  # noqa: BLE001 - an unreadable ledger is an unknown loss (fail closed)
             LOG.warning('delegation loss not measured root=%s kind=%s', root.get('id'), type(exc).__name__)
             return None, None

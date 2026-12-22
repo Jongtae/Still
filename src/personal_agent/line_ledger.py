@@ -36,7 +36,6 @@ FIGURES = (VALUE, CASH, REALISED, OPEN_PNL, EXECUTIONS, NET_EXTERNAL_FLOW)
 EVIDENCE_CLASS = 'connection-check'
 #: A bound on the windows one settlement call writes (a long gap leaves the rest to the next call).
 MAX_SETTLE_WINDOWS = 400
-MAX_READS_KEPT = 5000
 
 DDL = '''
 CREATE TABLE IF NOT EXISTS line_ledger_reads(
@@ -159,9 +158,6 @@ class LineLedger:
             'evidence_class) VALUES (?,?,?,?,?,?,?,?,?,?)',
             (line_id, source, work_id, self.clock() if read_at is None else read_at, spec_digest(read), provenance.get('content_digest') or '',
              read['host'], read['path'], json.dumps(found, sort_keys=True), EVIDENCE_CLASS))
-        db.execute('DELETE FROM line_ledger_reads WHERE line_id=? AND source=? AND id NOT IN ('
-                   'SELECT id FROM line_ledger_reads WHERE line_id=? AND source=? ORDER BY id DESC LIMIT ?)',
-                   (line_id, source, line_id, source, MAX_READS_KEPT))
         return cursor.lastrowid
 
     # -- reads ---------------------------------------------------------------------------------------------------
@@ -241,18 +237,17 @@ class LineLedger:
 
     # -- the read MANDATE (#1832) uses -----------------------------------------------------------------------
 
-    def losses(self, line_id, cut, *, since=None, share_since=None, now=None, db=None, day_opening=None):
+    def losses(self, line_id, cut, *, since=None, now=None, db=None, day_opening=None):
         """Each source's settlement-day and cumulative loss, adjusted for external flows when possible.
 
-        An explicit ``share_since`` supplies the cumulative share's start when no running terms set it.
-        The amount cap keeps its original window. A window with one complete observation starts at zero loss.
+        The cumulative amount and share are both measured from ``since``.
+        A window with one complete observation starts at zero loss.
         A supplied day opening is an account value for this settlement window. It has no source counters.
         """
         if db is None:
             with self.store.db() as db:
                 db.execute('BEGIN')
-                return self.losses(line_id, cut, since=since, share_since=share_since, now=now, db=db,
-                                   day_opening=day_opening)
+                return self.losses(line_id, cut, since=since, now=now, db=db, day_opening=day_opening)
         now = self.clock() if now is None else now
         window = cut_at_or_before(now, cut)
         # ``db`` may be the dispatch's own transaction so a cap is measured where the order is reserved.
@@ -261,25 +256,21 @@ class LineLedger:
             return {'owner': {'day': self._measure([], day=True, start=window, supplied_opening=day_opening),
                               'cumulative': self._measure([], day=False, start=since)}}
         out = {}
+        # #2138: every read is kept, so each window is measured from complete data; only the windows' reads load.
+        lower = None if since is None else min(since, window)
         for source in sources:
-            rows = self.reads(line_id, db, source=source)
-            # A full retention buffer cannot prove that its first remaining read opened an earlier window.
-            earliest = rows[0]['read_at'] if len(rows) == MAX_READS_KEPT else None
+            rows = self.reads(line_id, db, source=source, since=lower)
 
             def measure(start, *, day=False):
-                clipped = earliest is not None and (start is None or start <= earliest)
-                selected = [row for row in rows if (start is None or row['read_at'] >= start)
-                            and row['read_at'] <= now] if not clipped else []
+                selected = [row for row in rows if (start is None or row['read_at'] >= start) and row['read_at'] <= now]
                 if day and day_opening is not None:
                     # A single owner value cannot be attributed to several ledger sources.
-                    if clipped or len(sources) != 1:
+                    if len(sources) != 1:
                         return self._measure([], day=True, start=start)
                     return self._measure(selected, day=True, start=start, supplied_opening=day_opening)
                 return self._measure(selected, day=day, start=start)
 
             out[source] = {'day': measure(window, day=True), 'cumulative': measure(since)}
-            if share_since is not None and share_since != since:
-                out[source]['cumulative_pct'] = measure(share_since)
         return out
 
     @staticmethod

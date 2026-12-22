@@ -213,7 +213,9 @@ def test_a_map_change_does_not_turn_an_old_window_into_zero_loss(case):
     assert [row['cap'] for row in trips(case)] == [owner_roots.LOSS_UNKNOWN]
 
 
-def test_cumulative_share_starts_at_the_confirmed_terms_when_available(case):
+def test_cumulative_share_starts_when_the_line_was_entrusted_not_at_the_confirmed_terms(case):
+    # #2138, owner decision 2026-12-22: confirming terms does not move the start; the share's basis is the line's
+    # first valuation, not the one at the confirmation.
     from test_protective_orders_1851 import confirm_terms
 
     line = open_line(case, 'Account')
@@ -225,4 +227,4 @@ def test_cumulative_share_starts_at_the_confirmed_terms_when_available(case):
     delegate(case, line, cumulative_loss_pct=10)
     snapshots(case, line, FLOW, {'value': 900, 'transfers': 0})
     assert gate(case, run(case)) is None
-    assert [(row['cap'], row['cap_limit']) for row in trips(case)] == [(owner_roots.LOSS_CAP_CUMULATIVE, 100)]
+    assert [(row['cap'], row['cap_limit']) for row in trips(case)] == [(owner_roots.LOSS_CAP_CUMULATIVE, 200)]
