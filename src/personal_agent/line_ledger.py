@@ -57,14 +57,25 @@ CREATE TABLE IF NOT EXISTS line_ledger_days(
 '''
 
 
+def opens(found):
+    """Whether one read's figures can open a valuation or P&L series (what ``LineLedger._measure`` starts from)."""
+    return _decimal(found.get(VALUE)) is not None or LineLedger._delta(found, found, (REALISED, OPEN_PNL)) is not None
+
+
 def migrate(db):
     """#2138: add ``opening`` to a store created before it.  Only a source whose buffer never filled still holds
-    its first read; a full one may have lost it and stays unmarked, so its cumulative measure stays unknown."""
+    its first read that opens a series; a full one may have lost it and stays unmarked, so its cumulative measure
+    stays unknown."""
     if 'opening' in {row[1] for row in db.execute('PRAGMA table_info(line_ledger_reads)')}:
         return
     db.execute('ALTER TABLE line_ledger_reads ADD COLUMN opening INTEGER NOT NULL DEFAULT 0')
-    db.execute('UPDATE line_ledger_reads SET opening=1 WHERE id IN (SELECT min(id) FROM line_ledger_reads '
-               'GROUP BY line_id, source HAVING count(*) < ?)', (MAX_READS_KEPT,))
+    for line_id, source in db.execute('SELECT line_id, source FROM line_ledger_reads GROUP BY line_id, source '
+                                      'HAVING count(*) < ?', (MAX_READS_KEPT,)).fetchall():
+        for row in db.execute('SELECT id, figures FROM line_ledger_reads WHERE line_id=? AND source=? ORDER BY id',
+                              (line_id, source)).fetchall():
+            if opens(json.loads(row[1])):
+                db.execute('UPDATE line_ledger_reads SET opening=1 WHERE id=?', (row[0],))
+                break
 
 
 def figure(data, name, path):
@@ -165,9 +176,10 @@ class LineLedger:
                 db.execute('BEGIN IMMEDIATE')
                 return self.record(line_id, source, read, data, provenance, work_id=work_id, read_at=read_at, db=db)
         found = figures(read, data)
-        # #2138: a source's first read opens its cumulative measure, so it outlives the rolling buffer.
-        opening = db.execute('SELECT 1 FROM line_ledger_reads WHERE line_id=? AND source=? LIMIT 1',
-                             (line_id, source)).fetchone() is None
+        # #2138: a source's first read that opens a series starts its cumulative measure, so it outlives the
+        # rolling buffer.
+        opening = opens(found) and db.execute('SELECT 1 FROM line_ledger_reads WHERE line_id=? AND source=? '
+                                              'AND opening=1 LIMIT 1', (line_id, source)).fetchone() is None
         cursor = db.execute(
             'INSERT INTO line_ledger_reads(line_id,source,work_id,read_at,spec_digest,content_digest,host,path,figures,'
             'evidence_class,opening) VALUES (?,?,?,?,?,?,?,?,?,?,?)',
@@ -276,12 +288,16 @@ class LineLedger:
         out = {}
         for source in sources:
             rows = self.reads(line_id, db, source=source)
-            # A full retention buffer cannot prove that its first remaining read opened an earlier window, unless
-            # that read is the source's kept opening (#2138).
-            earliest = rows[0]['read_at'] if len(rows) >= MAX_READS_KEPT and not rows[0].get('opening') else None
+            # A full retention buffer cannot prove that its first remaining recent read opened an earlier window:
+            # reads at or after such a start may have been pruned.  The source's kept opening (#2138) covers a
+            # window only when it lies inside it; a day whose own opening was pruned stays unmeasured.
+            recent = [row for row in rows if not row.get('opening')]
+            earliest = recent[0]['read_at'] if len(rows) >= MAX_READS_KEPT and recent else None
+            kept = next((row['read_at'] for row in rows if row.get('opening')), None)
 
             def measure(start, *, day=False):
-                clipped = earliest is not None and (start is None or start <= earliest)
+                clipped = (earliest is not None and (start is None or start <= earliest)
+                           and not (start is not None and kept is not None and kept >= start))
                 selected = [row for row in rows if (start is None or row['read_at'] >= start)
                             and row['read_at'] <= now] if not clipped else []
                 if day and day_opening is not None:

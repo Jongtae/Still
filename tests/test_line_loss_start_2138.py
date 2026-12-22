@@ -131,12 +131,35 @@ def test_migration_keeps_the_first_read_only_of_a_buffer_that_never_filled(tmp_p
     monkeypatch.setattr(ll, 'MAX_READS_KEPT', 3)
     with store.db() as db:
         db.executescript(ll.DDL.replace(', opening INTEGER NOT NULL DEFAULT 0', ''))
-        for line, count in (('short', 2), ('full', 3)):
+        for line, count in (('short', 2), ('full', 3)):  # read 0 carries no figures
             for index in range(count):
                 db.execute("INSERT INTO line_ledger_reads(line_id,source,read_at,spec_digest,content_digest,host,path,"
                            "figures,evidence_class) VALUES (?,?,?,?,?,?,?,?,?)",
-                           (line, 's', index, 'd', '', 'h', '/p', '{}', ll.EVIDENCE_CLASS))
+                           (line, 's', index, 'd', '', 'h', '/p',
+                            '{}' if index == 0 else '{"total_value": "1"}', ll.EVIDENCE_CLASS))
     ll.LineLedger(store, lambda: 10)
     with store.db() as db:
         kept = db.execute('SELECT line_id, read_at FROM line_ledger_reads WHERE opening=1').fetchall()
-    assert [tuple(row) for row in kept] == [('short', 0)]
+    assert [tuple(row) for row in kept] == [('short', 1)]  # the first read that opens a series
+
+
+def test_a_day_whose_opening_was_pruned_stays_unmeasured(case, monkeypatch):
+    # Codex P1 on #2154: the kept opening lies on an earlier day; today's own opening left the buffer.
+    from personal_agent import line_ledger as ll
+    monkeypatch.setattr(ll, 'MAX_READS_KEPT', 4)
+    line = open_line(case, 'Account')
+    snapshots(case, line, TOTAL, {'value': 1000})
+    case.clock[0] = case.preps.owner_day_end(case.clock[0]) + 60
+    snapshots(case, line, TOTAL, {'value': 1000}, *({'value': 900},) * 4)
+    day = case.service.preparations_service.ledger_service.losses(line)['fixture']['day']
+    assert day['unknown'] and day['loss'] is None
+
+
+def test_the_kept_opening_is_the_first_read_that_opens_a_series(case, monkeypatch):
+    # Codex P1 on #2154: a first response without figures is not the baseline the measure uses.
+    from personal_agent import line_ledger as ll
+    monkeypatch.setattr(ll, 'MAX_READS_KEPT', 4)
+    line = open_line(case, 'Account')
+    snapshots(case, line, TOTAL, {}, {'value': 1000}, *({'value': 900},) * 4)
+    measured = case.service.preparations_service.ledger_service.losses(line)['fixture']['cumulative']
+    assert (measured['baseline'], measured['loss']) == (1000, 100)
