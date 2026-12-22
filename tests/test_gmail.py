@@ -2276,3 +2276,26 @@ class LenientMailDecoding(unittest.TestCase):
         self.assertTrue(rows[1].partial)
         self.assertEqual(rows[2].subject, "Booking receipt")
         self.assertFalse(rows[2].partial)
+
+
+class MailTextUnderALabel(unittest.TestCase):
+    """#2139 review: a bad byte under a declared charset costs that byte, not the whole text."""
+
+    def test_one_bad_byte_under_a_legacy_label_keeps_the_rest(self):
+        text, partial = _mail_text("안녕하세요 회의".encode("cp949") + b"\xff", "euc-kr")
+        self.assertTrue(partial)
+        self.assertTrue(text.startswith("안녕하세요 회의"))
+        text, partial = _mail_text("日本語".encode("shift_jis") + b"\x81", "shift_jis")
+        self.assertTrue(partial)
+        self.assertTrue(text.startswith("日本語"))
+
+    def test_latin_labels_read_bytes_their_windows_superset_leaves_undefined(self):
+        self.assertEqual(_mail_text("Grüße".encode("latin-1") + b"\x8d", "iso-8859-1"), ("Grüße\x8d", False))
+        self.assertEqual(_mail_text("günaydın".encode("iso-8859-9") + b"\x8e", "iso-8859-9"),
+                         ("günaydın\x8e", False))
+
+    def test_a_truncated_utf16_body_is_partial_not_nul_text(self):
+        text, partial = _mail_text("hello world".encode("utf-16-le") + b"x", "utf-16-le")
+        self.assertTrue(partial)
+        self.assertTrue(text.startswith("hello world"))
+        self.assertNotIn("\x00", text)

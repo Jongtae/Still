@@ -347,22 +347,31 @@ def _bounded_text(value: object, maximum: int) -> str:
 def _mail_text(raw: bytes, declared: object) -> tuple[str, bool]:
     """``(text, partial)`` of one mail text; ``partial`` when some bytes were replaced with U+FFFD.
 
-    A declared mail charset is read first (through its wider superset), then
-    UTF-8. With no label, a us-ascii label or a label that is not a mail
-    charset, UTF-8 comes first, which is what such mail almost always holds.
+    A declared mail charset is read first, through its wider superset and then
+    as declared, then as UTF-8 (a common mislabel), and finally in the declared
+    charset with only the undecodable bytes replaced. With no label, a us-ascii
+    label or a label that is not a mail charset, UTF-8 comes first.
+    UTF-16/32 text is never re-read as UTF-8, which would accept it as NUL-laden ASCII.
     """
     try:
         name = codecs.lookup(declared).name if isinstance(declared, str) and declared.strip() else ""
     except (LookupError, TypeError, ValueError):
         name = ""
-    name = name if name in _ALLOWED_CHARSETS else ""
-    order = ["utf-8", "cp1252"] if name == "ascii" else [_WIDER_CHARSETS.get(name, name), "utf-8"] if name else ["utf-8"]
+    if name == "ascii":
+        order, fallback = ["utf-8", "cp1252", "iso8859-1"], "utf-8"
+    elif name in _ALLOWED_CHARSETS:
+        order = list(dict.fromkeys([_WIDER_CHARSETS.get(name, name), name]))
+        if not name.startswith(("utf-16", "utf-32")):
+            order.append("utf-8")
+        fallback = order[0]
+    else:
+        order, fallback = ["utf-8"], "utf-8"
     for encoding in order:
         try:
             return raw.decode(encoding), False
         except UnicodeError:
             continue
-    return raw.decode("utf-8", errors="replace"), True
+    return raw.decode(fallback, errors="replace"), True
 
 
 def _decoded_header(value: object, maximum: int) -> tuple[str, bool]:
