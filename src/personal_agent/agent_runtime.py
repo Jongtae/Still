@@ -332,11 +332,12 @@ CODE_RUN_DESCRIPTION=('Run Python code you wrote in an isolated sandbox on the o
  'to use with code than with the other tools (for example a documented API whose requests need several steps or fields). '
  'The sandbox cannot read the owner\'s files, can write only its own temporary folder (and its line\'s '
  'workspace), and reaches only the hosts you list. GET and HEAD requests, and the non-GET requests the owner reviewed as reads for a secret set, go through. '
- 'Any other request to a secret set\'s host changes state (an order, a transfer, a form) and needs the owner\'s '
- 'approval of exactly that request: the first run is refused with a note in stderr and Still asks the owner in '
- 'their chat; end that attempt and tell the owner what is waiting; after the owner approves, run the same code again '
- 'and that exact request (method, path, query and body) is sent once, never twice. Keep its body the same between '
- 'the two runs. A non-read request to any other host is refused. Each argument says how to use it.')
+ 'Any other request to a secret set\'s host changes state: it is sent when the owner\'s payment autonomy, standing '
+ 'allowance or own request covers it; else the first run is refused with a note in '
+ 'stderr and Still asks the owner to approve exactly that request; end that attempt and tell the owner what waits; '
+ 'after approval, run the same code again and that exact request (method, path, query, body) is sent once, never '
+ 'twice. Keep its body the same in both runs. A non-read request to any other host is refused. Each argument says '
+ 'how to use it.')
 #: The size ``code_run._arguments`` enforces, stated to the worker before the call (JSON Schema ``maxLength``).
 CODE_RUN_MAX_BYTES=64*1024
 CODE_RUN_ARGUMENTS={

@@ -75,7 +75,7 @@ class OwnerDecisionGuidance(unittest.TestCase):
             with self.subTest(route=route):
                 self.assertIn(self.RULE, turn_context(history, route)['instructions'])
         # It ranks below priority 1 (approvals, secrets, no invented effect), which it never overrides.
-        self.assertLess(CORE_INSTRUCTIONS.index('happens only after the owner approves that exact action'),
+        self.assertLess(CORE_INSTRUCTIONS.index('asks approval of that exact action'),
                         CORE_INSTRUCTIONS.index(self.RULE))
         line = CORE_INSTRUCTIONS.split(self.RULE, 1)[1].split('\n', 1)[0]
         self.assertIn('an approval Still asks for', line, 'an approval still blocks; the rule never waives one')
