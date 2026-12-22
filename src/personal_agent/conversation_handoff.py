@@ -719,6 +719,8 @@ WATCH_NOTIFY_PROPOSITION = prompt('watch_notify')
 #: owner's own turn; the owner's AI cannot widen a limit, an end time or a stop condition on its own.
 LINE_CHANGE_PROPOSITION = prompt('line_change')
 OFFER_ACCEPTED_QUESTION = prompt('offer_accepted')
+#: #2123: did the owner's later words replace what a prepared notice or memory proposal states?
+LATER_WORDS_QUESTION = prompt('later_words_replace')
 #: #1435 (C17 case 3): after outside content, the change must come from the owner's direction, not from that content;
 #: the owner's AI may still choose the concrete values.
 LINE_DIRECTION_PROPOSITION = prompt('line_change_direction')
@@ -1747,6 +1749,17 @@ class ConversationJudgments:
                                 uncut=('owner_message', 'open_offer'), work_id=work_id, host=True)
         return self._about_then_all(context, OFFER_ACCEPTED_QUESTION,
                                     {'offer_about': str, 'message_about': str, 'same_work': bool, 'accepts': bool})
+
+    def later_words_replace(self, prepared, instruction, later, work_id=None):
+        """Did the owner's ``later`` words replace something ``prepared`` states as current (#2123)?
+
+        The caller holds that ``later`` was written after ``instruction``, which ``prepared`` was made from.
+        """
+        context = self._context('later-words-replace', {'earlier_instruction': instruction or 'none',
+                                                        'prepared_text': prepared, 'later_messages': later},
+                                uncut=('earlier_instruction', 'prepared_text', 'later_messages'), work_id=work_id, host=True)
+        return self._about_then_all(context, LATER_WORDS_QUESTION,
+                                    {'prepared_about': str, 'later_about': str, 'same_subject': bool, 'replaced': bool})
 
     def watch_window_closed(self, goal, result, work_id=None, offer=None, window=None):
         """Can the observed result end this accepted window early (#797)?

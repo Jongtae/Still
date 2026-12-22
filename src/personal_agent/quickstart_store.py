@@ -3016,8 +3016,8 @@ class QuickStore:
     def queue_notification(self, job_id, chat_id, generation, kind, fingerprint=None, surface='telegram'):
         return self.telegram.queue_notification(job_id, chat_id, generation, kind, fingerprint, surface=surface)
 
-    def next_notification(self, surface='telegram', busy=()):
-        return self.telegram.next_notification(surface, busy)
+    def next_notification(self, surface='telegram', busy=(), waiting=()):
+        return self.telegram.next_notification(surface, busy, waiting)
 
     def update_notification(self, notification_id, state, message_id=None, fingerprint=None, delivered=False,
                             said=None, channel=None):

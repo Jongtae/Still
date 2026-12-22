@@ -1507,6 +1507,12 @@ class AgentService:
         if operation=='request-approval':
             return memory.request_candidate_approval(owner_id,work_ref,candidate_id,digest)
         if operation=='accept':
+            # #2123: a yes here is held to the same check as the conversation's ask.
+            candidate=self.store.memory_candidate(candidate_id,owner_id,work_ref)
+            job=self.later_instructions.origin(candidate) if candidate and candidate['state']=='pending' else None
+            if job:
+                if self.later_instructions.check_memory(job,only={candidate_id}):raise ValueError(msg('notice.later_words_unchecked'))
+                if self.store.memory_candidate(candidate_id,owner_id,work_ref)['state']!='pending':raise ValueError(msg('notice.later_words_replaced'))
             return memory.approve_candidate(owner_id,work_ref,candidate_id,digest,body.get('approval_token'))
         if operation=='reject':
             return memory.reject_candidate(owner_id,work_ref,candidate_id,digest)
@@ -2096,17 +2102,17 @@ class AgentService:
         from .memory_prompts import MemoryPrompts
         return MemoryPrompts.memory_prompt_markup.__func__(cls, notification_id, binding)
 
-    def decide_memory_item(self, job_id, item, accept):
-        return self.memory_prompts.decide_memory_item(job_id, item, accept)
+    def decide_memory_item(self, job_id, item, accept, answered_in=None):
+        return self.memory_prompts.decide_memory_item(job_id, item, accept, answered_in)
 
-    def decide_memory_prompt(self, job_id, binding, targets, accept):
-        return self.memory_prompts.decide_memory_prompt(job_id, binding, targets, accept)
+    def decide_memory_prompt(self, job_id, binding, targets, accept, answered_in=None):
+        return self.memory_prompts.decide_memory_prompt(job_id, binding, targets, accept, answered_in)
 
     def join_memory_prompt(self, notification, binding, now=None):
         return self.memory_prompts.join_memory_prompt(notification, binding, now)
 
-    def answer_memory_prompt(self, notification, binding, targets, accept, by='button'):
-        return self.memory_prompts.answer_memory_prompt(notification, binding, targets, accept, by)
+    def answer_memory_prompt(self, notification, binding, targets, accept, by='button', answered_in=None):
+        return self.memory_prompts.answer_memory_prompt(notification, binding, targets, accept, by, answered_in)
 
     def expire_memory_prompt(self, notification, binding):
         return self.memory_prompts.expire_memory_prompt(notification, binding)
@@ -3877,6 +3883,12 @@ class AgentService:
         """Memory candidate prompts and saved notices over existing service state (#21)."""
         from .memory_prompts import MemoryPrompts
         return MemoryPrompts(self)
+
+    @cached_property
+    def later_instructions(self):
+        """Whether the owner's later words replaced what a prepared notice says or offers (#2123)."""
+        from .later_instructions import LaterInstructions
+        return LaterInstructions(self)
 
     @cached_property
     def settings_continuation_service(self):

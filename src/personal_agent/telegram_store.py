@@ -231,11 +231,12 @@ class TelegramStore:
         row = db.execute('SELECT * FROM telegram_notifications WHERE job_id=? AND kind=?',(job_id,kind)).fetchone()
         return dict(row)
 
-    def next_notification(self, surface='telegram', busy=()):
-        """The oldest queued notice of ``surface``, leaving out the Works in ``busy`` (#970: still in their lane)."""
+    def next_notification(self, surface='telegram', busy=(), waiting=()):
+        """The oldest queued notice of ``surface``, leaving out the Works in ``busy`` (#970: still in their lane)
+        and the notices in ``waiting`` (#2123)."""
         from .preparations import SELF_CHANGE_NOTICE_PREFIX
         store=self.store
-        busy=tuple(busy)
+        busy,waiting=tuple(busy),tuple(waiting)
         # #1681: a run's self-change receipt follows that run's own queued report on the same surface,
         # so what the run brought (and anything it needs from the owner) is read first.  Only the order
         # among queued rows changes; nothing is held back.
@@ -244,8 +245,9 @@ class TelegramStore:
         with store.db() as db:
             row=db.execute("SELECT * FROM telegram_notifications n WHERE state='queued' AND surface=? "
                            f"AND (job_id IS NULL OR job_id NOT IN ({','.join('?'*len(busy))})) "
+                           f"AND id NOT IN ({','.join('?'*len(waiting))}) "
                            f"ORDER BY CASE WHEN {receipt} THEN 1 ELSE 0 END, created LIMIT 1",
-                           (surface,*busy,SELF_CHANGE_NOTICE_PREFIX+'*',SELF_CHANGE_NOTICE_PREFIX+'*')).fetchone()
+                           (surface,*busy,*waiting,SELF_CHANGE_NOTICE_PREFIX+'*',SELF_CHANGE_NOTICE_PREFIX+'*')).fetchone()
             return dict(row) if row else None
 
     def update_notification(self, notification_id, state, message_id=None, fingerprint=None, delivered=False,
