@@ -14582,7 +14582,7 @@
   "zh": "已记录：所有者保持条款第 {version} 版不变并继续。"
  },
  "notice.later_words_unchecked": {
-  "ko": "그 뒤에 하신 말씀과 맞는지 아직 확인하지 못해서 적용하지 않았어요. 잠시 뒤 다시 해 주세요.",
+  "ko": "그 뒤에 보낸 메시지와 맞는지 아직 확인하지 못해서 적용하지 않았어요. 잠시 뒤 다시 해 주세요.",
   "en": "I couldn't yet check this against what you said afterwards, so I didn't apply it. Please try again in a moment.",
   "ja": "その後のお話と合っているかまだ確認できていないため、適用しませんでした。少ししてからもう一度お試しください。",
   "zh": "还没能核对这是否与您之后说的一致，所以没有应用。请稍后再试。"

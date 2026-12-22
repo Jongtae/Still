@@ -161,6 +161,18 @@ class MemoryProposalTests(TelegramHarness):
         self.assertEqual([memory['content'] for memory in self.store.memories()], [VALUE])
         self.assertEqual(self.seen, [])
 
+    def test_the_later_messages_own_work_records_that_the_judgment_read_it(self):
+        job = self.proposed()
+        later = self.said(OTHER)
+
+        def judged(_text):
+            self.service.record_decision({'purpose': 'later-words-replace', 'work_id': job})
+            return False
+        self.verdict = judged
+        self.service.deliver_notification()
+        self.assertEqual([(row['purpose'], row.get('read_for')) for row in self.store.work_decisions(later)],
+                         [('later-words-replace', job)])
+
     def test_a_no_needs_no_judgment(self):
         job = self.proposed()
         self.service.deliver_notification()

@@ -121,7 +121,9 @@ class LaterInstructions:
         for page in pages:
             words = '\n\n'.join(service._redact_known_secrets(row['message']) for row in page)
             try:
-                outcome = service.decision_judge.later_words_replace(item['text'], asked, words, work_id=job['id']).outcome
+                # Each Work whose words this reads lists the call in its information-use record too.
+                with service.judgments_read([job['id'], *(row['id'] for row in page)]):
+                    outcome = service.decision_judge.later_words_replace(item['text'], asked, words, work_id=job['id']).outcome
             except Exception as exc:  # noqa: BLE001 - no verdict; the caller decides what that means
                 LOG.warning('later instruction judgment failed work=%s kind=%s', job['id'], type(exc).__name__)
                 return UNCHECKED
