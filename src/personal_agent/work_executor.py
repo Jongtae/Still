@@ -2394,7 +2394,8 @@ class WorkExecutor:
         run.response=service._with_disclosures(job['id'],run.response)
         # #782: a Work the payment mode allowed requests in closes with one line from its receipts.
         run.response=service._with_payment_autonomy_closing(job['id'],run.response)
-        # #1486: a Work judged to have reached its outcome saves the function libraries it proposed.
+        # #1486: a Work judged to have reached its outcome saves the function libraries it proposed; #2183: the
+        # skills it learned are saved whatever the judgment (a stopped or broken-off Work never gets here).
         run.response=service._settle_procedures(job['id'],run.response,ws.request_met(run.outcome,goal) and goal=='reached')
         # #659: preparation answers are replayed into later turns. Scrub the
         # decorated answer and the unknown statement before comparing them.

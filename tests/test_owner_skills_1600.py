@@ -1,9 +1,9 @@
-"""#1600: the owner's own skills, outcome-gated like procedural memory, model-free.
+"""#1600, #2183: the owner's own skills, kept when the Work that learned them ends, model-free.
 
 Evidence class: focused unit tests on a real QuickStore and the real ``Capabilities``
 dispatch (no model, network or owner data).  Negative tests hold the threat model:
 outside text is never kept verbatim (C17 case 3), a skill grants no authority, secrets
-never persist, and a Work that did not reach its outcome saves nothing.
+never persist, and a Work that was stopped or broke off saves nothing.
 """
 from unittest.mock import Mock, patch
 
@@ -52,12 +52,13 @@ def catalogue(store):
     return sorted(binding.entries) if binding is not None else []
 
 
-# -- outcome gating and versions ---------------------------------------------------------
+# -- keeping and versions ---------------------------------------------------------
 
-def test_a_candidate_becomes_current_only_when_its_work_reached_the_outcome(store):
-    assert save(store, 'w-failed', reached=False) == []
-    assert catalogue(store) == [], 'a failed, corrected or cancelled Work saves no skill'
-    saved = save(store, 'w-ok')
+@pytest.mark.parametrize('reached', [True, False])
+def test_a_learned_method_is_kept_whether_or_not_its_work_met_the_request_2183(store, reached):
+    OwnerSkills(store).propose('w1', 'compare-offers', 'Compare offers.', METHOD)
+    assert catalogue(store) == [], 'a Work still running, stopped or broken off has saved nothing yet'
+    saved = ProcedureLibrary(store).settle('w1', reached)
     assert [(row['slot'], row['version']) for row in saved] == [(SKILL_PREFIX + 'compare-offers', 1)]
     assert catalogue(store) == [f'{OWNER_PACKAGE}/compare-offers']
     loaded = SkillLibrary(store).binding().load(f'{OWNER_PACKAGE}/compare-offers')
@@ -65,15 +66,16 @@ def test_a_candidate_becomes_current_only_when_its_work_reached_the_outcome(stor
     assert '권한이 아니에요' in loaded['note'], 'loaded as guidance, the same note as any skill'
 
 
-def test_the_service_settles_skills_only_on_a_reached_outcome_and_names_them(tmp_path):
+def test_the_service_keeps_a_skill_of_an_unmet_request_and_names_it_but_no_library_2183(tmp_path):
     from personal_agent.quickstart_service import AgentService
     store = QuickStore(tmp_path / 'state')
     service = AgentService(store)
     OwnerSkills(store).propose('w1', 'compare-offers', 'Compare offers.', METHOD)
-    assert service._settle_procedures('w1', 'answer', False) == 'answer'
-    assert OwnerSkills(store).version('compare-offers') is None
-    response = service._settle_procedures('w1', 'answer', True)
+    ProcedureLibrary(store).propose('w1', 'set-a', 'def f():\n    return 1\n', [{'name': 'f', 'signature': '()', 'doc': ''}])
+    response = service._settle_procedures('w1', 'answer', False)
     assert "'compare-offers'" in response and OwnerSkills(store).version('compare-offers')['version'] == 1
+    assert ProcedureLibrary(store).current('set-a') is None, 'a function library still needs the reached outcome'
+    assert service._settle_procedures('w1', 'answer', False) == 'answer', 'told once'
 
 
 def test_a_later_save_is_the_next_version_and_forget_rolls_back(store):
@@ -195,33 +197,43 @@ def test_a_later_work_that_loads_an_owner_skill_is_marked_as_having_read_outside
     assert store.outside_content_sources(work), 'skill text is never the owner typing (#744 default marking)'
 
 
-def test_a_continuation_that_reaches_the_outcome_saves_the_skill_of_the_work_it_continues_2072(store):
-    """#2072: a line's run that reached its outcome saves the method the setup Work adopted (#764 for skills)."""
+@pytest.mark.parametrize('goal,steps', [('not_judged', 'partial'), ('not_reached', 'partial'), ('reached', 'succeeded')])
+def test_a_work_that_ends_with_an_answer_keeps_the_method_it_learned_2183(goal, steps):
+    """The real finish: the live case (2026-12-23) ended not judged and lost the only method Still ever saved."""
+    import test_derived_status_632 as derived
+    case = derived.WorkerCloseout('test_procedure_settlement_for_each_goal')
+    original = derived.WorkerCloseout.service
+
+    def with_candidate(self, *args):
+        service, store = original(self, *args)
+        enqueue = store.enqueue
+
+        def learned(*a, **k):
+            store.enqueue = enqueue   # it calls itself again inside its own transaction
+            work = enqueue(*a, **k)
+            OwnerSkills(store).propose(work, 'compare-offers', 'Compare offers.', METHOD)
+            return work
+        store.enqueue = learned
+        return service, store
+    try:
+        with patch.object(derived.WorkerCloseout, 'service', with_candidate):
+            _service, store, _run, row = case.close('cli', goal=goal, steps=steps)
+        assert row['goal_outcome'] == goal
+        assert OwnerSkills(store).version('compare-offers')['version'] == 1
+        assert "'compare-offers'" in row['response'], 'the reply says it was saved'
+    finally:
+        case.doCleanups()
+
+
+def test_a_run_never_saves_the_skill_of_the_work_that_set_it_up_2183(store):
+    """The library is inherited (#764); a skill is saved by the end of its own Work only."""
     library = ProcedureLibrary(store)
     OwnerSkills(store).propose('w-origin', 'compare-offers', 'Compare offers.', METHOD)
     library.propose('w-origin', 'set-a', 'def f():\n    return 1\n', [{'name': 'f', 'signature': '()', 'doc': ''}])
     with patch('personal_agent.procedures.continued_work', return_value='w-origin'):
-        assert library.settle('w-run', False) == []
-        assert OwnerSkills(store).version('compare-offers') is None, 'a run that did not reach saves nothing'
-        saved = library.settle('w-run', True)
-    assert sorted(row['slot'] for row in saved) == ['set-a', SKILL_PREFIX + 'compare-offers']
-    assert OwnerSkills(store).version('compare-offers') is not None
-
-
-def test_owner_replay_still_holds_a_continued_skill_2072(store):
-    library = ProcedureLibrary(store)
-    OwnerSkills(store).propose('w-origin', 'compare-offers', 'Compare offers.', METHOD)
-    with patch('personal_agent.procedures.continued_work', return_value='w-origin'):
-        assert library.settle('w-run', True, hold_skills=True) == []
+        assert [row['slot'] for row in library.settle('w-run', True)] == ['set-a']
     assert OwnerSkills(store).version('compare-offers') is None
-
-
-def test_an_unrelated_work_never_saves_another_works_skill_2072(store):
-    library = ProcedureLibrary(store)
-    OwnerSkills(store).propose('w-origin', 'compare-offers', 'Compare offers.', METHOD)
-    with patch('personal_agent.procedures.continued_work', return_value=None):
-        assert library.settle('w-other', True) == []
-    assert OwnerSkills(store).version('compare-offers') is None
+    assert [row['slot'] for row in library.settle('w-origin', False)] == [SKILL_PREFIX + 'compare-offers']
 
 
 def test_adding_a_bare_name_never_targets_an_owner_skill(tmp_path):

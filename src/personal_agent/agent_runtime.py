@@ -920,15 +920,15 @@ METHOD_GAP_DESCRIPTION=("Note one way of working this owner wants that you had t
                         "or followed up. It is not a failure and changes nothing now: record it once, then go on answering. Still reads these notes at "
                         "its daily look back as possible lessons about the owner. note: one line naming that way of working as it applies to this owner, "
                         "never the request sentence itself or a secret.")
-#: #1600: an owner skill the owner's AI writes from a Work that worked, kept only if this Work reaches its outcome.
-SKILL_SAVE_DESCRIPTION=("Save a way of working that served this owner's request as one of the owner's own skills, so later Works can load it "
-                        "with skill_load. Use it once the method worked here and will serve this owner again (how to compare, check, lay out "
-                        "or follow up something), not for a single fact (save_memory). It is kept only if this Work reaches its outcome; a "
-                        "later save under the same name becomes the next version and the earlier one stays for undo. Write the method in your "
-                        "own words as steps for a future Work: never copy text from a page, mail, file or another agent you read (a copied run "
-                        "is refused), never include a secret, and never state a permission: a skill grants none, and every action still runs "
-                        "through your tools and their approvals. name: lowercase words joined by hyphens (at most 64 characters); "
-                        "description: one line saying when the method fits; method: the steps (at most 500 lines).")
+#: #1600: an owner skill the owner's AI writes from what this Work learned; #2183: kept however the Work's request ends.
+SKILL_SAVE_DESCRIPTION=("Save a method you learned as one of the owner's own skills, so later Works can load it with skill_load. Save it "
+                        "when it will serve this owner again and a later Work could carry it out exactly as written, even if this request was "
+                        "not met or the method has not paid off yet; not for a single fact (save_memory). Saving under the same name makes the "
+                        "next version; the earlier one stays for undo. Write it in your own words: never copy text you read (a copied run is "
+                        "refused), include a secret, or state a permission: a skill grants none, and every action still runs through your "
+                        "tools and their approvals. name: lowercase words joined by hyphens (at most 64 characters); description: one line "
+                        "saying when it fits; method (at most 500 lines): where it comes from, the exact steps, what you checked, and what is "
+                        "not shown yet.")
 SKILL_RESOURCE_DESCRIPTION=('Read one text file packaged with a skill you loaded with skill_load, when the skill points to it. skill: the skill id; '
                             'path: the file path relative to the skill, as listed in its resources.')
 SETTINGS_READ_DESCRIPTION=('Read the owner\'s current Still settings: Main AI (route, model, together), Judgment AI (mode, model), current context (enabled, time zone), owner-model upkeep (enabled, daily call cap), developer mode and external connections, each with the values it may take and, where given, a note on what it does. '
@@ -3333,7 +3333,7 @@ class Capabilities:
   except Exception:return '[redacted]'
   return SECRET_PATTERN.sub('[redacted]',str(text))
  def _skill_save(self,args):
-  """#1600: keep this Work's candidate owner skill; ``settle`` makes it current only if the Work reaches its outcome.
+  """#1600: keep this Work's candidate owner skill; ``settle`` makes it current when the Work ends (#2183).
 
   The texts this Work read through its tools (recorded excerpts, this process's page views and
   evidence) are what a candidate may not copy (C17 case 3); Still's outside-content marks of the

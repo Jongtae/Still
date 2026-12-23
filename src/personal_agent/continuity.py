@@ -333,21 +333,22 @@ class Continuity:
         return True,None
 
     def _settle_procedures(self, work_id, response, reached):
-        """#1486: commit the function libraries this Work proposed once it reached its outcome, and say so.
+        """#1486: commit what this ended Work proposed, and say so: its function libraries once it ``reached``
+        its outcome, its owner skills either way (#2183).
 
         Act, then tell (#918): the owner reads what was saved under the reply and can have it
         forgotten (``forget_record`` ``procedure:<id>``).  A failure here never fails the Work.
         """
         service=self.service
         from .owner_replay import OwnerReplay, is_replay
-        if not reached or is_replay(service.store.job(work_id)):
+        if is_replay(service.store.job(work_id)):
             # #1601: a replay saves nothing; its candidates are its own Work's and expire unsaved.
             return response
         held = []
         try:
             from .procedures import ProcedureLibrary
             replay_on = service.owner_model.replay_on()
-            saved = ProcedureLibrary(service.store).settle(work_id, True, hold_skills=replay_on)
+            saved = ProcedureLibrary(service.store).settle(work_id, reached, hold_skills=replay_on)
             if replay_on:
                 # #1601: with replay on, an owner skill waits for the night's check on earlier requests.
                 held = OwnerReplay(service.store).hold_skills(work_id)

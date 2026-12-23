@@ -1,12 +1,13 @@
-"""#1600: the owner's own skills, a method the owner's AI saved from a Work that reached its outcome.
+"""#1600: the owner's own skills, a method the owner's AI learned in a Work and saved.
 
-A Voyager-style skill library (a method is added only after it served) on the Agent
-Skills skill-file format ``skills.py`` already adopted, kept in the outcome-gated
+A Voyager-style skill library on the Agent
+Skills skill-file format ``skills.py`` already adopted, kept in the
 version store of procedural memory (``procedures``, reserved prefix ``SKILL_PREFIX``):
 
 * ``skill_save`` (``propose``) keeps one Work's candidate; ``ProcedureLibrary.settle``
-  makes it the skill's current version only when that Work reached its outcome, and
-  the earlier version stays kept for rollback;
+  makes it the skill's current version when that Work ends with an answer, whatever its goal judgment
+  (#2183: learning a method is not the same as succeeding with it), and the earlier
+  version stays kept for rollback;
 * current owner skills are listed in a Work's skill catalogue under ``OWNER_PACKAGE``
   (``SkillLibrary.loadable``) and reach a Work only through its own ``skill_load``;
 * the owner switches one off or on (``set_off``) and forgets a version through
