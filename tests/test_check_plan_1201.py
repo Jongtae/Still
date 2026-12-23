@@ -107,6 +107,32 @@ def test_a_row_without_the_checks_line_and_origin_cannot_update_it(keyed, relati
     assert json.loads(saved(c, check)) == {'count': 1}
 
 
+@pytest.mark.parametrize('beside', [True, False])
+def test_a_line_run_is_told_only_of_checks_it_may_update_2187(keyed, beside):
+    """The plan hand-over names exactly what ``update_check_state`` accepts from this row.
+
+    A line whose check sits on a row another Work set up told each run to hand its plan to that check, and
+    every call was refused as out of scope.
+    """
+    c = keyed
+    line_id = line(c)
+    check = prepared(c, line=line_id)
+    owner = c.owner if beside else c.store.enqueue('Look at the same line often', 'owner-2', owner_typed=True)
+    row = c.preps.get(plain(c, owner, line_id)['id'])
+    frequent = {**row, 'every_seconds': 300}
+    service = c.service.preparations_service
+    shown = [item['preparation_id'] for item in c.checks.state_targets(row['id'])]
+    assert shown == ([check['id']] if beside else [])
+    for item in (row, frequent):
+        note = service.plan_execute_note(item)
+        assert (check['id'] in note) is beside
+        assert ('update_check_state' in note) is beside, 'no hand-over is asked for without a check to take it'
+    c.preps.cancel(check['id'])
+    # With no live check on the line, a frequent row is still told how to add one of its own (#1253).
+    assert service.plan_execute_note(row) == ''
+    assert 'update_check_state' in service.plan_execute_note(frequent)
+
+
 def test_replacing_a_planning_row_names_the_check_it_leaves_behind(keyed):
     """#2131: a later command replaces the planning row only; the check stays under the earlier command, and is told."""
     c = keyed

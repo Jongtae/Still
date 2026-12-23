@@ -4797,18 +4797,21 @@ class PreparationsService:
     def plan_execute_note(self, row):
         """#1253: a line that acts on time between runs is told the plan-then-execute split, whatever the owner's words.
 
-        It applies to a row that repeats within ``prep.PLAN_EXECUTE_SECONDS`` or a line that already has a
-        check. Generic (C16): it names no task; it only points at the host's own check and plan handoff.
+        It applies to a row that can address a check, or one that repeats within ``prep.PLAN_EXECUTE_SECONDS`` on a
+        line with no check yet. #2187: only checks ``update_check_state`` accepts from this row are named; a check
+        on a row of its own does its work without this row's plan, so nothing is said about it.
+        Generic (C16): it names no task; it only points at the host's own check and plan handoff.
         """
         service=self.service
-        line_id=row.get('line_id')
-        checks_on_line=[target for item in self.line_rows(line_id) if item.get('check_spec')
-                        for target in service.condition_checks.state_targets(item['id'])
-                        if target['preparation_id']==item['id']] if line_id else []
+        if not row.get('line_id'):targets=line_checks=[]
+        else:
+            targets=service.condition_checks.state_targets(row['id'])
+            line_checks=targets or [item for item in self.line_rows(row['line_id'])
+                                    if item.get('check_spec') and item['state'] in (prep.STATE_SCHEDULED,prep.STATE_RUNNING)]
         frequent=bool(row.get('every_seconds')) and row['every_seconds']<=prep.PLAN_EXECUTE_SECONDS
-        if not (frequent or checks_on_line):return ''
+        if not targets and (line_checks or not frequent):return ''
         text='\n'+msg('lines.plan_execute_guidance',minutes=max(1,(row.get('every_seconds') or 300)//60),edit=json.dumps({'id':row['id'],'check':'...'}))
-        if checks_on_line:text+='\n'+msg('lines.plan_execute_checks',targets=json.dumps(checks_on_line))
+        if targets:text+='\n'+msg('lines.plan_execute_checks',targets=json.dumps(targets))
         return text
 
     def current_line_text(self, brief):
