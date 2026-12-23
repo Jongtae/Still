@@ -7,6 +7,7 @@ a recording Telegram transport, a FixtureDecisionEngine and a fake clock; the re
 import json
 import time
 from pathlib import Path
+from unittest.mock import patch
 
 from personal_agent import entrusted_lines as el
 from personal_agent import line_terms as lt
@@ -42,9 +43,15 @@ def judge(confirm=True, structured=None):
             seen.append(context.facts['open_offer'])
             return StructuredDecision(OUTCOME_DECIDED, {'offer_about': 'the terms', 'message_about': 'the terms',
                                                         'same_work': True, 'accepts': confirm}, fixture_confidence())
+        if context.purpose == 'terms-change-ordered':
+            seen.append(context.facts['proposed_change'])
+            conflicts = engine.conflicts.pop(0) if engine.conflicts else ''
+            return StructuredDecision(OUTCOME_DECIDED, {'order': 'the change', 'added': 'none', 'conflicts': conflicts or 'none',
+                                                        'orders_change': confirm, 'no_conflict': not conflicts},
+                                      fixture_confidence())
         return structured(context, question, schema) if structured else None
     engine = FixtureDecisionEngine(judge=answer, structured=shaped)
-    engine.seen = seen
+    engine.seen, engine.conflicts = seen, []
     return engine
 
 
@@ -300,7 +307,6 @@ class ConfirmationTests(_TermsCase):
 
     def test_a_surface_that_does_not_record_its_sent_reply_keeps_the_confirmation_notice(self):
         from types import SimpleNamespace
-        from unittest.mock import patch
         brief, _work = self.open_line()
         line = brief['line_id']
         self.draft(line)
@@ -340,7 +346,6 @@ class ConfirmationTests(_TermsCase):
                                         (work, 'line_terms_reply_offer')).fetchone())
 
     def test_terms_a_delivered_reply_cut_off_are_offered_by_their_confirmation_notice(self):
-        from unittest.mock import patch
         brief, _work = self.open_line()
         line = brief['line_id']
         self.script = [{'content': None, 'tool_calls': [call('draft', 'entrusted_line', action='draft_terms',
@@ -653,6 +658,219 @@ class ConfirmationTests(_TermsCase):
         self.draft(line, horizon='2020-01-01')
         self.accept(1)
         self.assertEqual(self.status(line)['state'], lt.ENDED)
+
+
+class OrderedChangeTests(_TermsCase):
+    """#2182: a change to running terms the owner orders in their own message applies at once, told with its undo."""
+
+    def setUp(self):
+        super().setUp()
+        brief, _work = self.open_line()
+        self.line = brief['line_id']
+        self.draft(self.line)
+        self.accept(1)
+        self.use_judge(True)
+
+    def order(self, words='앞으로는 9% 목표로 해', **fields):
+        return self.line_call(words, action='draft_terms', line=self.line, terms_version=str(self.latest()),
+                              **{'summary': '바꿔요', **fields})
+
+    def latest(self):
+        with self.store.db() as db:
+            return self.service.preparations_service.terms_service.terms.latest(self.line, db)['version']
+
+    def running(self):
+        return self.status(self.line)['running']
+
+    def told_in(self, version):
+        self.deliver_all()
+        return self.service.telegram_turns.get(self.drafted_in(self.line, version))['reply_message_id']
+
+    def test_an_ordered_change_runs_at_once_and_the_reply_tells_it_with_its_undo(self):
+        saved = self.order(target='1년 동안 9% 늘리기')
+        self.assertEqual((saved['terms']['version'], saved['terms_state'], saved['next_step']),
+                         (2, lt.RUNNING, msg('lines.terms_applied_next', version=2)))
+        self.assertEqual((self.running()['confirmed_by'], self.status(self.line)['pending']), (lt.BY_REQUEST, None))
+        # The judge read the owner's words against the changed field alone, with what it was before.
+        [asked] = self.judge.seen
+        self.assertIn(f"Target: now {TERMS['target']} -> changed to 1년 동안 9% 늘리기", asked)
+        self.assertNotIn(TERMS['constraints'], asked)
+        shown = self.reply_text(self.told_in(2))
+        self.assertIn(msg('lines.terms_item_target', value='1년 동안 9% 늘리기'), shown)
+        self.assertIn(msg('lines.rules_undo_in_reply'), shown)
+        self.assertNotIn(TERMS['horizon'], shown)
+
+    def test_declining_the_reply_puts_the_earlier_terms_back_once(self):
+        self.order(target='1년 동안 9% 늘리기', review_every_days='7')
+        self.assertEqual(self.service.lines.current(self.line)['account_every_days'], 7)
+        message_id = self.told_in(2)
+        self.verdict = 'decline'
+        self.react(message_id, '👎')
+        self.deliver_all()
+        back = self.running()
+        self.assertEqual((back['version'], back['target'], back['confirmed_by']), (3, TERMS['target'], lt.BY_UNDO))
+        self.assertEqual(self.service.lines.current(self.line)['account_every_days'], 3)
+        self.assertIn(msg('lines.terms_undone'), json.dumps(self.telegram, ensure_ascii=False))
+        self.react(message_id, '👎')   # nothing is open on that reply any more
+        self.assertEqual(self.latest(), 3)
+
+    def test_an_undo_after_a_later_change_reverts_nothing(self):
+        self.order(target='1년 동안 9% 늘리기')
+        message_id = self.told_in(2)
+        self.order('기한은 2028년 6월까지', horizon='2028-06-30')
+        self.verdict = 'decline'
+        self.react(message_id, '👎')
+        self.assertEqual((self.running()['version'], self.running()['target']), (3, '1년 동안 9% 늘리기'))
+
+    def test_changes_of_one_work_are_one_set(self):
+        first = [call('a', 'entrusted_line', action='draft_terms', line=self.line, terms_version='1',
+                      target='1년 동안 9% 늘리기', summary='하나')]
+        second = [call('b', 'entrusted_line', action='draft_terms', line=self.line, terms_version='2',
+                       constraints='레버리지와 공매도 없이', summary='둘')]
+        self.script = [{'content': None, 'tool_calls': first}, {'content': None, 'tool_calls': second}, {'content': '바꿨어요.'}]
+        self.receive('9% 목표로 하고 공매도도 하지 마')
+        self.assertEqual(self.running()['version'], 3)
+        message_id = self.told_in(3)
+        shown = self.reply_text(message_id)
+        self.assertIn('1년 동안 9% 늘리기', shown)
+        self.assertIn('레버리지와 공매도 없이', shown)
+        self.verdict = 'decline'
+        self.react(message_id, '👎')
+        self.assertEqual((self.running()['target'], self.running()['constraints']), (TERMS['target'], TERMS['constraints']))
+
+    def test_a_method_rule_replaced_with_the_terms_is_undone_with_them(self):
+        before = ['예전 방식으로 한다']
+        self.line_call('방식을 정하자', action='revise', line=self.line, rule=before[0], rule_scope='standing',
+                       expected_version=str(self.service.lines.current(self.line)['version']))
+        brief = self.service.lines.current(self.line)
+        self.assertEqual([rule['text'] for rule in brief['rules']], before)
+        self.order(target='1년 동안 9% 늘리기', drop_rule='1', method_rule='새 방식으로 한다', expected_version=str(brief['version']))
+        self.assertIn('새 방식으로 한다', [rule['text'] for rule in self.service.lines.current(self.line)['rules']])
+        message_id = self.told_in(2)
+        self.assertIn('새 방식으로 한다', self.reply_text(message_id))
+        self.verdict = 'decline'
+        self.react(message_id, '👎')
+        self.assertEqual([rule['text'] for rule in self.service.lines.current(self.line)['rules']], before)
+        self.assertEqual(self.running()['target'], TERMS['target'])
+
+    def test_undo_takes_back_the_rules_too_when_a_later_call_moved_the_brief_on(self):
+        before = ['예전 방식으로 한다', '두 번째 규칙']
+        for rule in before:
+            self.line_call('방식을 정하자', action='revise', line=self.line, rule=rule, rule_scope='standing',
+                           expected_version=str(self.service.lines.current(self.line)['version']))
+        brief = self.service.lines.current(self.line)
+        self.script = [
+            {'content': None, 'tool_calls': [call('a', 'entrusted_line', action='draft_terms', line=self.line, terms_version='1',
+                                                  drop_rule='1', method_rule='새 방식으로 한다', summary='하나',
+                                                  expected_version=str(brief['version']))]},
+            {'content': None, 'tool_calls': [call('b', 'entrusted_line', action='draft_terms', line=self.line, terms_version='2',
+                                                  review_every_days='7', summary='둘')]},
+            {'content': '바꿨어요.'}]
+        self.receive('새 방식으로 하고 점검은 일주일마다')
+        self.assertEqual((self.running()['version'], self.running()['review_every_days']), (3, 7))
+        self.verdict = 'decline'
+        self.react(self.told_in(3), '👎')
+        after = self.service.lines.current(self.line)
+        # The same rules in the same order, with the owner turn each came from.
+        self.assertEqual((after['rules'], after['account_every_days']), (brief['rules'], 3))
+        self.assertEqual(self.running()['review_every_days'], 3)
+
+    def test_an_applied_change_is_told_and_undoable_while_a_newer_draft_waits(self):
+        self.script = [
+            {'content': None, 'tool_calls': [call('a', 'entrusted_line', action='draft_terms', line=self.line, terms_version='1',
+                                                  target='1년 동안 9% 늘리기', summary='하나')]},
+            {'content': None, 'tool_calls': [call('b', 'entrusted_line', action='draft_terms', line=self.line, terms_version='2',
+                                                  largest_loss='원금의 5%', summary='둘')]},
+            {'content': '바꿨어요.'}]
+        self.receive('9% 목표로 하고 손실은 5%까지만')
+        status = self.status(self.line)
+        self.assertEqual((status['running']['version'], status['pending']['version']), (2, 3))
+        message_id = self.told_in(3)
+        shown = self.reply_text(message_id)
+        for told in (msg('lines.terms_item_target', value='1년 동안 9% 늘리기'), msg('lines.rules_undo_in_reply'),
+                     msg('lines.terms_item_largest_loss', value='원금의 5%')):
+            self.assertIn(told, shown)
+        # Both are open on the reply; undoing the applied change also withdraws the draft written on top of it.
+        with self.store.db() as db:
+            terms = self.service.preparations_service.terms_service
+            work = self.drafted_in(self.line, 3)
+            [(found, _text)] = terms.reply_applied_terms(work, db)
+            self.assertEqual(len(terms.reply_offers(work, db)), 1)
+        self.assertTrue(terms.undo_applied(found, self.store.job(work)))
+        status = self.status(self.line)
+        self.assertEqual((status['running']['target'], status['running']['largest_loss'], status['pending']),
+                         (TERMS['target'], TERMS['largest_loss'], None))
+
+    def test_a_change_too_long_for_the_reply_is_told_by_a_notice_whose_button_undoes_it(self):
+        with patch('personal_agent.line_terms_service.TELEGRAM_RESULT_PREVIEW_CHARS', 700):
+            self.order(constraints='조건 ' * 300)
+        self.deliver_all()
+        notice = self.store.notification_of(self.drafted_in(self.line, 2), f'{el.NOTICE_TERMS_APPLIED}{self.line}:2')
+        self.assertEqual(notice['state'], 'sent')
+        [data] = [button['callback_data'] for _method, body in self.telegram
+                  for row in ((body or {}).get('reply_markup') or {}).get('inline_keyboard') or [] for button in row
+                  if button.get('callback_data', '').endswith(':undo')]
+        self.tap(data, notice['message_id'])
+        self.assertEqual((self.running()['version'], self.running()['constraints']), (3, TERMS['constraints']))
+
+    def test_what_the_owner_did_not_order_still_waits(self):
+        # The loss limit is confirmed whatever the words say, and no judgment is asked for it.
+        self.assertEqual(self.order('손실은 5%까지만', largest_loss='원금의 5%')['terms_state'], lt.AMENDED)
+        self.assertEqual(self.judge.seen, [])
+        # A no from the judgment keeps the draft waiting.
+        self.use_judge(False)
+        self.assertEqual(self.order('요즘 어때?', target='1년 동안 20% 늘리기')['terms_state'], lt.AMENDED)
+        self.assertEqual(self.running()['version'], 1)
+
+    def test_a_text_that_drops_a_limit_is_sent_back_to_the_ai_once_then_to_the_owner(self):
+        self.judge.conflicts = ['레버리지 제한이 빠졌어요']
+        steps = lambda *texts: [{'content': None, 'tool_calls': [call(f'd{n}', 'entrusted_line', action='draft_terms',
+                                                                      line=self.line, terms_version='1', constraints=text,
+                                                                      summary='바꿔요')]} for n, text in enumerate(texts)]
+        told = []
+        self.script = [*steps('공매도 없이', '레버리지와 공매도 없이'),
+                       lambda body: told.extend(tool_results(body, 'entrusted_line')) or {'content': '바꿨어요.'}]
+        self.receive('공매도도 하지 마')
+        self.assertEqual((told[0]['terms_saved'], told[0]['next_step']),
+                         (False, msg('lines.terms_rewrite_next', detail='레버리지 제한이 빠졌어요')))
+        # Nothing was saved for the first text; the corrected one runs as version 2.
+        self.assertEqual((self.running()['version'], self.running()['constraints']), (2, '레버리지와 공매도 없이'))
+        self.judge.conflicts = ['또 빠졌어요', '아직 빠졌어요']
+        self.script = [*steps('하나', '둘'), {'content': '확인해 주세요.'}]
+        for step in self.script[:2]:
+            step['tool_calls'][0]['function']['arguments'] = step['tool_calls'][0]['function']['arguments'].replace(
+                '"terms_version": "1"', '"terms_version": "2"')
+        self.receive('하루 한 번만 해')
+        self.assertEqual((self.running()['version'], self.status(self.line)['pending']['constraints']), (2, '둘'))
+
+    def test_no_verdict_keeps_the_change_waiting(self):
+        original = self.judge.structured
+        self.judge.structured = lambda context, *rest, **more: (
+            StructuredDecision('unavailable', None, fixture_confidence()) if context.purpose == 'terms-change-ordered'
+            else original(context, *rest, **more))
+        self.order(target='1년 동안 9% 늘리기')
+        self.assertEqual(self.running()['version'], 1)
+
+    def test_a_run_or_an_untyped_work_never_applies_a_change(self):
+        fields = {'action': 'draft_terms', 'line': self.line, 'terms_version': '1', 'target': '1년 동안 30% 늘리기', 'summary': '제안'}
+        self.script = [{'content': None, 'tool_calls': [call('d', 'entrusted_line', **fields)]}, {'content': '제안해요.'}]
+        self.receive('30%로 바꿔', owner_typed=False)
+        row = self.service.preparations.create(
+            kind='prepare', goal='판단', due_at=self.now + 60, timezone='Asia/Seoul', recurrence=None, channel='web',
+            created_from='owner-work', state=prep.STATE_SCHEDULED, accepted_by=prep.ACCEPTED_OWNER_REQUEST, line_id=self.line)
+        self.run_line(row, [{'content': None, 'tool_calls': [call('d', 'entrusted_line', **fields)]}, {'content': '제안했어요.'}])
+        self.assertEqual((self.latest(), self.status(self.line)['state']), (2, lt.AMENDED))
+        self.assertEqual(self.running()['version'], 1)
+        self.assertEqual(self.judge.seen, [])
+
+    def test_ended_terms_are_set_again_with_the_owners_confirmation(self):
+        with self.store.db() as db:
+            terms = self.service.preparations_service.terms_service
+            saved = terms.terms.draft(self.line, None, 1, {key: terms.terms.version(self.line, 1, db)[key] for key in lt.FIELDS}
+                                      | {'horizon': '2020-01-01'}, db)
+            terms.terms.confirm(self.line, 2, saved['digest'], by=lt.BY_BUTTON, work_id=None, db=db)
+        self.order('2028년까지 계속해', horizon='2028-12-31')
+        self.assertEqual((self.running()['version'], self.judge.seen), (2, []))
 
 
 class ReviewTests(_TermsCase):

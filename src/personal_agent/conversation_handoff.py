@@ -668,6 +668,8 @@ LINE_CHANGE_PROPOSITION = prompt('line_change')
 OFFER_ACCEPTED_QUESTION = prompt('offer_accepted')
 #: #2123: did the owner's later words replace what a prepared notice or memory proposal states?
 LATER_WORDS_QUESTION = prompt('later_words_replace')
+TERMS_ORDERED_QUESTION = prompt('terms_change_ordered')
+TERMS_ORDERED_TIMEOUT_SECONDS = 90.0
 #: #1435 (C17 case 3): after outside content, the change must come from the owner's direction, not from that content;
 #: the owner's AI may still choose the concrete values.
 LINE_DIRECTION_PROPOSITION = prompt('line_change_direction')
@@ -1564,12 +1566,13 @@ class ConversationJudgments:
                                     {'change_about': str, 'message_about': str, 'same_item': bool, 'asks': bool,
                                      'stated_values': str, 'set_values': str, 'values_agree': bool})
 
-    def _about_then_all(self, context, question, fields, unsure=JUDGMENT_NO):
+    def _about_then_all(self, context, question, fields, unsure=JUDGMENT_NO, explain=None):
         """Yes only when every ``bool`` of ``fields`` is true; the ``str`` ones are written out on the way (#1959, #2001).
 
         ``fields`` keeps the order the model answers in.  Naming what each side is about, and the values each
         states, before deciding keeps a request about one thing from being read as a request about another.
-        ``unsure`` is the outcome of a yes below the confidence a yes needs.
+        ``unsure`` is the outcome of a yes below the confidence a yes needs.  ``explain`` is ``(flag, text)``: when
+        that flag alone is false, the no carries that written text as its ``value``.
         """
         from .decision import STRUCTURED_UNSUPPORTED
         kinds = {str: 'string', bool: 'boolean'}
@@ -1589,7 +1592,8 @@ class ConversationJudgments:
         if data is None:
             return Judgment(JUDGMENT_UNAVAILABLE, source=source)
         if not all(data[flag] for flag in flags):
-            return Judgment(JUDGMENT_NO, source=source)
+            told = explain and [flag for flag in flags if not data[flag]] == [explain[0]]
+            return Judgment(JUDGMENT_NO, data[explain[1]] if told else None, source=source)
         return Judgment(JUDGMENT_YES if self.policy.confident_binary(decision) else unsure, source=source)
 
     def watch_notification_needed(self, goal, result, last_notified, work_id=None, offer=None, report_promise=None):
@@ -1650,6 +1654,23 @@ class ConversationJudgments:
                                 uncut=('owner_message', 'open_offer'), work_id=work_id, host=True)
         return self._about_then_all(context, OFFER_ACCEPTED_QUESTION,
                                     {'offer_about': str, 'message_about': str, 'same_work': bool, 'accepts': bool})
+
+    def terms_change_ordered(self, utterance, change, conversation='', written_on='', work_id=None):
+        """Do the owner's own words order this ``change`` to running terms, with nothing in it against them (#2182)?
+
+        A yes applies it with no confirmation, so the order and whatever goes against it are written out before the
+        answer; anything less than a confident yes leaves the confirmation to ask.  A no because of what goes against
+        the order carries it as its ``value``, so the text can be put right.
+        """
+        context = self._context('terms-change-ordered', {'owner_message': utterance, 'written_on': written_on or 'unknown',
+                                                         'proposed_change': change,
+                                                         'recent_conversation': conversation or 'none'},
+                                uncut=('owner_message', 'proposed_change'), work_id=work_id, host=True,
+                                # A rare, long comparison the route's quick model gets wrong (#2182).
+                                strongest=True, timeout=TERMS_ORDERED_TIMEOUT_SECONDS)
+        return self._about_then_all(context, TERMS_ORDERED_QUESTION,
+                                    {'order': str, 'added': str, 'conflicts': str, 'orders_change': bool, 'no_conflict': bool},
+                                    explain=('no_conflict', 'conflicts'))
 
     def later_words_replace(self, prepared, instruction, later, work_id=None):
         """Did the owner's ``later`` words replace something ``prepared`` states as current (#2123)?

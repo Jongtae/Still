@@ -9,6 +9,10 @@ Who may do what:
   (``confirm_by_button``); typed words count when the owner's own message in a Work the owner typed is judged
   to ask for exactly that version (the existing ``explicit_line_change_request`` judgment).  An unattended run,
   a continuation or the AI on its own is refused.
+- **Order a change** (#2182, owner decision 2026-12-23): when terms already run and the owner's own typed message
+  in this Work is judged to order the change ``draft_terms`` saves, that version is confirmed in the same step, and
+  the reply tells it with its undo.  First terms, ended terms, a changed loss limit, a run's proposal and a
+  judgment that is not a clear yes keep waiting for the confirmation.
 - **Answer a review with continue** (``continue_terms``): the owner's own words, judged the same way.
 - **Stop**: the line's existing stop (one owner message); the reply asks about unwinding, never assumes it.
 
@@ -37,6 +41,12 @@ REPLY_OFFER_EVENT = 'line_terms_reply_offer'
 OFFER_PUBLISHED, OFFER_DELIVERED, OFFER_BY_NOTICE = 'succeeded', 'delivered', 'notice'
 #: #1920: an offer that tells a rule change (``line:first[:last]``) rather than terms to confirm.
 RULE_OFFER = 'rule'
+#: #2182: an offer that tells a terms change already in force (``line:before:after``).
+APPLIED_OFFER = 'terms_applied'
+#: The AI was told once in this Work that its text goes beyond the owner's order.
+REWRITE_EVENT = 'line_terms_rewrite_asked'
+#: How a changed field is named to the judgment of the owner's words.
+CHANGED = {'target': 'Target', 'horizon': 'End date', 'review_every_days': 'Review every (days)', 'constraints': 'Constraints'}
 # What a chat reply keeps for the AI's own explanation beside the exact terms.
 REPLY_ROOM_CHARS = 600
 #: Refusal codes of the terms format, each about one argument.
@@ -154,6 +164,12 @@ class TermsService:
             words = service.owner_request_words(job)
             if words:
                 fields['review_every_days'] = service.decision_judge.line_review_cadence(words, work_id=job['id'])
+        verdict = self.ordered(job, brief, running, fields) if running else None
+        if verdict is not None and verdict.outcome == JUDGMENT_YES:
+            return self.apply_ordered(job, brief, running, expected, fields, entrust=args.get('entrust') == 'yes')
+        if verdict is not None and verdict.value and self.ask_rewrite_once(job, line_id):
+            return {'line_id': line_id, 'terms_saved': False, 'terms_state': self.status(line_id)['state'],
+                    'next_step': msg('lines.terms_rewrite_next', detail=service._redact_known_secrets(verdict.value))}
         with service.store.db() as db:
             db.execute('BEGIN IMMEDIATE')
             service.store.require_read_checkpoint_writer(db)
@@ -167,6 +183,192 @@ class TermsService:
             next_step = msg('lines.say_in_reply', text=untold)
         return {'line_id': line_id, 'terms': lt.public_terms(saved), 'terms_state': self.status(line_id)['state'],
                 'next_step': next_step}
+
+    def ordered(self, job, brief, running, fields):
+        """#2182: the judgment whether the owner's own words in this Work order the change ``fields`` make to ``running``.
+
+        Only a change the owner may order this way is judged: the terms still run and the loss limit is as it was.
+        None when it is not such a change.  Anything but a yes leaves the confirmation to ask.
+        """
+        service = self.service
+        if (not (owner_words_work(job) and service.owner_typed_work(job)) or running['horizon'] < self.today()
+                or not lt.same_field('largest_loss', fields['largest_loss'], running['largest_loss'])):
+            return None
+        fields = lt.validate(fields)   # a malformed change is refused before a model is asked
+        change = f'change the running terms of the entrusted line {el.line_name(brief)!r} at these places, and nothing else:'
+        for key, name in CHANGED.items():
+            if fields[key] != running[key]:
+                change += f"\n{name}: now {running[key] or 'none'} -> changed to {fields[key] or 'none'}"
+        if fields.get('rule_change'):
+            change += (f"\nStanding method rule: now {fields['rule_change']['before']} -> "
+                       f"changed to {fields['rule_change']['after']}")
+        return service.decision_judge.terms_change_ordered(
+            service.owner_request_words(job), change, service.preparation_conversation(job),
+            written_on=self.today(), work_id=job['id'])
+
+    def ask_rewrite_once(self, job, line_id):
+        """Whether the AI is asked, once per Work and line, to put right what its text changes beyond the order (#2182).
+
+        The AI writes a term anew and can drop a limit the owner never lifted.  Told what, it restores it; a second
+        text that still differs goes to the owner's confirmation instead of round again.
+        """
+        with self.service.store.db() as db:
+            db.execute('BEGIN IMMEDIATE')
+            self.service.store.require_read_checkpoint_writer(db)
+            if db.execute("SELECT 1 FROM tool_events WHERE job_id=? AND tool=? AND json_extract(detail,'$.line_id')=? LIMIT 1",
+                          (job['id'], REWRITE_EVENT, line_id)).fetchone():
+                return False
+            self.terms.record(db, REWRITE_EVENT, line_id, job['id'])
+        return True
+
+    def apply_ordered(self, job, brief, running, expected, fields, *, entrust):
+        """Save and confirm a change the owner ordered in one transaction, then tell it with its undo (#2182)."""
+        line_id = brief['line_id']
+
+        def save(db):
+            current = self.terms.confirmed(line_id, db)
+            if current is None or current['version'] != running['version']:
+                # What was judged is the change from exactly those terms.
+                raise lt.TermsRefusal('terms_version_conflict', str(self.terms.latest(line_id, db)['version']))
+            return self.terms.draft(line_id, job['id'], expected, fields, db)
+        saved, _changed = self.confirm(line_id, None, None, by=lt.BY_REQUEST, job=job, save=save)
+        untold = self.tell_applied(job, line_id, running['version'], saved)
+        if entrust:
+            self.ps.entrust_line_root(job, line_id)
+        LOG.info('line terms applied as ordered id=%s version=%s work=%s', line_id, saved['version'], job['id'])
+        next_step = msg('lines.terms_applied_next', version=saved['version'])
+        if untold:
+            next_step += '\n' + msg('lines.say_in_reply', text=untold)
+        return {'line_id': line_id, 'terms': lt.public_terms(saved), 'terms_state': self.status(line_id)['state'],
+                'next_step': next_step}
+
+    def tell_applied(self, job, line_id, before, terms):
+        """Tell a change already in force in the reply, else by its notice; '' or the text to say.
+
+        Changes one Work makes in a row are one set: told as one, and one undo puts back what ran before it.
+        """
+        service = self.service
+        from .telegram_locale import owner_language
+        with service.store.db() as db:
+            service.store.require_read_checkpoint_writer(db)
+            for row in db.execute("SELECT id,detail FROM tool_events WHERE job_id=? AND tool=? AND status='queued'",
+                                  (job['id'], REPLY_OFFER_EVENT)).fetchall():
+                detail = json.loads(row['detail'])
+                if detail.get(APPLIED_OFFER, '').startswith(f'{line_id}:') and detail[APPLIED_OFFER].endswith(f':{before}'):
+                    before = int(detail[APPLIED_OFFER].split(':')[1])
+                    db.execute('UPDATE tool_events SET detail=? WHERE id=?',
+                               (json.dumps({**detail, APPLIED_OFFER: f"{line_id}:{before}:{terms['version']}"}), row['id']))
+                    return ''
+        found = f"{line_id}:{before}:{terms['version']}"
+        surface = service.surface_of(job)
+        if surface is not None and surface.name == 'telegram' or self.local_reply(job):
+            # A chat reply that cannot carry it whole falls back to the notice (``mark_delivered``).
+            self.offer_in_reply(job, {APPLIED_OFFER: found, 'lang': owner_language(service.store, job['id'])}, terms['saved'])
+            return ''
+        kind = f"{el.NOTICE_TERMS_APPLIED}{line_id}:{terms['version']}"
+        service.queue_notification(job, kind, fingerprint=found)
+        return '' if service.store.notification_of(job['id'], kind) else self.applied_notice_text(
+            {'fingerprint': found, 'job_id': job['id']}) or ''
+
+    def applied(self, found, db):
+        """``(brief, before, after)`` while ``found`` (``line:before:after``) is still what runs; else None.
+
+        A newer draft that waits for the owner does not run, so it leaves the change told and undoable.
+        """
+        line_id, _sep, versions = str(found or '').partition(':')
+        told = el.rule_notice_range(versions)
+        brief = self.service.lines.readable(line_id, db) if told else None
+        if brief is None or brief['state'] != el.STATE_ACTIVE:
+            return None
+        terms = self.terms
+        before, running = terms.version(line_id, told[0], db), terms.confirmed(line_id, db)
+        if before is None or running is None or running['version'] != told[1]:
+            return None
+        return brief, before, running
+
+    def applied_text(self, detail, db):
+        """What the owner is told of a change they ordered: each term that is different now, and its new value."""
+        found = self.applied(detail.get(APPLIED_OFFER), db)
+        if found is None:
+            return None
+        brief, before, running = found
+        lang = detail.get('lang') or 'ko'
+        items = '\n'.join(msg(f'lines.terms_item_{name}', lang, value=running[name] or msg('label.none', lang))
+                          for name in OFFER_FIELDS if running[name] != before[name])
+        # A change of the method rule alone is told by the rule's own restatement.
+        return self.service._redact_known_secrets(msg('lines.terms_applied_in_reply', lang, title=el.line_name(brief),
+                                                      items=items)) if items else None
+
+    def applied_notice_text(self, notification):
+        from .telegram_locale import owner_language
+        with self.service.store.db() as db:
+            return self.applied_text({APPLIED_OFFER: notification.get('fingerprint'),
+                                      'lang': owner_language(self.service.store, notification.get('job_id'))}, db)
+
+    def reply_applied_terms(self, work_id, db):
+        """Terms changes ``work_id``'s sent reply told that still run: ``[(line:before:after, shown text)]``."""
+        told = [json.loads(row['detail']) for row in db.execute(
+            'SELECT detail FROM tool_events WHERE job_id=? AND tool=? AND status=? ORDER BY id',
+            (work_id, REPLY_OFFER_EVENT, OFFER_DELIVERED)).fetchall()]
+        return [(detail[APPLIED_OFFER], text) for detail in told if APPLIED_OFFER in detail
+                for text in (self.applied_text(detail, db),) if text is not None]
+
+    def undo_applied(self, found, job, rule_ranges=()):
+        """Put back the terms that ran before an ordered change, while it still runs; whether it did (#2182).
+
+        The caller is the owner-interaction path.  They come back as a new confirmed version, so history stays.
+        The method rules that order changed go back in the same transaction: those its terms replaced, and the
+        ``rule_ranges`` of this line told with it.  They are matched by their text, not by the brief's version, which
+        a new review cadence in the same Work moves on.
+        """
+        changes = self.order_rule_changes(found, rule_ranges)
+
+        def save(db):
+            still = self.applied(found, db)
+            if still is None:
+                raise lt.TermsRefusal('terms_stale')
+            brief, before, running = still
+            rules = self.rules_before(brief['rules'], changes)
+            if rules != brief['rules']:
+                self.service.lines.write(running['line_id'], job.get('id'), None, 'undo',
+                                         lambda current: {**current, 'rules': rules}, db=db)
+                checks.clear_line_plans(self.service.store, db, running['line_id'])
+            # A draft still waiting was written on top of this change, so it goes with it.
+            return self.terms.draft(running['line_id'], job.get('id'), self.terms.latest(running['line_id'], db)['version'],
+                                    {key: before[key] for key in lt.FIELDS}, db)
+        try:
+            self.confirm(str(found).partition(':')[0], None, None, by=lt.BY_UNDO, job=job, save=save)
+        except (lt.TermsRefusal, el.LineRefusal):
+            return False
+        return True
+
+    def order_rule_changes(self, found, rule_ranges):
+        """The method rules one ordered change replaced, oldest first: ``[(rule before, rule after)]``, None for none."""
+        line_id, _sep, versions = str(found or '').partition(':')
+        told, changes = el.rule_notice_range(versions), []
+        with self.service.store.db() as db:
+            for version in range(told[0] + 1, told[1] + 1) if told else ():
+                change = (self.terms.version(line_id, version, db) or {}).get('rule_change')
+                earlier = self.service.lines.version(line_id, change['line_version'], db=db) if change else None
+                # The rule as it was, with the owner's words it came from.
+                changes += [(rule, {'text': change['after']}) for rule in (earlier or {}).get('rules', ())
+                            if rule['text'] == change['before']]
+        for first, last in rule_ranges:
+            changes += self.ps.rule_changes(line_id, first, last)
+        return changes
+
+    @staticmethod
+    def rules_before(rules, changes):
+        """``rules`` with each of ``changes`` taken back, newest first, where what it wrote still stands."""
+        rules = list(rules)
+        for before, after in reversed(changes):
+            at = next((index for index, rule in enumerate(rules) if after and rule['text'] == after['text']), None)
+            if after and at is None:
+                continue
+            put = [before] if before and all(rule['text'] != before['text'] for rule in rules) else []
+            at = len(rules) if at is None else at
+            rules[at:at + bool(after)] = put
+        return rules
 
     def queue_confirmation(self, job, brief, terms):
         """Offer exactly this version; '' when the reply or a surface carries it, else its text to say.
@@ -228,7 +430,7 @@ class TermsService:
                 if room is not None:
                     room -= len(shown) + 2
                 shown_all.append(shown)
-            if RULE_OFFER in detail:
+            if RULE_OFFER in detail or APPLIED_OFFER in detail:
                 undo_in = detail.get('lang') or 'ko'
             # The text as published: a later change elsewhere can change what it would say now (#1920).
             db.execute("UPDATE tool_events SET status=?,created=?,detail=? WHERE id=?",
@@ -237,7 +439,8 @@ class TermsService:
             return response
         if undo_in:
             # #1920: one line on how to undo the rule changes, after all of them.
-            shown_all.append(msg('lines.rules_undo_in_reply', undo_in))
+            # A local reply takes no answer of its own: the owner says it in the conversation (#2182).
+            shown_all.append(msg('lines.rules_undo_in_reply' if job.get('chat_id') else 'lines.terms_undo_by_asking', undo_in))
         terms = '\n\n'.join(shown_all)
         if job.get('chat_id') and response and len(response) + len(terms) + 2 > TELEGRAM_RESULT_PREVIEW_CHARS:
             # A chat preview is cut at its end, so the explanation gives way and the exact terms are kept whole.
@@ -272,6 +475,9 @@ class TermsService:
                     # #1920: the rule notice with its Undo button, for the whole set the reply would have told.
                     line_id, _sep, versions = detail[RULE_OFFER].partition(':')
                     kind, fingerprint = f"{el.NOTICE_RULE}{line_id}:{versions.split(':')[0]}", detail[RULE_OFFER]
+                elif APPLIED_OFFER in detail:
+                    line_id, _before, version = detail[APPLIED_OFFER].split(':')
+                    kind, fingerprint = f'{el.NOTICE_TERMS_APPLIED}{line_id}:{version}', detail[APPLIED_OFFER]
                 else:
                     line_id, version, _digest = detail['fingerprint'].split(':')
                     kind, fingerprint = f'{el.NOTICE_TERMS}{line_id}:{version}', detail['fingerprint']
@@ -333,7 +539,9 @@ class TermsService:
                         service.preparations.clock()))
 
     def offer_text(self, detail, work_id, db):
-        """What the reply closes with for one offer: exact terms, or a rule change (#1920)."""
+        """What the reply closes with for one offer: exact terms, a rule change (#1920) or an applied change (#2182)."""
+        if APPLIED_OFFER in detail:
+            return self.applied_text(detail, db)
         if RULE_OFFER not in detail:
             return self.reply_text(detail, db=db)
         line_id, _sep, versions = detail[RULE_OFFER].partition(':')
@@ -456,11 +664,12 @@ class TermsService:
 
     # -- the owner-interaction path -------------------------------------------------------------------------
 
-    def confirm(self, line_id, version, terms_digest, *, by, job):
+    def confirm(self, line_id, version, terms_digest, *, by, job, save=None):
         """Record the owner's confirmation and schedule reviews from the confirmed cadence.
 
         ``by`` is the owner-interaction path that called it.  The line's periodic account follows the review
-        cadence from here (``account_every_days``), and is set up if the line has none.
+        cadence from here (``account_every_days``), and is set up if the line has none.  ``save`` (#2182) writes
+        the version to confirm in the same transaction, so an ordered change is never left waiting.
         """
         service = self.service
         with service.store.db() as db:
@@ -471,6 +680,9 @@ class TermsService:
                 raise el.LineRefusal('line_not_found')
             if brief['state'] != el.STATE_ACTIVE:
                 raise el.LineRefusal('line_stopped')
+            if save is not None:
+                saved = save(db)
+                version, terms_digest = saved['version'], saved['digest']
             terms, changed = self.terms.confirm(line_id, version, terms_digest, by=by, work_id=job['id'] if job else None, db=db)
             before = after = brief
             change = terms.get('rule_change') if changed else None
@@ -494,9 +706,9 @@ class TermsService:
 
                 _prior, after = service.lines.write(line_id, work_id, after['version'], 'rule', replace_rule, db=db)
                 checks.clear_line_plans(service.store, db, line_id)
-        if change and job is not None and by == lt.BY_BUTTON:
+        if change and job is not None and by in (lt.BY_BUTTON, lt.BY_REQUEST):
             # #1913: confirmed by words or a reaction, the answer to that act says the new rule.
-            untold = self.ps.line_rule_notice(job, line_id, after['version'])
+            untold = self.ps.line_rule_notice(job, line_id, after['version'], in_reply=by == lt.BY_REQUEST)
             if untold:
                 with service.store.db() as db:
                     service.record_conversation_notice(untold, job=job, db=db)
