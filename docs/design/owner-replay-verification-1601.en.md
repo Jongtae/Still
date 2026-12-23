@@ -8,7 +8,7 @@ The implementation is a separate change and waits until [#1599](https://github.c
 
 ## Owner outcome
 
-Today a new working lesson goes into every later brief as soon as the daily look back writes it, and (after #1600) an owner skill becomes current as soon as one Work that used it reached its outcome. Nothing checks whether the new text would actually have done better for this owner.
+Today a new working lesson goes into every later brief as soon as the daily look back writes it, and (after #1600) an owner skill becomes current as soon as the Work that learned it ends with an answer (#2183; until then, only when that Work reached its outcome). Nothing checks whether the new text would actually have done better for this owner.
 
 With replay switched on:
 
@@ -102,7 +102,7 @@ A replay night is one upkeep row. When an owner Work is queued, or the owner swi
 
 ## Selection: which Works and which candidates
 
-- **Candidates**: one per night, oldest first. A lesson `add`/`update` op from the look back, or an owner skill candidate from #1600 whose Work settled with its outcome reached.
+- **Candidates**: one per night, oldest first. A lesson `add`/`update` op from the look back, or an owner skill candidate from #1600 whose Work ended with an answer (#2183).
 - **Miss split**: up to 2 source Works from the last 7 days (`DREAM_EARLIER_DAYS`) whose `turn_outcome` is in `MISS_OUTCOMES`, chosen by relevance to the candidate by the owner's AI in the look back (it already names the misses a lesson answers). For a skill, the Work that produced it and the misses the AI names.
 - **Guard split**: 1 source Work from the same window that was `done`.
 - **Eligible**: owner-typed request; not forgotten or owner-managed; source Work's `tool_events` show no payment and no write that the answer depended on (the AI's selection is checked by code against the recorded `declared_effect`s); no secret set the replay host cannot use read-only.
@@ -158,7 +158,7 @@ Forgetting the source Work, or the fact it depends on, withdraws it from replay 
 Replay does not change either shape. It needs these read interfaces, which the implementation PR adds only if those lanes did not already:
 
 - From #1599: the lesson ids a source Work's brief carried (from the information-use `working_lessons` block), and the per-lesson observed counts to show beside the replay verdict. Replay writes **no** counts: a replay outcome is evidence beside observed counts, recorded as one experience entry per comparison (candidate digest, source Work ids, verdict, reasons, run count, cost), never added to helpful/harmful, because a replay is not an owner outcome.
-- From #1600: a way to list owner skill candidates whose Work reached its outcome but which are not yet settled, and a hook so that, with replay on, `settle` for an owner skill waits for the replay verdict. With replay off, `settle` is unchanged.
+- From #1600: a way to list owner skill candidates whose Work ended with an answer (#2183) but which are not yet settled, and a hook so that, with replay on, `settle` for an owner skill waits for the replay verdict. With replay off, `settle` is unchanged.
 - From the look back: lesson `add`/`update` ops can be held (with replay on) instead of applied at once. `remove` is never held: retiring a lesson needs no replay.
 
 ## Threat model (escalated for implementation)

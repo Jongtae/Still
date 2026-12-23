@@ -14060,10 +14060,10 @@
   "zh": "Still 内部出现意外错误，没能完成这个请求的收尾。"
  },
  "owner_skills.saved": {
-  "ko": "이번에 된 방법을 내 스킬 '{name}'(으)로 저장해 뒀어요. 다음에 맞는 요청이면 이 방법으로 시작해요. 원하지 않으시면 끄거나 잊으라고 말해 주세요.",
-  "en": "I saved the way that worked this time as your skill '{name}'. A request it fits will start from this method next time. Tell me to switch it off or forget it if you don't want that.",
-  "ja": "今回うまくいった方法をあなたのスキル「{name}」として保存しました。次に合う依頼ではこの方法から始めます。不要ならオフにするか忘れるよう言ってください。",
-  "zh": "已把这次成功的方法保存为你的技能“{name}”。下次遇到合适的请求会从这个方法开始。如果不需要，请告诉我关闭或忘掉它。"
+  "ko": "이번에 익힌 방법을 내 스킬 '{name}'(으)로 저장해 뒀어요. 다음에 맞는 요청이면 이 방법으로 시작해요. 원하지 않으시면 끄거나 잊으라고 말해 주세요.",
+  "en": "I saved the method I learned this time as your skill '{name}'. A request it fits will start from this method next time. Tell me to switch it off or forget it if you don't want that.",
+  "ja": "今回身につけた方法をあなたのスキル「{name}」として保存しました。次に合う依頼ではこの方法から始めます。不要ならオフにするか忘れるよう言ってください。",
+  "zh": "已把这次学到的方法保存为你的技能“{name}”。下次遇到合适的请求会从这个方法开始。如果不需要，请告诉我关闭或忘掉它。"
  },
  "owner_skills.source": {
   "ko": "내 스킬 {version}, 잊기 {ref}",
@@ -14102,10 +14102,10 @@
   "zh": "请用一行、不超过 {limit} 个字符说明这个方法适合什么时候用。"
  },
  "owner_skills.copied_outside": {
-  "ko": "읽은 페이지·메일·파일·다른 에이전트의 글을 {words}단어 넘게 그대로 옮긴 부분이 있어 저장하지 않았어요. 이번에 된 방법을 직접 쓴 단계로 다시 적어 저장하거나, 저장 없이 계속 답하세요.",
-  "en": "Not saved: it repeats a run of {words} or more words from a page, mail, file or another agent this Work read. Restate what worked as your own steps and save again, or continue answering without saving.",
-  "ja": "読んだページ・メール・ファイル・他のエージェントの文章を {words} 語以上そのまま写した部分があるため保存しませんでした。うまくいった方法を自分の言葉の手順で書き直して保存するか、保存せずに回答を続けてください。",
-  "zh": "没有保存：其中有连续 {words} 个以上的词照搬自本任务读过的网页、邮件、文件或其他代理的文字。请用你自己的话把有效的方法重写成步骤后再保存，或不保存继续回答。"
+  "ko": "읽은 페이지·메일·파일·다른 에이전트의 글을 {words}단어 넘게 그대로 옮긴 부분이 있어 저장하지 않았어요. 익힌 방법을 직접 쓴 단계로 다시 적어 저장하거나, 저장 없이 계속 답하세요.",
+  "en": "Not saved: it repeats a run of {words} or more words from a page, mail, file or another agent this Work read. Restate the method as your own steps and save again, or continue answering without saving.",
+  "ja": "読んだページ・メール・ファイル・他のエージェントの文章を {words} 語以上そのまま写した部分があるため保存しませんでした。方法を自分の言葉の手順で書き直して保存するか、保存せずに回答を続けてください。",
+  "zh": "没有保存：其中有连续 {words} 个以上的词照搬自本任务读过的网页、邮件、文件或其他代理的文字。请用你自己的话把方法重写成步骤后再保存，或不保存继续回答。"
  },
  "owner_skills.redaction_unavailable": {
   "ko": "비밀값을 가리는 단계가 실패해 스킬을 저장하지 않았어요. 저장 없이 계속 답하세요.",
@@ -14126,10 +14126,10 @@
   "zh": "最多可保留 {count} 个你自己的技能。要保存新的，需由所有者忘掉一个不再使用的技能。"
  },
  "owner_skills.proposed_note": {
-  "ko": "후보로 저장했어요. 이 작업이 요청을 이루면 내 스킬이 되고, 답 끝에 Still이 알려요. 요청에 계속 답하세요.",
-  "en": "Kept as a candidate. It becomes the owner's skill if this Work meets the request, and Still says so under the answer. Continue answering the request.",
-  "ja": "候補として保存しました。この作業が依頼を達成すると所有者のスキルになり、回答の末尾で Still が伝えます。依頼への回答を続けてください。",
-  "zh": "已作为候选保存。若此任务完成了请求，它会成为所有者的技能，Still 会在回答末尾说明。请继续回答请求。"
+  "ko": "저장했어요. 이 작업이 끝나면 내 스킬이 되고, 답 끝에 Still이 알려요. 요청에 계속 답하세요.",
+  "en": "Kept. It becomes the owner's skill when this Work ends, and Still says so under the answer. Continue answering the request.",
+  "ja": "保存しました。この作業が終わると所有者のスキルになり、回答の末尾で Still が伝えます。依頼への回答を続けてください。",
+  "zh": "已保存。此任务结束后，它会成为所有者的技能，Still 会在回答末尾说明。请继续回答请求。"
  },
  "owner_skills.switched_on": {
   "ko": "내 스킬 '{name}' 사용을 다시 켰어요.",
@@ -14156,10 +14156,10 @@
   "zh": "这是对以前请求的重放检查，只能读取，所以没有执行此操作。"
  },
  "owner_skills.held": {
-  "ko": "이번에 된 방법을 내 스킬 '{name}' 후보로 두었어요. 밤사이 지난 요청에 다시 해 보고 더 나으면 저장해요.",
-  "en": "I kept the way that worked this time as a candidate for your skill '{name}'. Overnight I'll try it on your earlier requests and save it if it does better.",
-  "ja": "今回うまくいった方法をあなたのスキル「{name}」の候補にしました。夜の間に過去の依頼で試し、より良ければ保存します。",
-  "zh": "已把这次成功的方法作为你的技能“{name}”的候选。夜间会在你以前的请求上再试一次，效果更好就保存。"
+  "ko": "이번에 익힌 방법을 내 스킬 '{name}' 후보로 두었어요. 밤사이 지난 요청에 다시 해 보고 더 나으면 저장해요.",
+  "en": "I kept the method I learned this time as a candidate for your skill '{name}'. Overnight I'll try it on your earlier requests and save it if it does better.",
+  "ja": "今回身につけた方法をあなたのスキル「{name}」の候補にしました。夜の間に過去の依頼で試し、より良ければ保存します。",
+  "zh": "已把这次学到的方法作为你的技能“{name}”的候选。夜间会在你以前的请求上再试一次，效果更好就保存。"
  },
  "information_use.replayed": {
   "ko": "- 다시 해 보기: 이 요청을 {count}번 다시 보냄 ({recipients})",

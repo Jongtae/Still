@@ -29,7 +29,8 @@ secret set can name it (set names never hold ``:``), so no ``code_run`` imports 
 
 #1600: the reserved prefix ``SKILL_PREFIX`` holds the versions of the owner's own skills
 (``owner_skills``): proposed by a Work (``propose(..., owner_skill=True)``) and saved by the
-same ``settle``, so a skill becomes current only when the Work that wrote it reached its outcome.
+same ``settle`` when that Work ends with an answer, whatever its goal judgment (#2183): a method can be learned
+well by a Work that did not meet its request.
 
 #1616: the reserved prefix ``COMMITMENT_PREFIX`` holds the brief versions of a standing commitment
 (``commitment_briefs``): one version per revision of the preparation rows that carry it, saved through
@@ -239,35 +240,33 @@ class ProcedureLibrary:
             db.execute('UPDATE procedure_versions SET stats_json=? WHERE id=?', (json.dumps(stats, sort_keys=True), row_id))
 
     def settle(self, work_id, reached, *, hold_skills=False):
-        """Commit ``work_id``'s candidates when the Work reached its outcome; returns the newly saved versions.
+        """Commit the candidates of ``work_id``, which ended with an answer; returns the newly saved versions.
 
-        A Work that did not reach its outcome commits nothing; its candidates stay usable by a
+        #2183: its owner skills are committed whether or not it ``reached`` its outcome.  Its function
+        libraries are committed only when it did; otherwise they stay usable by a
         continuation of the same Work (an approval, a sign-in, a run of a preparation it set up)
         and are dropped after ``CANDIDATE_SECONDS``.  A preparation run that reached its outcome
         also commits the candidates of the Work that set it up, for the sets it has none of its
-        own (#764), owner skills included (#2072).  A candidate identical to the current version only adds its counts.
+        own (#764).  A candidate identical to the current version only adds its counts.
         ``hold_skills`` (#1601, owner replay on): this Work's owner skill candidates stay candidates
         for the night's replay check, which later saves one with ``settle_candidate``.
         """
-        if not reached:
-            return []
         now = self.clock()
         saved = []
         with self.store.db() as db:
             db.execute('BEGIN IMMEDIATE')
             self.store.require_read_checkpoint_writer(db)
             candidates = [self._row(row) for row in db.execute(
-                "SELECT * FROM procedure_versions WHERE state=? AND work_id=? ORDER BY created", (CANDIDATE, work_id))]
-            origin = continued_work(db, work_id)
+                "SELECT * FROM procedure_versions WHERE state=? AND work_id=? ORDER BY created", (CANDIDATE, work_id))
+                if reached or row['slot'].startswith(SKILL_PREFIX)]
+            origin = continued_work(db, work_id) if reached else None
             if origin:
                 # ``propose`` keeps one candidate per Work and set; this run's own one wins.
                 own = {row['slot'] for row in candidates}
                 for slot in [row['slot'] for row in db.execute("SELECT DISTINCT slot FROM procedure_versions "
                                                                "WHERE state=? AND work_id=?", (CANDIDATE, origin))]:
-                    # #2072: an owner skill too.  A Work that sets up a line (an ongoing request) is rarely judged
-                    # reached, while the line's runs carry the method it adopted; a run that reached its outcome
-                    # saves the method it continued.  Owner replay (#1601) still holds it for the night's check.
-                    inherited = None if slot in own else self._inherited(db, slot, work_id, self.current(slot, db))
+                    # An owner skill is saved by its own Work's end (#2183), never by a run that continues it.
+                    inherited = None if slot in own or slot.startswith(SKILL_PREFIX) else self._inherited(db, slot, work_id, self.current(slot, db))
                     if inherited:
                         candidates.append(inherited)
             for candidate in candidates:

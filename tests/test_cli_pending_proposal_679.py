@@ -172,10 +172,18 @@ class ProposalRoutes(_Case):
                     self.service.preparations.cancel(row['id'])
                 with self.store.db() as db:
                     db.execute('DELETE FROM preparations')
-                # No procedure is published from a Work that only proposed (#1486: only a reached Work).
-                with mock.patch('personal_agent.procedures.ProcedureLibrary.settle', return_value=[]) as settle:
+                # No function library is published from a Work that only proposed (#1486: only a reached Work).
+                from personal_agent.procedures import ProcedureLibrary
+                library, settle = ProcedureLibrary(self.store), ProcedureLibrary.settle
+
+                def with_candidate(this, work_id, reached, **kwargs):
+                    library.propose(work_id, 'set-a', 'def f():\n    return 1\n', [])
+                    return settle(this, work_id, reached, **kwargs)
+                with mock.patch.object(ProcedureLibrary, 'settle', with_candidate):
                     work = getattr(self, route)()
-                settle.assert_not_called()
+                with self.store.db() as db:
+                    self.assertEqual([tuple(row) for row in db.execute(
+                        "SELECT state FROM procedure_versions WHERE work_id=? AND slot='set-a'", (work,))], [('candidate',)])
                 row, preparation = self.assert_awaiting(work)
                 statuses[route] = row['status']
                 self.accept(work, preparation)
