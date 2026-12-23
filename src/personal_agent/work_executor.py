@@ -2144,6 +2144,8 @@ class WorkExecutor:
         effect=service.work_effect_state(job['id'],run.claimed_at)
         steps=run.outcome
         shortfall,shortfall_report='partial',None
+        # #2189: the last attempt's CLI also acted where Still could not observe it.
+        unobserved=bool(getattr(run.orchestration,'unobserved',False))
         login_pending=(service._browser_login(job['id']) or {}).get('state')=='requested' or run.waits_for_sign_in
         # #710 review P1 (#767: either route): an attempt the one outcome judgment found short and
         # that was not re-delegated (limit, budget, no new plan) is never stored as succeeded.
@@ -2154,7 +2156,7 @@ class WorkExecutor:
                                                      run.orchestration.terminal_code)
         run.goal_outcome,run.effect_state=goal,effect
         run.outcome=ws.derive_status(goal,effect,steps,shortfall=shortfall,
-                                     owner_gate=run.context_approval_needed[0],login_pending=login_pending)
+                                     owner_gate=run.context_approval_needed[0] or unobserved,login_pending=login_pending)
         if run.outcome in ('partial','failed') and service.effect_progress_note(job):
             pending = service.effect_pending_notice(job,reported=bool((run.worker_answer or '').strip()))
             if pending:
@@ -2174,6 +2176,9 @@ class WorkExecutor:
         if run.subscription.get('id') and run.outcome in ('partial','failed') and run.agency_report is None and run.orchestration is not None \
                 and run.orchestration.terminal in (NOT_REACHED,UNJUDGED,NOT_JUDGED):
             run.agency_report=shortfall_report
+        if unobserved and ws.goal_reached(goal) and run.outcome=='partial' and run.agency_report is None:
+            from .agent_runtime import CLI_ACTIONS_UNOBSERVED, agency_report
+            run.agency_report=agency_report(run.prompt,[],[],[CLI_ACTIONS_UNOBSERVED],None)
         # #631: a judged CLI stop can leave the Work partial on either verdict.
         if run.subscription.get('id') and run.outcome in ('partial','failed') and run.agency_report is None and run.orchestration is not None \
                 and run.orchestration.terminal in (REACHED,OWNER_NEEDED) and isinstance(run.orchestration.terminal_note,str):

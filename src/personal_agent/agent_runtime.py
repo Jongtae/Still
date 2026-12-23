@@ -5072,6 +5072,8 @@ GOAL_NOT_CLAIMED=msg('agent_runtime.goal_not_claimed')
 #: #173 slice C: truth floors, said only when the outcome judgment gave no gap of its own.
 GOAL_NOT_SHOWN=msg('agent_runtime.goal_not_shown')
 GOAL_UNJUDGED=msg('agent_runtime.goal_unjudged')
+#: #2189: the request was judged served, but the CLI also used tools of its own.
+CLI_ACTIONS_UNOBSERVED=msg('agent_runtime.cli_actions_unobserved')
 #: Completion judgments per run: one, plus one after a "not shown" answer.
 GOAL_JUDGMENTS=2
 #: Bounds of the facts one completion judgment is asked over besides the
