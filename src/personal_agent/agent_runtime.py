@@ -787,8 +787,8 @@ ENTRUSTED_LINE_ARGUMENTS={
            'or revise or stop its line as the owner steered it. If more than one active line could be meant, use list '
            'and read, then ask which title and include a recognizable detail for each. Wait for the answer and omit IDs. '
            'draft_terms saves the owner\'s terms for the line. A change the owner\'s own message orders to running terms, '
-           'loss limit apart, applies at once (terms_state running): do not ask to confirm it. Any other draft (first '
-           'terms, your or a run\'s proposal) applies only once the owner confirms it, recorded with confirm_terms. '
+           'loss limit apart, applies at once (terms_state running): do not ask to confirm it. Any other draft '
+           'applies only once the owner confirms it (confirm_terms). '
            'continue_terms records the owner keeping running terms at a review. Terms grant nothing. '
            'continue_past_cap: only when the owner\'s own message asks to continue past a reached loss limit of an '
            'account (line optional); Still judges those words and it covers today only.'),
