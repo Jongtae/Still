@@ -55,3 +55,27 @@ def test_a_path_built_from_home_at_import_is_already_the_run_folder():
         sys.path.insert(0, evals)
     from agentos_eval.paths import LIVE_DATA
     assert LIVE_DATA == Path.home() / '.local' / 'share' / 'agentos'
+
+
+def test_only_the_keychain_tool_gets_the_real_home_and_only_for_the_real_browser_opt_in(monkeypatch):
+    """The real-Keychain tests need ``security`` to find the login keychain; nothing else sees the real home."""
+    import sys
+    guard = next(module for module in list(sys.modules.values()) if getattr(module, 'REAL_KEYCHAIN_OPT_IN', None))
+    with tempfile.TemporaryDirectory() as folder:
+        tool = Path(folder) / 'security'
+        tool.write_text('#!/bin/sh\nprintf %s "$HOME"\n')
+        tool.chmod(0o755)
+        other = fake_cli(folder, 'other')
+        other.write_text('#!/bin/sh\nprintf %s "$HOME"\n')
+        monkeypatch.setattr(guard, 'KEYCHAIN_TOOL', str(tool))
+        real = os.environ['STILL_TEST_REAL_HOME']
+
+        def home_seen(program):
+            return subprocess.run([str(program)], capture_output=True, text=True).stdout
+
+        monkeypatch.delenv(guard.REAL_KEYCHAIN_OPT_IN, raising=False)
+        assert home_seen(tool) == str(Path.home())
+        monkeypatch.setenv(guard.REAL_KEYCHAIN_OPT_IN, '1')
+        assert home_seen(tool) == real
+        assert home_seen(other) == str(Path.home()) != real
+        assert os.environ['HOME'] == str(Path.home())          # the test process itself keeps the run folder
