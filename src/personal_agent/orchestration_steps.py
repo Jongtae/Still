@@ -337,7 +337,7 @@ class OrchestrationSteps:
         reason ``safe_retry`` refuses a Work recorded ``ENGINE_UNMEDIATED``).
         It is a possible effect unless the CLI's own report (``engine_meta``)
         shows it ran no host action (``cli_host_actions``).  An attempt
-        Still ran confined (strict-isolated, the isolated sidecar) or on the
+        Still ran confined (strict-isolated) or on the
         direct route is evaluated from its tool events alone, as before.
         #1282: ``pages`` are the attempt's latest mediated browser pages
         and bounded read results (``Capabilities.take_browser_pages``); their text joins

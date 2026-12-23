@@ -42,10 +42,10 @@ pinned to the checked address: MCP setup (the CLI resolves it, as
 from __future__ import annotations
 
 import ipaddress
+import re
 import time
 from urllib.parse import urlsplit
 
-from .limited_egress_proxy import _dns_hostname
 from .messages import msg
 
 CONFIG_KEY = 'intranet_destinations'
@@ -68,6 +68,38 @@ _SPECIAL_PURPOSE = tuple(ipaddress.ip_network(value) for value in SPECIAL_PURPOS
 #: Names that never denote a company host, whatever the owner types.
 NEVER_NAMES = frozenset({'localhost', 'metadata', 'metadata.google.internal', 'instance-data',
                          'instance-data.ec2.internal'})
+
+
+_DNS_LABEL = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\Z")
+
+
+def _dns_hostname(value: str) -> str:
+    """Return a canonical DNS hostname or raise ``ValueError``.
+
+    Only ASCII DNS names are accepted.  This keeps matching deterministic;
+    callers that need an international name can configure its IDNA form.
+    """
+
+    if not isinstance(value, str):
+        raise ValueError("hostname must be a string")
+    hostname = value.strip().lower()
+    if hostname.endswith("."):
+        hostname = hostname[:-1]
+    if not hostname or len(hostname) > 253 or ":" in hostname:
+        raise ValueError("invalid DNS hostname")
+    try:
+        ipaddress.ip_address(hostname)
+    except ValueError:
+        pass
+    else:
+        raise ValueError("IP literals are not allowed")
+    try:
+        hostname.encode("ascii")
+    except UnicodeEncodeError as exc:
+        raise ValueError("hostname must use ASCII or IDNA form") from exc
+    if any(not _DNS_LABEL.fullmatch(label) for label in hostname.split(".")):
+        raise ValueError("invalid DNS hostname")
+    return hostname
 
 
 def parse(text):

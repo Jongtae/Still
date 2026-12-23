@@ -11,7 +11,7 @@ SPEC.loader.exec_module(DOCTOR)
 
 # -- installation / route diagnostics (AX-11, #603) ---------------------------
 # Model-free: the only processes started are the inspected build's own
-# one-shot stdio bridges against a disposable data folder.
+# one-shot stdio bridge against a disposable data folder.
 
 import json
 import shutil
@@ -50,7 +50,6 @@ def test_matching_installation_is_current_and_reports_every_route(tmp_path):
     routes = report["routes"]
     assert routes["exposure_of"] == "installed"
     assert "weather" in routes["direct-api-declared"]
-    assert routes["isolated-cli-mcp"] == ["list_notes"]
     assert "running-process" in report["unknown"]
     assert report["state"] == "unknown", "no listener observed stays unknown, not current"
 
@@ -89,10 +88,9 @@ def test_declared_profile_limits_are_reported_as_limits_not_missing_bindings(tmp
     assert "bounded-cli-mcp" not in routes["declared_limits"]
     assert routes["trust"]["bounded-cli-mcp"]["trust"] == "trusted-local"
     assert "outside Still provenance" in routes["trust"]["bounded-cli-mcp"]["limitation"]
-    assert set(routes["declared_limits"]["isolated-cli-mcp"]) == {"weather", "web_search", "public_page_read"}
     assert not [item for item in report["findings"]
                 if isinstance(item, dict) and "missing-public-read-binding" in item]
-    assert routes["mcp_wire_problems"] == {"bounded-cli-mcp": [], "isolated-cli-mcp": []}
+    assert routes["mcp_wire_problems"] == {"bounded-cli-mcp": []}
 
 
 def test_wire_check_rejects_python_style_schema_and_accepts_mcp_form():

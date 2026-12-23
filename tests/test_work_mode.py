@@ -274,11 +274,11 @@ class Search(WorkModeCase):
 
     def test_the_cli_own_web_search_stays_off(self):
         service = AgentService(self.store, ModelAdapter(lambda *a, **k: {}))
-        enabled, _reason = service.cli_native_search('codex', BOUNDED_PROFILE, False)
+        enabled, _reason = service.cli_native_search('codex', BOUNDED_PROFILE)
         self.on()
-        self.assertEqual(service.cli_native_search('codex', BOUNDED_PROFILE, False), (False, 'work_mode'))
+        self.assertEqual(service.cli_native_search('codex', BOUNDED_PROFILE), (False, 'work_mode'))
         self.off()
-        self.assertEqual(service.cli_native_search('codex', BOUNDED_PROFILE, False)[0], enabled)
+        self.assertEqual(service.cli_native_search('codex', BOUNDED_PROFILE)[0], enabled)
 
 
 class SessionKeepAlive(WorkModeCase):

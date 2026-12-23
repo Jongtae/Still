@@ -180,7 +180,6 @@ const controls=(field,name)=>field.querySelectorAll('input, select').filter(c=>c
  controls(ctx.aiModelNode,'main-ai-model-mode').find(r=>r.value==='pinned').onchange();
  select=controls(ctx.aiModelNode,'main-ai-model')[0];select.value='fixture-other';select.onchange();assert.equal(controls(ctx.aiModelNode,'main-ai-effort').length,0);assert.equal(ctx.aiModelDraft[route.id].effort,'');
  await ctx.applyAiChoice(new E('button'));assert.equal(calls.at(-1).body.model,'fixture-other');assert.equal(calls.at(-1).body.model_mode,'pinned');
- const isolated=ctx.chooserModel({...route,model_selectable:false});assert.equal(isolated.querySelectorAll('input, select').length,0);
  console.log('Main AI chooser behavior passed');
 })().catch(error=>{console.error(error);process.exitCode=1;});
 """

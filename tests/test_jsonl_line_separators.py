@@ -15,7 +15,6 @@ from personal_agent import bounded_execution as be
 from personal_agent.bounded_execution import (AgentOSMcpTools, BoundedExecutionAdapter, ExecutionError, cli_metadata,
                                               failure_details, jsonl_lines)
 from personal_agent.decision_adapters import SubscriptionCliDecisionEngine
-from personal_agent.isolated_engine_sidecar import IsolatedEngineSidecar
 
 from test_bounded_execution import _Capabilities
 
@@ -117,9 +116,6 @@ class OtherReaders(unittest.TestCase):
             stream = '\n'.join([raw_json({'type': 'item.completed', 'item': {'type': 'agent_message', 'text': answer}}),
                                 raw_json({'type': 'turn.completed'})])
             self.assertEqual(engine._structured(stream), {'choice': 'retry', 'reason': '앞 요청 다시'})
-
-    def test_isolated_sidecar_result(self):
-        self.assertEqual(IsolatedEngineSidecar._result(codex_stream('x y')), '내일 일정은 없습니다.')
 
 
 if __name__ == '__main__':

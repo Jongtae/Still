@@ -105,7 +105,7 @@
     },
     {
       "id": "tool-descriptions",
-      "match": {"kinds": ["tool-description"], "prompt_fragments": ["tool_descriptions", "tool_schema"], "paths": ["src/personal_agent/mcp_bridge.py", "src/personal_agent/local_tools.py", "src/personal_agent/isolated_engine_mcp_bridge.py"]},
+      "match": {"kinds": ["tool-description"], "prompt_fragments": ["tool_descriptions", "tool_schema"], "paths": ["src/personal_agent/mcp_bridge.py", "src/personal_agent/local_tools.py"]},
       "select": [{"set": "scenarios"}, {"set": "judgments", "roles": ["connector_effect", "orchestration_plan", "orchestration_escalation"]}],
       "reason": "Offered tool descriptions affect effect classification, tool choice and synthetic end-to-end outcomes."
     },

@@ -187,7 +187,6 @@ for(const [execution,label,kind] of [
  assert.equal(row.state,label);assert.equal(row.kind,kind);
  assert.equal(row.state,ctx.executionAccessView(value).label,'파일 · 권한 shows the same reading as the AI pane');
  assert.equal(row.description,ctx.executionAccessView(value).description);}
-assert.equal(shown(settings('codex','subscription',{trust:'isolated-restricted'})).state,'폴더 읽기 없음');
 const api=shown(settings('anthropic','api',{trust:'trusted-local',selectable:['trusted-local','strict-isolated']}));
 assert.equal(api.state,'연결한 폴더만','an API route has no file system of its own; a stored CLI profile does not apply to it');
 assert.equal(shown(settings('','',{})).state,'AI 선택 전');

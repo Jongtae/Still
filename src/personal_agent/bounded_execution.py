@@ -573,11 +573,10 @@ _STRICT_FILES = 'owner-files-not-offered-on-strict-isolated-profile'
 _CALENDAR = 'calendar-connector-not-bound-to-cli-route'
 _MEMORY = 'owner-memory-not-bound-to-cli-route'
 _SPECIALISTS = 'specialists-require-direct-api-model'
-_ISOLATED = 'isolation-restricted-profile'
 #: #656/#701: the owner-logged-in browser profile is served on the host's
 #: direct route and, through the Still service (``cli_browser_relay``), on
 #: the trusted-local CLI route.  A CLI worker never holds a handle to that
-#: session; the strict-isolated and isolated profiles never offer it.
+#: session; the strict-isolated profile never offers it.
 _BROWSER = 'browser-profile-served-on-trusted-local-route-only'
 _BROWSER_ACTIONS = ('browser_open', 'browser_read', 'browser_find', 'browser_click', 'browser_type',
                     # #953: the model asks for the owner's sign-in directly.
@@ -605,7 +604,7 @@ _SETTINGS = 'owner-settings-served-on-trusted-local-route-only'
 #: #826: the Work records are held by the service, reached only through its relay.
 _INFORMATION_USE = 'work-information-use-served-on-trusted-local-route-only'
 _A2A = 'peer-conversation-requires-contained-api-worker'
-#: #961: skills are read from the owner store; the isolated profiles never read it (#960 section 3).
+#: #961: skills are read from the owner store; the strict profile never reads it (#960 section 3).
 _SKILLS = 'skills-served-on-trusted-local-route-only'
 _SKILL_ACTIONS = ('skill_load', 'skill_resource', 'method_gap', 'skill_save')
 
@@ -701,22 +700,6 @@ CLI_PROFILES = {
         'runtimes': {'codex': {'reference_version': '0.153.4', 'live_tested_version': None},
                      'claude-code': {'reference_version': '2.1.280', 'live_tested_version': None}},
     },
-    'isolated-agentos-mcp': {
-        # Deliberately restricted isolation profile (not a full-profile pass):
-        # the sidecar reaches Still only through a single-use, task-bound
-        # bearer capability that serves exactly this read.
-        'mode': 'isolated-agentos-mcp',
-        'trust': 'isolated-restricted',
-        'limitation': 'only the argumentless list_notes read is offered',
-        'actions': ('list_notes',),
-        'unavailable': {action: _ISOLATED for action in (
-            'save_note', 'weather', 'web_search', 'public_page_read', 'public_download',
-            'find_files', 'read_file', 'list_roots', 'save_result', 'calendar_query', 'save_memory', 'list_memory', 'search_memory', 'search_conversation', 'forget_record',
-            'list_agents', 'delegate_agent', 'propose_current_state', 'schedule_preparation', 'update_check_state', 'entrusted_line', 'ask_location',
-            'tell_owner', 'settings_read', 'settings_change', 'capability_search', 'information_use', 'a2a_message', 'drive_search', 'drive_read', 'mail_search', 'mail_read', 'browser_history_search', 'api_request', 'code_run',
-            *_BROWSER_ACTIONS, *_SKILL_ACTIONS)},
-                'runtimes': {'codex': {'pinned_version': '0.153.4', 'live_tested_version': None}},
-    },
     'strict-isolated': {
         # #616: the same host CLI and stdio bridge as trusted-local, launched
         # so that the CLI's own tools cannot read the owner store or home.
@@ -761,7 +744,7 @@ CLI_PROFILES = {
         },
     },
 }
-BOUNDED_PROFILE, ISOLATED_PROFILE, STRICT_PROFILE = 'trusted-local', 'isolated-agentos-mcp', 'strict-isolated'
+BOUNDED_PROFILE, STRICT_PROFILE = 'trusted-local', 'strict-isolated'
 #: #961: Codex's own skill instructions stay out of a trusted-local Work turn; the
 #: same official override the decision route and the strict profile already pass (#580).
 CODEX_NO_HOST_SKILLS = 'skills.include_instructions=false'
@@ -973,21 +956,17 @@ def connection_slot_names(capabilities):
         return ()
 
 
-def mcp_tool(definition, mode=None, profile=None):
+def mcp_tool(definition, mode=None):
     """Project one native function definition onto the MCP ``Tool`` wire shape.
 
     Field names are the MCP wire aliases (``inputSchema``), checked against the
     adopted ``mcp_types.Tool`` in tests/test_mcp_bridge_protocol.py.  The
     manifest ``mode`` becomes the ``readOnlyHint`` annotation; it is a hint to
-    the client and authorizes nothing.  #718: the isolated profile's proxy
-    forwards only argument-less calls, so its tools do not offer ``status``.
+    the client and authorizes nothing.
     """
     function = definition['function']
     tool = {'name': function['name'], 'description': function['description'],
             'inputSchema': json.loads(json.dumps(function['parameters']))}
-    if profile == ISOLATED_PROFILE:
-        from .agent_runtime import STATUS_ARGUMENT
-        tool['inputSchema'].get('properties', {}).pop(STATUS_ARGUMENT, None)
     if mode in ('read_only', 'bounded_write'):
         tool['annotations'] = {'readOnlyHint': mode == 'read_only'}
     return tool
@@ -995,14 +974,11 @@ def mcp_tool(definition, mode=None, profile=None):
 
 def profile_mcp_tools(profile):
     """The MCP tool list of a profile from the built-in manifest alone.
-
-    For the isolated bridge, which runs without an owner store: it is the same
-    projection ``AgentOSMcpTools.definitions`` makes from a live Capabilities.
     """
     from .agent_runtime import action_definitions
     from .manifests import runtime_packages
     tools = {tool['id']: tool for package in runtime_packages([]) for tool in package['tools']}
-    return [mcp_tool(definition, tools[definition['function']['name']]['mode'], profile)
+    return [mcp_tool(definition, tools[definition['function']['name']]['mode'])
             for definition in action_definitions(tools, profile_actions(profile))]
 
 
@@ -2858,7 +2834,7 @@ class AgentOSMcpTools:
         note = self._search_note()
         listed = []
         for name, definition in sorted(self._offered().items()):
-            tool = mcp_tool(definition, (tools.get(name) or {}).get('mode'), self.PROFILE)
+            tool = mcp_tool(definition, (tools.get(name) or {}).get('mode'))
             if note and (tools.get(name) or {}).get('host_action') in SEARCH_BACKED_ACTIONS:
                 tool['description'] += note
             listed.append(tool)
@@ -2916,11 +2892,6 @@ class AgentOSMcpTools:
                for field in parameters['required']):
             raise ExecutionError('MCP 도구의 필수 문자열 인수가 비어 있습니다.')
         return arguments, definition
-
-
-class ReadOnlyAgentOSMcpTools(AgentOSMcpTools):
-    """Isolated-engine facade: the deliberately restricted isolation profile."""
-    PROFILE = ISOLATED_PROFILE
 
 
 class StrictIsolatedAgentOSMcpTools(AgentOSMcpTools):

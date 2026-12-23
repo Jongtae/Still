@@ -26,8 +26,8 @@
 | ID | 구현 상태와 선행조건 | Verification과 완료 evidence |
 | --- | --- | --- |
 | HUB-01 | Codex/Claude subscription adapter; 남은 predecessor 없음 | `test_subscription_engines.py`; official login이 아닌 fixture evidence |
-| HUB-02 | Paired Telegram request/progress/result/recovery; STAB-01 complete | `test_telegram*.py`, `test_isolated_engine_integration.py`; token/pairing claim 없음 |
-| HUB-03 | Isolated owner runtime, bounded tool, queue, approval, evidence/recovery; OP-02 complete | `test_agent_runtime.py`, `test_operating_recovery.py`, `test_isolated_engine_integration.py` |
+| HUB-02 | Paired Telegram request/progress/result/recovery; STAB-01 complete | `test_telegram*.py`, `test_isolated_engine_integration.py`; token/pairing claim 없음 (historical; the isolated route was removed in #2141) |
+| HUB-03 | Isolated owner runtime, bounded tool, queue, approval, evidence/recovery; OP-02 complete | `test_agent_runtime.py`, `test_operating_recovery.py`, `test_isolated_engine_integration.py` (historical; the isolated route was removed in #2141) |
 | HUB-04 | Sensitive filtering/policy sharing이 있는 opt-in clipboard/URL context | `test_context_inbox.py`; external sharing claim 없음 |
 | HUB-05 | Curated personal-records, research/briefing, project-review assistant policy | `test_mp1_release.py`; current TOP-02/TOP-03 regression은 #277에서 완료 |
 | HUB-06 | Web research, connected-document read, note, reviewed delegation tool boundary | `test_agent_runtime.py`, `test_documents.py`, `test_mp1_release.py` |
