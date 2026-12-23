@@ -513,9 +513,18 @@ class OwnerActs:
         service = self.service
         if not self._conversation(job):
             return ''
-        undone = stale = False
+        undone = False
         with service.lock:
-            for found in reversed(ref['ranges']):
+            # #2182: terms and the rules changed with them go back together, whatever moved the brief on in between.
+            terms_service, terms_undone, left = service.preparations_service.terms_service, False, list(ref['ranges'])
+            for found in ref['terms']:
+                line = found.partition(':')[0] + ':'
+                own = [told for told in left if told.startswith(line)]
+                if terms_service.undo_applied(found, job, [el.rule_notice_range(told[len(line):]) for told in own]):
+                    terms_undone = True
+                    undone = undone or bool(own)
+                    left = [told for told in left if told not in own]
+            for found in reversed(left):
                 line_id, _sep, versions = found.partition(':')
                 first, last = el.rule_notice_range(versions)
                 try:
@@ -523,12 +532,10 @@ class OwnerActs:
                     undone = True
                     LOG.info('line rule undone by owner answer id=%s version=%s', line_id, versions)
                 except el.LineRefusal:
-                    stale = True
-            terms_undone = [service.preparations_service.terms_service.undo_applied(found, job) for found in ref['terms']]
+                    LOG.info('line rule undo stale id=%s version=%s', line_id, versions)
         language = owner_language(service.store, ref['work_id'])
-        if any(terms_undone):
-            return '\n'.join([msg('lines.terms_undone', language)] + [msg('lines.undone', language)] * undone)
-        return msg('lines.undone' if undone else 'lines.undo_stale', owner_language(service.store, ref['work_id']))
+        told = [msg('lines.terms_undone', language)] * terms_undone + [msg('lines.undone', language)] * undone
+        return '\n'.join(told) or msg('lines.undo_stale', language)
 
     def _settle_terms(self, ref, approve, job, by):
         """Confirm the exact versions the reply showed, or leave them unconfirmed (#1913); what the owner is told."""

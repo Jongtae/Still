@@ -753,6 +753,28 @@ class OrderedChangeTests(_TermsCase):
         self.assertEqual([rule['text'] for rule in self.service.lines.current(self.line)['rules']], before)
         self.assertEqual(self.running()['target'], TERMS['target'])
 
+    def test_undo_takes_back_the_rules_too_when_a_later_call_moved_the_brief_on(self):
+        before = ['예전 방식으로 한다', '두 번째 규칙']
+        for rule in before:
+            self.line_call('방식을 정하자', action='revise', line=self.line, rule=rule, rule_scope='standing',
+                           expected_version=str(self.service.lines.current(self.line)['version']))
+        brief = self.service.lines.current(self.line)
+        self.script = [
+            {'content': None, 'tool_calls': [call('a', 'entrusted_line', action='draft_terms', line=self.line, terms_version='1',
+                                                  drop_rule='1', method_rule='새 방식으로 한다', summary='하나',
+                                                  expected_version=str(brief['version']))]},
+            {'content': None, 'tool_calls': [call('b', 'entrusted_line', action='draft_terms', line=self.line, terms_version='2',
+                                                  review_every_days='7', summary='둘')]},
+            {'content': '바꿨어요.'}]
+        self.receive('새 방식으로 하고 점검은 일주일마다')
+        self.assertEqual((self.running()['version'], self.running()['review_every_days']), (3, 7))
+        self.verdict = 'decline'
+        self.react(self.told_in(3), '👎')
+        after = self.service.lines.current(self.line)
+        # The same rules in the same order, with the owner turn each came from.
+        self.assertEqual((after['rules'], after['account_every_days']), (brief['rules'], 3))
+        self.assertEqual(self.running()['review_every_days'], 3)
+
     def test_a_change_too_long_for_the_reply_is_told_by_a_notice_whose_button_undoes_it(self):
         with patch('personal_agent.line_terms_service.TELEGRAM_RESULT_PREVIEW_CHARS', 700):
             self.order(constraints='조건 ' * 300)

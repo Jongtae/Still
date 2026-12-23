@@ -310,16 +310,26 @@ class TermsService:
         return [(detail[APPLIED_OFFER], text) for detail in told if APPLIED_OFFER in detail
                 for text in (self.applied_text(detail, db),) if text is not None]
 
-    def undo_applied(self, found, job):
+    def undo_applied(self, found, job, rule_ranges=()):
         """Put back the terms that ran before an ordered change, while it still runs; whether it did (#2182).
 
         The caller is the owner-interaction path.  They come back as a new confirmed version, so history stays.
+        The method rules that order changed go back in the same transaction: those its terms replaced, and the
+        ``rule_ranges`` of this line told with it.  They are matched by their text, not by the brief's version, which
+        a new review cadence in the same Work moves on.
         """
+        changes = self.order_rule_changes(found, rule_ranges)
+
         def save(db):
             still = self.applied(found, db)
             if still is None:
                 raise lt.TermsRefusal('terms_stale')
-            _brief, before, running = still
+            brief, before, running = still
+            rules = self.rules_before(brief['rules'], changes)
+            if rules != brief['rules']:
+                self.service.lines.write(running['line_id'], job.get('id'), None, 'undo',
+                                         lambda current: {**current, 'rules': rules}, db=db)
+                checks.clear_line_plans(self.service.store, db, running['line_id'])
             return self.terms.draft(running['line_id'], job.get('id'), running['version'],
                                     {key: before[key] for key in lt.FIELDS}, db)
         try:
@@ -327,6 +337,34 @@ class TermsService:
         except (lt.TermsRefusal, el.LineRefusal):
             return False
         return True
+
+    def order_rule_changes(self, found, rule_ranges):
+        """The method rules one ordered change replaced, oldest first: ``[(rule before, rule after)]``, None for none."""
+        line_id, _sep, versions = str(found or '').partition(':')
+        told, changes = el.rule_notice_range(versions), []
+        with self.service.store.db() as db:
+            for version in range(told[0] + 1, told[1] + 1) if told else ():
+                change = (self.terms.version(line_id, version, db) or {}).get('rule_change')
+                earlier = self.service.lines.version(line_id, change['line_version'], db=db) if change else None
+                # The rule as it was, with the owner's words it came from.
+                changes += [(rule, {'text': change['after']}) for rule in (earlier or {}).get('rules', ())
+                            if rule['text'] == change['before']]
+        for first, last in rule_ranges:
+            changes += self.ps.rule_changes(line_id, first, last)
+        return changes
+
+    @staticmethod
+    def rules_before(rules, changes):
+        """``rules`` with each of ``changes`` taken back, newest first, where what it wrote still stands."""
+        rules = list(rules)
+        for before, after in reversed(changes):
+            at = next((index for index, rule in enumerate(rules) if after and rule['text'] == after['text']), None)
+            if after and at is None:
+                continue
+            put = [before] if before and all(rule['text'] != before['text'] for rule in rules) else []
+            at = len(rules) if at is None else at
+            rules[at:at + bool(after)] = put
+        return rules
 
     def queue_confirmation(self, job, brief, terms):
         """Offer exactly this version; '' when the reply or a surface carries it, else its text to say.
