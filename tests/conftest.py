@@ -27,6 +27,9 @@ ENGINE_COMMANDS = ('codex', 'claude', 'grok')
 REAL_CLI_OPT_IN = 'AGENTOS_CLI_QUALIFICATION'
 #: The real engine CLIs found when the run started; the guard below hides and refuses these paths.
 INSTALLED_ENGINES = set()
+#: The macOS keychain tool, which finds the login keychain through HOME, and the opt-in of the tests that use the
+#: real keychain (``test_browser_webkit`` ``KeychainIntegrationTests`` and the encrypted session jar).
+KEYCHAIN_TOOL, REAL_KEYCHAIN_OPT_IN = '/usr/bin/security', 'AGENTOS_REAL_BROWSER_TESTS'
 #: The run's home folder and the real home, handed from the controller to xdist workers.
 SHARED_HOME, REAL_HOME = 'STILL_TEST_HOME', 'STILL_TEST_REAL_HOME'
 
@@ -97,6 +100,10 @@ def pytest_configure(config):
     def execute_child(popen, args, executable, *rest, **kwargs):
         program = executable or (args if isinstance(args, (str, bytes)) else args[0])
         program = os.fsdecode(program)
+        if program == KEYCHAIN_TOOL and os.environ.get(REAL_KEYCHAIN_OPT_IN) == '1' and len(rest) > 4:
+            # The opt-in real-Keychain tests: ``security`` finds the login keychain through HOME, so this
+            # one process gets the real home; Still's own data folder stays out of reach.
+            rest = (*rest[:4], {**(rest[4] if rest[4] is not None else os.environ), 'HOME': real_home}, *rest[5:])
         if os.path.basename(program) in ENGINE_COMMANDS:
             env = rest[4] if len(rest) > 4 else kwargs.get('env')
             path = (env or os.environ).get('PATH') if os.sep not in program else None
