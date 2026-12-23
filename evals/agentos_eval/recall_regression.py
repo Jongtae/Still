@@ -490,8 +490,6 @@ class Executor:
                 stack.enter_context(mock.patch('personal_agent.code_run.CodeRunner.available',return_value=False))
                 stack.enter_context(mock.patch.object(WorkExecutor,'_commit_profile_shown',commit))
                 stack.enter_context(mock.patch.object(BoundedExecutionAdapter,'execute',forbidden_worker))
-                if service.isolated_engine_adapter is not None:
-                    stack.enter_context(mock.patch.object(service.isolated_engine_adapter,'execute',forbidden_worker))
                 # A transport fixture is the ONLY allowed API worker transport.
                 original_send = ModelAdapter._send
                 def send(adapter,*args,**kwargs):

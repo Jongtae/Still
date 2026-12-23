@@ -9,7 +9,6 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from personal_agent import isolated_engine_mcp_bridge
 from personal_agent.agent_runtime import (SKILL_ACTIONS, BROWSER_ACTIONS, BROWSER_SESSION_NOTE, BROWSER_SIGN_IN_DESCRIPTION, BROWSER_SIGN_IN_NOTE, BROWSER_SIGN_IN_ROUTE_RULE, DEFINITIONS, STATUS_ARGUMENT, STATUS_SCHEMA,
                                           Capabilities,
                                           check_arguments, model_facing_text)
@@ -17,23 +16,19 @@ from personal_agent.bounded_execution import (
     BOUNDED_PROFILE,
     CLI_PROFILES,
     CONTEXT_GATED_ACTIONS,
-    ISOLATED_PROFILE,
     AgentOSMcpTools,
     BoundedExecutionAdapter,
     ExecutionError,
-    ReadOnlyAgentOSMcpTools,
     profile_actions,
     profile_mcp_tools,
     route_unavailable,
 )
-from personal_agent.isolated_mcp_proxy import IsolatedMcpProxy, TaskCapabilityRegistry
 from personal_agent.manifests import HOST_ACTIONS
 from personal_agent.plugins import PluginRegistry
 from personal_agent.quickstart_store import QuickStore
 
 ROOT = Path(__file__).resolve().parents[1]
 NATIVE = {definition['function']['name']: definition['function'] for definition in DEFINITIONS}
-FACADES = {BOUNDED_PROFILE: AgentOSMcpTools, ISOLATED_PROFILE: ReadOnlyAgentOSMcpTools}
 #: #961: a wired skill binding for the "everything wired" surface; ``offered_tools`` only checks it is set.
 WIRED_SKILLS = object()
 
@@ -81,30 +76,23 @@ class OneActionSource(_Store):
         # #1216: with an API slot registered, api_request is listed too.
         from personal_agent.api_requests import save_slot
         save_slot(self.store, 'fixture-api', ['api.example.test'], 'fixture-value-0000')
-        for profile, facade in FACADES.items():
-            # #701: with a browser profile registered, trusted-local lists its browser tools too.
-            # #774: with the service's preparation scheduler wired, schedule_preparation is listed too,
-            # and with its location request wired, ask_location; #814: with its settings, the settings tools.
-            listed = facade(self.caps(browser=lambda: None, preparations=lambda *a: None, lines=lambda *a: None,
-                                      check_state_update=lambda *a: None,
-                                      location_request=lambda *a: None, owner_update=lambda *a: None, settings=lambda *a: None,
-                                      information_use=lambda *a: None, history_reader=lambda *_: None, skills=WIRED_SKILLS)).definitions()
-            with self.subTest(profile=profile):
-                self.assertEqual([tool['name'] for tool in listed], sorted(profile_actions(profile)))
-                for tool in listed:
-                    native = NATIVE[tool['name']]
-                    # #718: every tool also takes the optional display status,
-                    # except on the isolated profile (argument-less proxy).
-                    expected = native['parameters']
-                    if profile != ISOLATED_PROFILE:
-                        expected = {**expected, 'properties': {**expected['properties'], STATUS_ARGUMENT: STATUS_SCHEMA}}
-                    self.assertEqual(tool['inputSchema'], expected)
-                    self.assertEqual(tool['description'], native['description'])
-                    self.assertNotIn('input_schema', tool)
-                self.assertEqual(listed, profile_mcp_tools(profile), 'live Capabilities and static projection agree')
-
-    def test_the_isolated_bridge_lists_the_same_projection_as_its_facade(self):
-        self.assertEqual(isolated_engine_mcp_bridge.ISOLATED_TOOLS, ReadOnlyAgentOSMcpTools(self.caps()).definitions())
+        # #701: with a browser profile registered, trusted-local lists its browser tools too.
+        # #774: with the service's preparation scheduler wired, schedule_preparation is listed too,
+        # and with its location request wired, ask_location; #814: with its settings, the settings tools.
+        listed = AgentOSMcpTools(self.caps(browser=lambda: None, preparations=lambda *a: None, lines=lambda *a: None,
+                                  check_state_update=lambda *a: None,
+                                  location_request=lambda *a: None, owner_update=lambda *a: None, settings=lambda *a: None,
+                                  information_use=lambda *a: None, history_reader=lambda *_: None, skills=WIRED_SKILLS)).definitions()
+        self.assertEqual([tool['name'] for tool in listed], sorted(profile_actions(BOUNDED_PROFILE)))
+        for tool in listed:
+            native = NATIVE[tool['name']]
+            # #718: every tool also takes the optional display status.
+            expected = native['parameters']
+            expected = {**expected, 'properties': {**expected['properties'], STATUS_ARGUMENT: STATUS_SCHEMA}}
+            self.assertEqual(tool['inputSchema'], expected)
+            self.assertEqual(tool['description'], native['description'])
+            self.assertNotIn('input_schema', tool)
+        self.assertEqual(listed, profile_mcp_tools(BOUNDED_PROFILE), 'live Capabilities and static projection agree')
 
     def test_read_only_hint_comes_from_the_manifest_mode(self):
         hints = {tool['name']: tool['annotations']['readOnlyHint'] for tool in AgentOSMcpTools(self.caps(history_reader=lambda *_: None)).definitions()}
@@ -128,7 +116,7 @@ class OneActionSource(_Store):
 
     def test_no_route_keeps_its_own_schema_list(self):
         """The removed three-tool fork and the two list_notes copies stay gone."""
-        for module in ('bounded_execution', 'mcp_bridge', 'isolated_engine_mcp_bridge', 'isolated_mcp_proxy'):
+        for module in ('bounded_execution', 'mcp_bridge'):
             source = (ROOT / 'src' / 'personal_agent' / f'{module}.py').read_text()
             with self.subTest(module=module):
                 self.assertNotIn('MCP_TOOLS', source)
@@ -243,19 +231,11 @@ class DeclaredProfileLimits(unittest.TestCase):
                          'Codex exec rules in CODEX_HOME, allow and forbidden, are ignored (--ignore-rules); '
                          'Claude Code 2.1.280 -p denied the tested store and home reads, a Write and WebFetch and could '
                          'read its turn directory (observed); managed settings could allow more (documented only)')
-        self.assertEqual(CLI_PROFILES[ISOLATED_PROFILE]['trust'], 'isolated-restricted')
         for profile in CLI_PROFILES.values():
             self.assertNotIn('gate_qualified', profile, 'no dead qualification flag')
         for profile in CLI_PROFILES.values():
             for runtime in profile['runtimes'].values():
                 self.assertIsNone(runtime['live_tested_version'], 'no live Still-mediated run is claimed')
-
-    def test_the_isolated_profile_stays_restricted_to_the_argumentless_read(self):
-        """The proxy forwards only ``arguments == {}``; a wider profile must revisit it."""
-        self.assertEqual(profile_actions(ISOLATED_PROFILE), ('list_notes',))
-        for tool in profile_mcp_tools(ISOLATED_PROFILE):
-            self.assertEqual(tool['inputSchema']['properties'], {})
-
 
 ARGUMENT_CASES = (
     # (tool, arguments, accepted)
@@ -347,7 +327,6 @@ class EffectiveAvailability(_Store):
                                                                        settings=lambda *a: None,
                                                                        information_use=lambda *a: None, history_reader=lambda *_: None, skills=WIRED_SKILLS)).definitions()],
                          sorted(profile_actions(BOUNDED_PROFILE)))
-        self.assertEqual([t['name'] for t in ReadOnlyAgentOSMcpTools(self.caps()).definitions()], ['list_notes'])
 
     def test_a_profile_never_widens_a_work_that_did_not_allow_the_action(self):
         tools = AgentOSMcpTools(self.caps(allowed={'list_notes'}))
@@ -514,36 +493,6 @@ class PackageAuthorityRechecks(_Store):
         registry.set_enabled('news', False)
         with self.assertRaisesRegex(ValueError, '비활성화'):
             caps.execute('delegate_agent', {'agent_id': 'scout', 'task': 'find news'})
-        self.assertEqual(self.network.plans, [])
-
-
-class IsolatedRejectionsAfterDiscovery(_Store):
-    """Revoked, replayed, expired, wrong-task and out-of-scope isolated calls."""
-
-    CALL = json.dumps({'jsonrpc': '2.0', 'id': 1, 'method': 'tools/call', 'params': {'name': 'list_notes', 'arguments': {}}})
-
-    def setUp(self):
-        super().setUp()
-        self.now = [0.0]
-        self.registry = TaskCapabilityRegistry(clock=lambda: self.now[0])
-        self.proxy = IsolatedMcpProxy(self.registry)
-        self.tools = ReadOnlyAgentOSMcpTools(self.caps(allowed={'list_notes', 'web_search'}))
-
-    def test_allowed_control_then_each_rejection(self):
-        token = self.registry.register('task', self.tools)
-        self.assertIn('result', self.proxy.handle(self.CALL, token=token, task_id='task'))
-        self.assertIn('error', self.proxy.handle(self.CALL, token=token, task_id='task'), 'replayed')
-        revoked = self.registry.register('task', self.tools)
-        self.registry.revoke(revoked)
-        self.assertIn('error', self.proxy.handle(self.CALL, token=revoked, task_id='task'), 'revoked')
-        wrong = self.registry.register('task', self.tools)
-        self.assertIn('error', self.proxy.handle(self.CALL, token=wrong, task_id='another-task'), 'wrong task')
-        stale = self.registry.register('task', self.tools, ttl_seconds=1)
-        self.now[0] = 5
-        self.assertIn('error', self.proxy.handle(self.CALL, token=stale, task_id='task'), 'expired')
-        for name, arguments in (('web_search', {'query': 'q'}), ('weather', {'city': 'x'}), ('list_notes', {'x': '1'})):
-            with self.subTest(tool=name), self.assertRaises(ExecutionError):
-                self.tools.call(name, arguments)
         self.assertEqual(self.network.plans, [])
 
 

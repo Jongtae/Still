@@ -1071,7 +1071,7 @@ class ServiceIntegration(unittest.TestCase):
         self.assertIn('only available in the US', event['trace']['reason'])
         native = service.settings()['search_providers']['native']
         self.assertEqual((native['route'], native['state'], native['reason']), ('claude-code', 'unavailable', 'refused'))
-        self.assertEqual(service.cli_native_search('claude-code', 'trusted-local', False), (False, 'refused'))
+        self.assertEqual(service.cli_native_search('claude-code', 'trusted-local'), (False, 'refused'))
 
     def test_an_explicit_search_on_a_cli_route_without_providers_leaves_the_search_to_the_cli(self):
         engine = _Engine()
@@ -1235,11 +1235,10 @@ class ServiceIntegration(unittest.TestCase):
         native = service.recheck_native_search({})['native']
         self.assertEqual((native['state'], native['recheckable']), ('unknown', False))
 
-    def test_native_cli_search_is_off_only_for_strict_and_isolated_routes(self):
+    def test_native_cli_search_is_off_for_the_strict_profile(self):
         service = self.service()
-        self.assertEqual(service.cli_native_search('codex', 'trusted-local', False), (True, ''))
-        self.assertEqual(service.cli_native_search('codex', STRICT_PROFILE, False), (False, 'strict_profile'))
-        self.assertEqual(service.cli_native_search('codex', 'trusted-local', True), (False, 'strict_profile'))
+        self.assertEqual(service.cli_native_search('codex', 'trusted-local'), (True, ''))
+        self.assertEqual(service.cli_native_search('codex', STRICT_PROFILE), (False, 'strict_profile'))
         context = turn_context([{'role': 'user', 'content': 'x'}], 'cli')
         self.assertNotIn('built-in web search', context['instructions'])
 

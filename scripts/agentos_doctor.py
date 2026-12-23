@@ -87,8 +87,7 @@ _NATIVE_PROBE = (
 #: than #604 declares none, so every missing public read stays a finding.
 _PROFILE_PROBE = (
     "import json; from personal_agent import bounded_execution as b; "
-    "rows = {'bounded-cli-mcp': b.profile_status(b.AgentOSMcpTools.PROFILE), "
-    "'isolated-cli-mcp': b.profile_status(b.ReadOnlyAgentOSMcpTools.PROFILE)}; "
+    "rows = {'bounded-cli-mcp': b.profile_status(b.AgentOSMcpTools.PROFILE)}; "
     # #616: the strict-isolated host profile, absent from older builds.
     "strict = getattr(b, 'STRICT_PROFILE', None); "
     "rows.update({'strict-cli-mcp': b.profile_status(strict)} if strict else {}); "
@@ -291,9 +290,6 @@ def inspect_installation(root=ROOT, interpreter=None, data=None, port=None,
         data_folder = temporary / "bridge-data"
         bridge = _tools_list(exposure_python, "personal_agent.mcp_bridge",
                              ["--data", str(data_folder), "--job", "doctor-exposure"], exposure_env, str(temporary), probe)
-        isolated = _tools_list(exposure_python, "personal_agent.isolated_engine_mcp_bridge",
-                               ["--callback", "http://127.0.0.1:9/doctor", "--token", "doctor", "--task-id", "doctor"],
-                               exposure_env, str(temporary), probe)
         native = _json_or_none(probe([exposure_python, "-c", _NATIVE_PROBE], exposure_env, None, str(temporary)))
         declared = _json_or_none(probe([exposure_python, "-c", _PROFILE_PROBE], exposure_env, None, str(temporary)))
 
@@ -304,15 +300,14 @@ def inspect_installation(root=ROOT, interpreter=None, data=None, port=None,
         "exposure_of": exposure_of,
         "direct-api-declared": native if isinstance(native, list) else "unknown",
         "bounded-cli-mcp": names(bridge),
-        "isolated-cli-mcp": names(isolated),
     }
     declared = declared if isinstance(declared, dict) else {}
     limits = {}
-    for route in ("bounded-cli-mcp", "isolated-cli-mcp"):
-        offered = routes[route]
-        if offered == "unknown":
-            unknown.append(route)
-            continue
+    route = "bounded-cli-mcp"
+    offered = routes[route]
+    if offered == "unknown":
+        unknown.append(route)
+    else:
         status = declared.get(route) if isinstance(declared.get(route), dict) else {}
         reasons = status.get("unavailable") if isinstance(status.get("unavailable"), dict) else {}
         if isinstance(status.get("trust"), str):
@@ -337,12 +332,11 @@ def inspect_installation(root=ROOT, interpreter=None, data=None, port=None,
         selected = _selected_host_profile(data)
         routes["selected_host_cli_profile"] = selected if selected is not None else "unknown"
     wire = {}
-    for route, tools in (("bounded-cli-mcp", bridge), ("isolated-cli-mcp", isolated)):
-        if isinstance(tools, list):
-            problems = mcp_wire_problems(tools)
-            wire[route] = problems if problems is not None else "unknown"
-            if problems:
-                findings.append({"mcp-tool-list-not-wire-conformant": route, "tools": sorted({p["tool"] or "?" for p in problems})})
+    if isinstance(bridge, list):
+        problems = mcp_wire_problems(bridge)
+        wire[route] = problems if problems is not None else "unknown"
+        if problems:
+            findings.append({"mcp-tool-list-not-wire-conformant": route, "tools": sorted({p["tool"] or "?" for p in problems})})
     routes["mcp_wire_problems"] = wire
 
     running = {"observed": False}

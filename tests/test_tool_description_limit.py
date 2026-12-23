@@ -20,8 +20,7 @@ from urllib.error import HTTPError
 from personal_agent import providers
 from personal_agent.agent_runtime import (CONNECTOR_APPROVAL_NOTE_DEFINITION, CONNECTOR_PERMISSION_DEFINITION, DEFINITIONS, FINISH_DEFINITION,
                                           TOOL_DESCRIPTION_LIMIT, Capabilities, model_facing_text)
-from personal_agent.bounded_execution import (BOUNDED_PROFILE, CLI_PROFILES, ISOLATED_PROFILE, AgentOSMcpTools,
-                                              ReadOnlyAgentOSMcpTools, profile_mcp_tools)
+from personal_agent.bounded_execution import (CLI_PROFILES, AgentOSMcpTools, profile_mcp_tools)
 from personal_agent.local_tools import LocalTools
 from personal_agent.messages import msg
 from personal_agent.providers import ModelAdapter, ProviderError
@@ -110,8 +109,7 @@ class EveryRouteFitsTheLimit(Wired):
         self.assertIn("The CLI's own web search is off for this turn",
                       next(tool['description'] for tool in listed if tool['name'] == 'web_search'))
         self.assert_fits(listed, 'bounded wire')
-        self.assert_fits(ReadOnlyAgentOSMcpTools(caps).definitions(), 'isolated wire')
-        for profile in {*CLI_PROFILES, BOUNDED_PROFILE, ISOLATED_PROFILE}:
+        for profile in CLI_PROFILES:
             self.assert_fits(profile_mcp_tools(profile), profile)
 
     def test_the_moved_guidance_still_reaches_the_model(self):

@@ -18,8 +18,6 @@ EXCLUDED = {
     'conversation_projection.py': 'Hangul range comparisons implement grammatical particles.',
     'folder_grants.py': 'Sensitive host directories are filesystem authority exclusions.',
     'intranet.py': 'Metadata hostname denylist enforces network authority.',
-    'isolated_engine_gateway.py': 'Fixed worker-error sanitization strings need protocol classification.',
-    'isolated_engine_sidecar.py': 'Argument-parser error strings need protocol classification.',
     'local_folder_picker.py': 'AppleScript source lines are platform syntax.',
     'personal_knowledge.py': 'Prompt-injection filtering regex needs security-policy classification.',
     'public_query.py': 'Private-key detection regex needs security-policy classification.',

@@ -121,10 +121,8 @@ class ToolDeclaration(unittest.TestCase):
         self.assertNotIn('ask_location', EFFECT_FREE_READS)
         self.assertIn('ask_location', OWNER_STATE_ACTIONS)
         self.assertIn('ask_location', profile_actions(BOUNDED_PROFILE))
-        for profile in (STRICT_PROFILE, 'isolated-agentos-mcp'):
-            with self.subTest(profile=profile):
-                self.assertNotIn('ask_location', CLI_PROFILES[profile]['actions'])
-                self.assertTrue(CLI_PROFILES[profile]['unavailable']['ask_location'])
+        self.assertNotIn('ask_location', CLI_PROFILES[STRICT_PROFILE]['actions'])
+        self.assertTrue(CLI_PROFILES[STRICT_PROFILE]['unavailable']['ask_location'])
         # The bridge lists it with a placeholder that never runs in the bridge.
         bridge = self.caps(location_request=RELAYED_LOCATION_REQUEST)
         self.assertIn('ask_location', self.names(bridge))

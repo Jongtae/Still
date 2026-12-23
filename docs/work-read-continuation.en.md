@@ -6,7 +6,7 @@ Issue #1007 extends the restart boundary for a foreground Work that has a host-o
 
 The bounded public download tool advances ranges on the host in one call and checkpoints each verified range. It returns when the file is complete or the transfer stalls, reaches a limit or needs a new decision. A paused transfer reports its verified offset and stop code. The worker can continue a resumable transfer from that offset or inspect it with a bounded preview. Routine range progress spends one tool attempt for the whole call and needs no model turns. Verified dispatch receipts use the same restart epoch and queue transaction. Their separate eligibility and authoritative-read rules are in the [recovery matrix](recovery-matrix.en.md#remaining-work-after-a-dispatch-receipt-1000). Independent async jobs and standing triggers are covered by #972.
 
-The direct API and trusted-local subscription routes can use the tool. The subscription MCP bridge sends calls to the Still service, which holds the Work ledger, staging and redaction material. Strict isolation excludes service-relayed tools. The restricted isolated-engine profile offers only `list_notes`.
+The direct API and trusted-local subscription routes can use the tool. The subscription MCP bridge sends calls to the Still service, which holds the Work ledger, staging and redaction material. Strict isolation excludes service-relayed tools.
 
 ## Authority and recovery
 

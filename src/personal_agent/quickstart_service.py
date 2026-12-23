@@ -47,13 +47,11 @@ from .conversation_projection import (BLOCKER_CLOUD_PROFILE, BLOCKER_MODEL_UNVER
                                       verified_portion, worker_directed_refusal)
 from .subscription_engines import SubscriptionEngines
 from .bounded_execution import ACP_SEARCH_UNFINISHED, SECRET_PATTERN, reported_usage, BRIDGE_UNAVAILABLE, CLI_TOOL_CALLS_KEPT, TOOL_INCOMPLETE, TOOL_INCOMPLETE_TEXT, bridge_sdk_problem, incomplete_bridge_calls, MAX_NATIVE_EXCERPT, STALL_STOP_RECORD
-from .bounded_execution import AgentOSMcpTools, ReadOnlyAgentOSMcpTools, StrictIsolatedAgentOSMcpTools, BoundedExecutionAdapter, ExecutionError, ExecutionResult, MAX_PROMPT_BYTES, BOUNDED_PROFILE, HOST_CLI_PROFILES, STRICT_PROFILE, profile_actions, profile_status, route_unavailable
+from .bounded_execution import AgentOSMcpTools, StrictIsolatedAgentOSMcpTools, BoundedExecutionAdapter, ExecutionError, ExecutionResult, MAX_PROMPT_BYTES, BOUNDED_PROFILE, HOST_CLI_PROFILES, STRICT_PROFILE, profile_actions, profile_status, route_unavailable
 from .orchestrator import DEFAULT_MODEL_LABEL, MIN_ATTEMPT_SECONDS, model_refused, observations_with_pages, preview_text, remember_model_refusal
 from .orchestrator import (EVENT_TOOL as ORCHESTRATION_EVENT, PURPOSE as ORCHESTRATION_PURPOSE, NOT_JUDGED, NOT_REACHED, OWNER_NEEDED, REACHED, UNJUDGED, WORKER_FAILED,
                            STALLED, Orchestration, worker_catalogue)
-from .isolated_engine_gateway import EngineGatewayError
 from .service_control import build_identity
-from .isolated_mcp_proxy import IsolatedMcpProxy, TaskCapabilityRegistry
 from .settings_orchestrator import SettingsOrchestrator, SettingsError
 from .self_set_writes import value_lines
 from .personal_knowledge import PersonalKnowledgeOrchestrator
@@ -707,7 +705,6 @@ class AgentService:
     _keepalive_next=0.0
 
     def __init__(self, store, adapter=None, telegram_transport=None, subscription_engines=None, execution_adapter=None,
-                 isolated_engine_adapter=None, isolated_mcp_registry=None,
                  connector_registry=None, gmail=None, calendar=None, calendar_oauth=None, calendar_factory=None,
                  browser_profile=None, telegram_file_transport=None, drive_oauth=None, drive_reader_factory=None, gmail_modify_oauth=None, chrome_root=None):
         self.store=store
@@ -803,9 +800,6 @@ class AgentService:
         self.execution_adapter=execution_adapter or BoundedExecutionAdapter(
             credentials=lambda engine_id:self.store.secret('claude_code_token') if engine_id=='claude-code' else '',
             cloud=self.cloud_engines)
-        self.isolated_engine_adapter=isolated_engine_adapter
-        self.isolated_mcp_registry=isolated_mcp_registry or TaskCapabilityRegistry()
-        self.isolated_mcp_proxy=IsolatedMcpProxy(self.isolated_mcp_registry)
         # Settings reads connection state only from the authoritative
         # boundaries below (#506); the retired CapabilityRegistry is not read.
         # #814: owner settings change only through this service's own setters.
@@ -2494,12 +2488,12 @@ class AgentService:
         # #678: forget a remembered "unavailable"; the next use checks again.
         return self.search_settings.recheck_native(_body)
 
-    def work_cloud_profile(self, run, engine_id, isolated):
+    def work_cloud_profile(self, run, engine_id):
         """The engine's cloud provider profile for this Work, resolved at its first attempt on that engine (#211).
 
         None is the subscription.  The resolved profile stays with the Work, so
         a Settings change mid-Work applies from the next Work.  An unfinished
-        profile, or one the isolated deployment cannot run, stops the Work with
+        profile stops the Work with
         its reason and never runs on the subscription instead.
         """
         pinned=getattr(run,'cloud_profiles',None)
@@ -2511,8 +2505,6 @@ class AgentService:
             launch=cloud.launch(engine_id)
         except CloudLaunchError as exc:
             raise BlockedTurn(BLOCKER_CLOUD_PROFILE,str(exc)) from None
-        if launch is not None and isolated:
-            raise BlockedTurn(BLOCKER_CLOUD_PROFILE,msg('cloud_engines.isolated_unsupported'))
         pinned[engine_id]=launch
         return launch
 
@@ -2532,12 +2524,12 @@ class AgentService:
         self.cloud_engines.save_secret(body.get('engine'),body.get('provider'),body.get('name'),body.get('value'))
         return self.cloud_engine_status()
 
-    def cli_native_search(self, engine, profile, isolated):
+    def cli_native_search(self, engine, profile):
         """``(enabled, reason)`` for the CLI's own web search in one Work turn (#678, #705, #826).
 
         Enabled on the trusted-local host route unless the last observed run
         showed it unavailable on this CLI.  Never under the strict-isolated
-        profile or the isolated engine.
+        profile.
 
         #826 (owner decision 2026-09-28): owner-private material in the turn
         -- spliced at turn start, read by a bridge tool or read by an earlier
@@ -2546,7 +2538,6 @@ class AgentService:
         (``record_cli_native_searches``) and shown in the Work's
         information-use audit.
         """
-        if isolated:return False,'strict_profile'
         if profile!=BOUNDED_PROFILE:return False,'strict_profile'
         # #208: the CLI's own web search stays off while work mode is on.
         if work_mode.active(self.store):return False,'work_mode'

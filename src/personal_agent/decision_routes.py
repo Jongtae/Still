@@ -463,7 +463,7 @@ JOB_FAILURE_TEXT = {
 class DecisionRoutes:
     """The decision route read model, resolver and explicit owner actions.
 
-    ``service`` supplies the store, the model adapter, the isolated CLI
+    ``service`` supplies the store, the model adapter, the CLI
     execution adapter, the #417 default resolver (``decision_route``), the
     CLI login check (#571) and the decision audit sink.  ``jev_transport``
     is the HTTP transport for Jev (tests inject a fixture).
@@ -613,8 +613,7 @@ class DecisionRoutes:
         if not self._follow_failed():
             return None
         if engines is None:
-            engines = [{**item, 'login': (item.get('login') or {}).get('state', 'unchecked'),
-                        'isolated_deployment': bool(self.service.isolated_engine_adapter)}
+            engines = [{**item, 'login': (item.get('login') or {}).get('state', 'unchecked')}
                        for item in self.service.subscription_engine_status()['engines']]
         def qualified_at(item):
             check = item[1]
@@ -669,8 +668,6 @@ class DecisionRoutes:
             # The isolation-flag check, the Codex tool-surface plan and any
             # verified model describe the CLI binary they were checked
             # against; a changed binary needs a new check, for every policy.
-            if self.service.isolated_engine_adapter:
-                return 'isolated-deployment'
             if self._cli_requalify(route):
                 self._queue_cli_update(route)
                 return 'requalification-needed'
@@ -776,9 +773,6 @@ class DecisionRoutes:
             return {**preview, 'available': True, 'transport': ROUTE_DIRECT_API,
                     'model': candidates[0], 'candidates': candidates, 'model_policy': policy,
                     'destination': urlsplit(candidate['config']['endpoint']).hostname}
-        if self.service.isolated_engine_adapter:
-            return {**preview, 'available': False,
-                    'reason': msg('decision_routes.isolated_judgment_unavailable')}
         candidates = [pin['model']] if pin else self._ranked(candidate['engine'])
         return {**preview, 'available': True, 'transport': ROUTE_SUBSCRIPTION_CLI,
                 'model': candidates[0] if candidates else '', 'candidates': candidates,
@@ -916,7 +910,7 @@ class DecisionRoutes:
             active = self.active()
             if (not active or active.get('activated_at') != route.get('activated_at')
                     or active.get('engine') != route.get('engine')
-                    or active.get('engine') not in CLI_BINARIES or self.service.isolated_engine_adapter
+                    or active.get('engine') not in CLI_BINARIES
                     or (active.get('mode') == MODE_FOLLOW and active.get('main') != self.service.main_ai.current())):
                 return
             # The Main AI side lane overrides model/policy/effort for its
@@ -1380,7 +1374,7 @@ class DecisionRoutes:
                     requalification_needed=requalify, instruction_files_unqualified=unqualified,
                     strict_profile_unqualified=strict_missing,
                     available=bool(engine and engine['installed'] and engine['login'] != 'signed-out'
-                                   and not engine['isolated_deployment'] and not requalify and not unqualified
+                                   and not requalify and not unqualified
                                    and not strict_missing and not stale))
 
     # -- read model (no subprocess, no model call) ---------------------------
@@ -1437,7 +1431,6 @@ class DecisionRoutes:
             ranked = self._ranked(engine_id, capability)
             engines.append({'id': engine_id, 'name': ENGINE_NAMES[engine_id], 'installed': bool(item.get('installed')),
                             'login': (item.get('login') or {}).get('state', 'unchecked'),
-                            'isolated_deployment': bool(self.service.isolated_engine_adapter),
                             'capabilities': capability or None,
                             'model_selection': ('supported' if capability.get('model_override') is True
                                                 else 'unsupported' if capability.get('model_override') is False
@@ -1762,7 +1755,7 @@ class DecisionRoutes:
         not each refresh it.  Other engines have no machine-readable listing
         (None).
         """
-        if engine_id != 'codex' or self.service.isolated_engine_adapter:
+        if engine_id != 'codex':
             return None
         binary = self.service.execution_adapter.finder(CLI_BINARIES['codex'])
         fingerprint = cli_fingerprint(binary)
@@ -2156,8 +2149,6 @@ class DecisionRoutes:
             raise DecisionRouteError(msg('decision_routes.invalid_effort'))
         option = f'{ROUTE_SUBSCRIPTION_CLI}:{engine_id}'
         name = ENGINE_NAMES[engine_id]
-        if self.service.isolated_engine_adapter:
-            self._fail(option, 'isolated-deployment', msg('decision_routes.isolated_interpretation_unavailable'))
         execution = self.service.execution_adapter
         binary = execution.finder(CLI_BINARIES[engine_id])
         if not binary:
@@ -2402,8 +2393,6 @@ class DecisionRoutes:
             models, source = [{'id': alias, 'efforts': list(levels)}
                               for alias, levels in DOCUMENTED_CLI_MODELS[route_id].items()], 'documented-aliases'
         elif route_id == 'codex':
-            if self.service.isolated_engine_adapter:
-                raise DecisionRouteError(msg('decision_routes.isolated_list_unavailable'))
             binary = self.service.execution_adapter.finder(CLI_BINARIES['codex'])
             if not binary:
                 raise DecisionRouteError(msg('decision_routes.codex_missing'))

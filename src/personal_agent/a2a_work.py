@@ -68,8 +68,7 @@ def answer_peer(peers, turn):
         worker.pop('ai_connections', None)
         worker.pop('own_connections', None)
         kind = catalogue.routes[worker['id']]['kind']
-        if kind == 'subscription' and service.subscription_isolation()['profile'] == STRICT_PROFILE \
-                and not service.isolated_engine_adapter:
+        if kind == 'subscription' and service.subscription_isolation()['profile'] == STRICT_PROFILE:
             if worker.get('reason') == 'strict_unqualified':
                 worker.update(available=True, reason='')  # qualification occurs before dispatch
         elif kind != 'api':
