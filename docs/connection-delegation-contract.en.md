@@ -543,7 +543,9 @@ and `unrun_page_step` predicate. An internal continuity record or a declared rea
 refused before dispatch does not prohibit another worker. Actual and unknown
 effects still prohibit replay. A known effect does not exempt a final answer from
 the existing completion judgment; an unobserved effect or skipped judgment cannot
-establish success. No new evaluator, store, protocol implementation or service
+establish success. An attempt whose CLI also used tools of its own that Still did not
+observe is judged once and never delegated again, and its Work stays partial whatever
+the verdict ([#2189](https://github.com/Jongtae/Still/issues/2189)). No new evaluator, store, protocol implementation or service
 branch is introduced by this correction. Local-package preparation and credential
 boundaries still require their concrete reuse/authority review; this correction
 does not itself enable package installation or prove live continuation.

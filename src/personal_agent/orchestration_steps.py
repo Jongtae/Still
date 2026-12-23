@@ -15,6 +15,14 @@ from .quickstart_service import (FINAL_JUDGMENT_SECONDS, LOG, NOT_JUDGED, NOT_RE
 from .owner_acts import KIND_STEP
 
 
+def unobserved_actions_text(host_actions, redact):
+    """#2189: the judgment's line for what a trusted-local CLI ran with its own tools (``cli_host_actions``)."""
+    names=', '.join(dict.fromkeys(str(redact(name) or '')[:80] for name in (host_actions or ())[:20]))
+    return ("- not observed by Still: the worker's CLI "
+            + (f'also used tools of its own ({names})' if names else 'may have used tools of its own')
+            + '; no record here shows what they did or returned')
+
+
 class OrchestrationSteps:
     """Orchestration steps over one owning service's existing state."""
 
@@ -373,16 +381,19 @@ class OrchestrationSteps:
         # #618 E2: the one continuation rule.  #795: a trusted-local CLI attempt whose own report shows
         # host actions ran something Still could not observe (``unaccounted``).  #170/#366: an attempt
         # that left a draft, a proposal or a missing connection waiting for the owner stops for the owner.
-        unaccounted=bool(unmediated and service.cli_host_actions(engine_meta)!=())
+        host_actions=service.cli_host_actions(engine_meta) if unmediated else ()
+        unaccounted=host_actions!=()
         reasons=service.continuation_reasons(job_id,'redelegate',since=since,unaccounted=unaccounted)
-        unknown=ws.is_effect_unknown(outcome) or bool({'unknown','unaccounted'}&set(reasons))
+        unknown=ws.is_effect_unknown(outcome) or 'unknown' in reasons
         if 'owner' in reasons:owner_needed=True
         only_step=step_pending and not owner_needed
         owner_needed=owner_needed or step_pending
         from .memory_service import recalled_tool_exchanges
         recalled=service.conversation_block_for_work(job_id,recalled_tool_exchanges(service.store,job_id),budget=9000)
         from .orchestrator import EFFECT_UNKNOWN_STOP
-        effect=EFFECT_UNKNOWN_STOP if unknown else 'changed' if 'effect' in reasons else False
+        # #2189: an action Still could not observe also stops re-delegation, but not the outcome judgment, which
+        # only ends the Work (#752) and is told of it below.
+        effect=EFFECT_UNKNOWN_STOP if unknown or 'unaccounted' in reasons else 'changed' if 'effect' in reasons else False
         observations,failed_steps,effects,summary=service.attempt_observations(orchestration,rows,pages=pages)
         # #1453: only an attempt that found a local grant missing gives its judgment that fact.
         if local_need:
@@ -393,6 +404,11 @@ class OrchestrationSteps:
             orchestration.read_progress = read_checkpoint
             observations=read_checkpoint+'\n'+observations[:max(0,16000-len(read_checkpoint)-1)]
         if recalled:observations=recalled+'\n'+observations[:max(0,16000-len(recalled)-1)]
+        # The verdict is recorded, but never makes the Work succeeded (``_settle_worker_outcome``).
+        orchestration.unobserved='unaccounted' in reasons
+        if orchestration.unobserved:
+            unobserved=unobserved_actions_text(host_actions,orchestration._redact)
+            observations=unobserved+'\n'+observations[:max(0,16000-len(unobserved)-1)]
         receipt_note = service.effect_progress_note({'id': job_id})
         effect_ledger = None
         if receipt_note:

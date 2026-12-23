@@ -7403,6 +7403,12 @@
   "ja": "観察された結果だけでは、依頼が完了したとは確認できませんでした。",
   "zh": "仅凭观察到的结果，无法确认请求已完成。"
  },
+ "agent_runtime.cli_actions_unobserved": {
+  "ko": "AI가 Still이 볼 수 없는 자체 기능도 써서, 그 기능이 한 일은 확인하지 못했어요.",
+  "en": "The AI also used features of its own that Still can't see, so I couldn't check what they did.",
+  "ja": "AIがStillから見えない独自の機能も使ったため、その動作は確認できませんでした。",
+  "zh": "AI 还使用了 Still 看不到的自带功能，所以没能确认那些功能做了什么。"
+ },
  "agent_runtime.goal_unjudged": {
   "ko": "완료 여부를 판단할 기능을 사용할 수 없어 요청이 끝났는지 확인하지 못했어요.",
   "en": "The completion check was unavailable, so I couldn't confirm whether the request was finished.",

@@ -2735,13 +2735,17 @@ class LiveContinuationEvidence(Harness):
         self.assertEqual(len(self.engine.turns), 1, 'judgment cannot authorize replay')
         self.assertNotEqual(row['status'], 'succeeded')
 
-    def test_unobserved_host_action_never_becomes_success_by_skipping_judgment(self):
+    def test_unobserved_host_action_never_becomes_success(self):
+        """#2189: the judgment is asked and recorded; the action Still did not observe keeps the Work partial."""
+        from personal_agent.agent_runtime import CLI_ACTIONS_UNOBSERVED, GOAL_UNJUDGED
         self.engine.meta = reported([{'type': 'command_execution', 'name': 'command_execution', 'status': 'completed'}])
         self.script([plan('codex', 'Read the account.')], goals=[True])
         job, row = self.run_work('내 계정의 현재 내역 알려줘')
-        self.assertEqual(self.events(job, 'evaluated')[-1][1]['outcome'], 'not_judged')
-        self.assertEqual(self.goals, [True])
-        self.assertEqual(row['status'], 'partial')
+        self.assertEqual(self.events(job, 'evaluated')[-1][1]['outcome'], 'reached')
+        self.assertEqual(self.goals, [])
+        self.assertEqual((row['goal_outcome'], row['status']), ('reached', 'partial'))
+        self.assertIn(CLI_ACTIONS_UNOBSERVED, row['owner_cause'])
+        self.assertNotIn(GOAL_UNJUDGED, row['owner_cause'])
 
 
 def goal_step(tools, action, status, **detail):
@@ -3470,13 +3474,33 @@ class UnmediatedEngine(Harness):
                 job, _row = self.failing_attempt(reported([call]))
                 self.assert_stopped_for_effect(job)
 
-    def test_a_trusted_local_answer_after_a_host_action_is_not_judged_or_redelegated(self):
+    def test_a_trusted_local_answer_after_a_host_action_is_judged_but_not_redelegated(self):
+        """#2189: the judgment ends the Work; it never authorizes another attempt."""
+        for goal, outcome, status in ((True, 'reached', 'partial'), (False, 'not_reached', 'failed')):
+            with self.subTest(goal=goal):
+                self.asked_plans.clear()
+                self.engine.meta = reported([{'type': 'command_execution', 'name': 'command_execution', 'status': 'completed'}])
+                self.script([plan('codex', 'Look it up.'), plan('openai', 'Answer directly.')], goals=[goal])
+                job, row = self.run_work('알려줘', key=f'host-action-{goal}')
+                last = self.events(job, 'evaluated')[-1][1]
+                self.assertEqual((last['outcome'], last['next']), (outcome, 'stop'))
+                self.assertEqual((row['goal_outcome'], row['status']), (outcome, status))
+                facts = str(self.asked_goals[-1].facts)
+                self.assertIn('not observed by Still', facts)
+                self.assertIn('command_execution', facts)
+                self.assertEqual(len(self.asked_plans), 1, 'no re-plan after an action Still did not observe')
+                self.assertEqual(self.transport.bodies, [], 'no other worker ran')
+
+    def test_an_answer_with_a_call_of_unknown_effect_is_still_not_judged(self):
+        def cut_off(tools):
+            tools.capabilities.record('api_request', 'running', json.dumps({'host_action': 'api_request', 'call_id': 'c1'}))
+        self.engine.before = cut_off
         self.engine.meta = reported([{'type': 'command_execution', 'name': 'command_execution', 'status': 'completed'}])
-        self.script([plan('codex', 'Look it up.'), plan('openai', 'Answer directly.')], goals=[False])
+        self.script([plan('codex', 'Look it up.')], goals=[True])
         job, row = self.run_work('알려줘')
         self.assert_stopped_for_effect(job, outcome='not_judged')
-        self.assertEqual(self.goals, [False], 'nothing may follow, so no goal judgment was asked')
-        self.assertEqual(row['response'], 'cli answer')
+        self.assertEqual(self.goals, [True], 'no goal judgment was asked')
+        self.assertNotEqual(row['status'], 'succeeded')
 
     def test_a_trusted_local_attempt_whose_cli_reported_no_host_action_is_redelegated(self):
         calls = [{'type': 'mcp_tool_call', 'name': 'web_search', 'status': 'completed', 'server': 'agentos'},
