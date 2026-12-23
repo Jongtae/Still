@@ -775,6 +775,32 @@ class OrderedChangeTests(_TermsCase):
         self.assertEqual((after['rules'], after['account_every_days']), (brief['rules'], 3))
         self.assertEqual(self.running()['review_every_days'], 3)
 
+    def test_an_applied_change_is_told_and_undoable_while_a_newer_draft_waits(self):
+        self.script = [
+            {'content': None, 'tool_calls': [call('a', 'entrusted_line', action='draft_terms', line=self.line, terms_version='1',
+                                                  target='1년 동안 9% 늘리기', summary='하나')]},
+            {'content': None, 'tool_calls': [call('b', 'entrusted_line', action='draft_terms', line=self.line, terms_version='2',
+                                                  largest_loss='원금의 5%', summary='둘')]},
+            {'content': '바꿨어요.'}]
+        self.receive('9% 목표로 하고 손실은 5%까지만')
+        status = self.status(self.line)
+        self.assertEqual((status['running']['version'], status['pending']['version']), (2, 3))
+        message_id = self.told_in(3)
+        shown = self.reply_text(message_id)
+        for told in (msg('lines.terms_item_target', value='1년 동안 9% 늘리기'), msg('lines.rules_undo_in_reply'),
+                     msg('lines.terms_item_largest_loss', value='원금의 5%')):
+            self.assertIn(told, shown)
+        # Both are open on the reply; undoing the applied change also withdraws the draft written on top of it.
+        with self.store.db() as db:
+            terms = self.service.preparations_service.terms_service
+            work = self.drafted_in(self.line, 3)
+            [(found, _text)] = terms.reply_applied_terms(work, db)
+            self.assertEqual(len(terms.reply_offers(work, db)), 1)
+        self.assertTrue(terms.undo_applied(found, self.store.job(work)))
+        status = self.status(self.line)
+        self.assertEqual((status['running']['target'], status['running']['largest_loss'], status['pending']),
+                         (TERMS['target'], TERMS['largest_loss'], None))
+
     def test_a_change_too_long_for_the_reply_is_told_by_a_notice_whose_button_undoes_it(self):
         with patch('personal_agent.line_terms_service.TELEGRAM_RESULT_PREVIEW_CHARS', 700):
             self.order(constraints='조건 ' * 300)

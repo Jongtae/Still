@@ -271,15 +271,18 @@ class TermsService:
             {'fingerprint': found, 'job_id': job['id']}) or ''
 
     def applied(self, found, db):
-        """``(brief, before, after)`` while ``found`` (``line:before:after``) is still what runs, untouched; else None."""
+        """``(brief, before, after)`` while ``found`` (``line:before:after``) is still what runs; else None.
+
+        A newer draft that waits for the owner does not run, so it leaves the change told and undoable.
+        """
         line_id, _sep, versions = str(found or '').partition(':')
         told = el.rule_notice_range(versions)
         brief = self.service.lines.readable(line_id, db) if told else None
         if brief is None or brief['state'] != el.STATE_ACTIVE:
             return None
         terms = self.terms
-        before, latest, running = terms.version(line_id, told[0], db), terms.latest(line_id, db), terms.confirmed(line_id, db)
-        if before is None or not latest or not running or not latest['version'] == running['version'] == told[1]:
+        before, running = terms.version(line_id, told[0], db), terms.confirmed(line_id, db)
+        if before is None or running is None or running['version'] != told[1]:
             return None
         return brief, before, running
 
@@ -330,7 +333,8 @@ class TermsService:
                 self.service.lines.write(running['line_id'], job.get('id'), None, 'undo',
                                          lambda current: {**current, 'rules': rules}, db=db)
                 checks.clear_line_plans(self.service.store, db, running['line_id'])
-            return self.terms.draft(running['line_id'], job.get('id'), running['version'],
+            # A draft still waiting was written on top of this change, so it goes with it.
+            return self.terms.draft(running['line_id'], job.get('id'), self.terms.latest(running['line_id'], db)['version'],
                                     {key: before[key] for key in lt.FIELDS}, db)
         try:
             self.confirm(str(found).partition(':')[0], None, None, by=lt.BY_UNDO, job=job, save=save)
