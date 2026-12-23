@@ -286,24 +286,3 @@ def test_cleanup_exception_preserves_calls_and_marks_plans_incomplete(tmp_path,m
     assert plans['stop']==dict(phase='cleanup',reason='OSError: cleanup crashed')
     assert plans['call_budget']['admitted']==14
     assert plans['call_budget']['by_phase']==dict(qualification=0,terms=6,plans=8)
-
-
-def test_isolated_worker_execute_is_blocked(tmp_path,monkeypatch):
-    from types import SimpleNamespace
-    data = tiny()
-    service = fixture_service(QuickStore(tmp_path/'state'))
-    refs = seed_fixture(service.store,data)
-    install_fixture_workers(service)
-    catalogue=worker_catalogue(service)
-    isolated = SimpleNamespace(execute=forbidden)
-    service.isolated_engine_adapter=isolated
-    executor = Executor(service,data,refs,catalogue)
-    router = record.PurposeRouter(plan=plan(reply='',worker='openai'))
-    # API dispatch reaches the same guarded scope without sidecar setup.
-    original_prepare=service._prepare_worker_turn
-    def prepare(run):
-        with pytest.raises(RuntimeError,match='Real worker'):
-            isolated.execute()
-        return original_prepare(run)
-    monkeypatch.setattr(service,'_prepare_worker_turn',prepare)
-    executor.run(data['cases'][0],router.engine)

@@ -182,15 +182,6 @@ class ServiceLoginFlow(unittest.TestCase):
         self.assertEqual(self._login(service, 'claude-code')['state'], 'signed-out')
         self.assertEqual(self._login(service, 'claude-code')['source'], 'run')
 
-    def test_isolated_route_never_reports_host_login(self):
-        engine = _FakeEngine('signed-out')
-        service = self._service(engine, isolated_engine_adapter=object())
-        status = service.connect_subscription_engine({'engine': 'codex', 'officially_authenticated': True})
-        self.assertEqual(status['selected'], 'codex')
-        self.assertEqual(engine.checks, [], 'the host CLI is not asked about the sidecar login')
-        self.assertEqual(service.check_engine_login('codex'), {'state': 'sidecar'})
-        self.assertEqual(self._login(service, 'codex')['state'], 'sidecar')
-
     def test_login_endpoints_need_a_session_and_same_origin(self):
         service = self._service(_FakeEngine('signed-in'))
         service.start()

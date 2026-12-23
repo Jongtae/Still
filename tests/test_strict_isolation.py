@@ -227,7 +227,7 @@ class StrictLaunchArguments(unittest.TestCase):
                               'bypass', '"write"', 'enabled=true', ':root', '--enable'):
                 with self.subTest(engine=engine, forbidden=forbidden):
                     self.assertNotIn(forbidden, joined)
-            for profile in ('isolated-agentos-mcp', 'unknown', None):
+            for profile in ('unknown', None):
                 with self.subTest(engine=engine, profile=profile), self.assertRaises(ExecutionError):
                     self.adapter.command(engine, '/runtime/cli', 'prompt', self.config, profile=profile)
         env = self.adapter.environment('codex', '/runtime/codex', self.folder)
@@ -821,7 +821,7 @@ class OwnerChoosesTheProfile(unittest.TestCase):
         service.select_subscription_isolation({'profile': 'strict-isolated'})
         service.select_subscription_isolation({'profile': 'trusted-local'})
         self.assertEqual(service.settings()['subscription_execution']['trust'], 'trusted-local')
-        for body in (None, {}, {'profile': 'isolated-agentos-mcp'}, {'profile': 'full-access'}):
+        for body in (None, {}, {'profile': 'full-access'}):
             with self.subTest(body=body), self.assertRaises(ValueError):
                 service.select_subscription_isolation(body)
 

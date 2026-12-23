@@ -238,8 +238,7 @@ The service's original execution adapter stays installed throughout activation,
 Work preparation, route-status checks and the admitted plan call, preserving
 `finder`, fingerprint and qualification surfaces. `PurposeRouter` never swaps
 it. Only its worker `execute` dispatch is scoped to `FixtureWorker.execute`;
-the real `BoundedExecutionAdapter.execute` raises if reached, and an installed
-isolated engine adapter's `execute` is blocked too. API workers may send only
+the real `BoundedExecutionAdapter.execute` raises if reached. API workers may send only
 through `FixtureTransport`. These fixtures launch no worker process or network
 request; API captures the final context at the same commit/dispatch boundary
 as CLI. Code-runner availability is fixture-disabled during Work tool discovery

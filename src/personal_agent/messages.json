@@ -701,12 +701,6 @@
   "ja": "拒否",
   "zh": "拒绝"
  },
- "button.decline_schedule": {
-  "ko": "예약 안 함",
-  "en": "Don't schedule",
-  "ja": "予約しない",
-  "zh": "不预约"
- },
  "button.cancel_reservation": {
   "ko": "예약 취소",
   "en": "Cancel reservation",
@@ -1349,12 +1343,6 @@
   "ja": "接続済み",
   "zh": "已连接"
  },
- "label.setting_up": {
-  "ko": "설정 중",
-  "en": "Setting up",
-  "ja": "設定中",
-  "zh": "设置中"
- },
  "label.current_context": {
   "ko": "현재 맥락",
   "en": "Current context",
@@ -1703,12 +1691,6 @@
   "ja": "ウェブ検索",
   "zh": "网页搜索"
  },
- "line.no_ai_is_connected_yet_so": {
-  "ko": "AI가 아직 연결되지 않아 이 요청은 처리하지 못했어요.",
-  "en": "No AI is connected yet, so I couldn't handle this request.",
-  "ja": "AI がまだ接続されていないため、この依頼は処理できませんでした。",
-  "zh": "还没有连接 AI，所以没能处理这个请求。"
- },
  "main_ai.agentos_isolates_your_personal_codex_settings": {
   "ko": "Still은 Codex 개인 설정을 격리하므로 ~/.codex/config.toml의 모델은 쓰지 않아요. 비워 두면 CLI 기본 모델을 써요.",
   "en": "Still isolates your personal Codex settings, so the model in ~/.codex/config.toml is not used. Leave it empty to use the CLI default model.",
@@ -1726,18 +1708,6 @@
   "en": "the CLI was not found on this computer, so it cannot run",
   "ja": "このコンピューターで CLI が見つからないため実行できません",
   "zh": "在这台电脑上找不到该 CLI，无法运行"
- },
- "main_ai.the_isolated_runtime_deployment_does_not": {
-  "ko": "격리 런타임 배포는 작업 모델 지정을 지원하지 않아 CLI 기본 모델을 써요.",
-  "en": "The isolated runtime deployment does not support choosing a work model, so the CLI default model is used.",
-  "ja": "隔離ランタイムの配備は作業モデルの指定に対応していないため、CLI の既定モデルを使います。",
-  "zh": "隔离运行时部署不支持指定工作模型，因此使用 CLI 默认模型。"
- },
- "main_ai.the_isolated_runtime_deployment_offers_neither": {
-  "ko": "격리 런타임 배포에서는 CLI 자체 웹 검색과 브라우저 도구를 제공하지 않아요",
-  "en": "the isolated runtime deployment offers neither the CLI's own web search nor the browser tools",
-  "ja": "隔離ランタイム構成では CLI 内蔵のウェブ検索とブラウザツールを提供しません",
-  "zh": "隔离运行时部署不提供 CLI 自带的网页搜索和浏览器工具"
  },
  "main_ai.the_strict_isolated_profile_does_not": {
   "ko": "엄격 격리 실행 프로필에서는 브라우저 도구를 제공하지 않아요",
@@ -1828,12 +1798,6 @@
   "en": "A payment step needs your approval. If you approve, I will continue this request once and run only that step.",
   "ja": "支払いの手順には承認が必要です。承認されたら、この依頼を一度だけ続け、承認された手順だけを実行します。",
   "zh": "付款步骤需要你的批准。批准后我只会继续一次，并且只执行你批准的那一步。"
- },
- "notice.request_approval": {
-  "ko": "이 요청은 보내기 전에 승인이 필요해요. 승인하면 이 요청 하나만 한 번 보내요.",
-  "en": "This request needs your approval before it is sent. If you approve, only this one request is sent, once.",
-  "ja": "このリクエストは送る前に承認が必要です。承認すると、このリクエストだけを一度だけ送ります。",
-  "zh": "这个请求在发送前需要你的批准。批准后只发送这一个请求，且只发送一次。"
  },
  "notice.approval_answer_hint": {
   "ko": "👍 승인 · \"취소\" 중단 · 10분 뒤 자동 취소",
@@ -3869,36 +3833,6 @@
   "ja": "未対応のリクエストです。",
   "zh": "不支持此请求。"
  },
- "conversation_handoff.knowledge": {
-  "ko": "개인 공간 검색",
-  "en": "Search personal space",
-  "ja": "個人スペースを検索",
-  "zh": "搜索个人空间"
- },
- "conversation_handoff.settings": {
-  "ko": "연결 설정 확인/변경",
-  "en": "Check/change connection settings",
-  "ja": "接続設定の確認・変更",
-  "zh": "检查或更改连接设置"
- },
- "conversation_handoff.workspace_search": {
-  "ko": "저장한 작업공간 결과 찾기",
-  "en": "Find saved workspace results",
-  "ja": "保存済みの作業スペースの結果を検索",
-  "zh": "查找已保存的工作空间结果"
- },
- "conversation_handoff.note_create": {
-  "ko": "메모 기록",
-  "en": "Save a note",
-  "ja": "メモを記録",
-  "zh": "记录笔记"
- },
- "conversation_handoff.note_list": {
-  "ko": "메모 목록",
-  "en": "List notes",
-  "ja": "メモ一覧",
-  "zh": "笔记列表"
- },
  "conversation_handoff.main_ai": {
   "ko": "기본 AI 바꾸기",
   "en": "Change Main AI",
@@ -3916,30 +3850,6 @@
   "en": "Read a Google Drive file",
   "ja": "Google Drive ファイルを読む",
   "zh": "读取 Google Drive 文件"
- },
- "conversation_handoff.saved_context": {
-  "ko": "저장한 컨텍스트 선택",
-  "en": "Select saved context",
-  "ja": "保存済みコンテキストを選択",
-  "zh": "选择已保存的上下文"
- },
- "conversation_handoff.research": {
-  "ko": "웹 조사",
-  "en": "Web research",
-  "ja": "ウェブ調査",
-  "zh": "网页研究"
- },
- "conversation_handoff.conversation": {
-  "ko": "대화로 답하기",
-  "en": "Answer in conversation",
-  "ja": "会話で回答",
-  "zh": "在对话中回答"
- },
- "conversation_handoff.unsupported": {
-  "ko": "제공하지 않는 기능",
-  "en": "Unavailable feature",
-  "ja": "未提供の機能",
-  "zh": "不可用功能"
  },
  "owner_forget.bad_ref": {
   "ko": "잊을 항목을 확인할 수 없어요. 기억은 memory:<id>, 현재 상태는 state:<id>, 관찰은 obs:<id>, 저장된 함수는 procedure:<id>, 대화 메시지는 message:<id>로 지정해 주세요.",
@@ -8435,12 +8345,6 @@
   "ja": "選択する実行プロファイルを確認してください。",
   "zh": "请确认要选择的执行配置方案。"
  },
- "quickstart_service.sidecar_profile": {
-  "ko": "격리 사이드카 경로는 자체 제한 프로필을 사용해요. 현재 프로필은 그대로 유지돼요.",
-  "en": "The isolated sidecar uses its own restricted profile. The current profile is unchanged.",
-  "ja": "隔離サイドカーは独自の制限プロファイルを使用します。現在のプロファイルは変わりません。",
-  "zh": "隔离边车使用自身的受限配置方案。当前方案保持不变。"
- },
  "quickstart_service.connect_engine_for_isolation": {
   "ko": "엄격 격리를 검증할 구독 엔진을 먼저 연결해 주세요. 현재 프로필은 그대로 유지돼요.",
   "en": "Connect a subscription engine before verifying strict isolation. The current profile is unchanged.",
@@ -9341,12 +9245,6 @@
   "ja": "クラウドプロバイダーの設定が必要",
   "zh": "需要设置云服务提供商"
  },
- "decision_routes.isolated_judgment_unavailable": {
-  "ko": "격리 런타임 배포에서는 구독 AI를 판단 AI로 쓸 수 없어요.",
-  "en": "Subscription AI cannot serve as Judgment AI in an isolated runtime deployment.",
-  "ja": "分離ランタイム環境では、サブスクリプション AI を判断 AI として使用できません。",
-  "zh": "隔离运行时部署中无法将订阅 AI 用作判断 AI。"
- },
  "decision_routes.check_start_failed": {
   "ko": "판단 AI 확인을 시작하지 못했어요.",
   "en": "Could not start the Judgment AI check.",
@@ -9665,12 +9563,6 @@
   "ja": "推論強度を確認してください。",
   "zh": "请检查推理强度。"
  },
- "decision_routes.isolated_interpretation_unavailable": {
-  "ko": "격리 런타임 배포에서는 구독 AI를 대화 해석에 아직 사용할 수 없어요.",
-  "en": "Subscription AI cannot yet be used for conversation interpretation in an isolated runtime deployment.",
-  "ja": "分離ランタイム環境では、サブスクリプション AI を会話解釈にまだ使用できません。",
-  "zh": "隔离运行时部署中尚无法使用订阅 AI 进行对话解析。"
- },
  "decision_routes.not_signed_in": {
   "ko": "{name}에 로그인되어 있지 않아요.",
   "en": "Not signed in to {name}.",
@@ -9772,12 +9664,6 @@
   "en": "Select a route to view its model list.",
   "ja": "モデル一覧を表示するルートを選択してください。",
   "zh": "请选择要查看模型列表的路径。"
- },
- "decision_routes.isolated_list_unavailable": {
-  "ko": "격리 런타임 배포에서는 구독 AI 모델 목록을 읽지 않아요.",
-  "en": "Subscription AI model lists are not read in an isolated runtime deployment.",
-  "ja": "分離ランタイム環境ではサブスクリプション AI のモデル一覧を読み取りません。",
-  "zh": "隔离运行时部署中不读取订阅 AI 模型列表。"
  },
  "decision_routes.codex_missing": {
   "ko": "Codex CLI를 찾지 못했어요.",
@@ -10954,18 +10840,6 @@
   "en": "Path not found.",
   "ja": "パスが見つかりません。",
   "zh": "未找到路径。"
- },
- "quickstart.isolated_engine_only": {
-  "ko": "격리 엔진 전용 경로예요.",
-  "en": "This path is reserved for isolated engines.",
-  "ja": "隔離エンジン専用のパスです。",
-  "zh": "此路径仅供隔离引擎使用。"
- },
- "quickstart.isolated_engine_auth_required": {
-  "ko": "격리 엔진 인증이 필요해요.",
-  "en": "Isolated engine authentication is required.",
-  "ja": "隔離エンジンの認証が必要です。",
-  "zh": "需要隔离引擎身份验证。"
  },
  "quickstart.cross_site_refused": {
   "ko": "다른 사이트에서의 요청은 허용하지 않아요.",
@@ -14071,12 +13945,6 @@
   "ja": "「確認して使用」で接続したことがありません",
   "zh": "尚未通过“确认并使用”连接"
  },
- "main_ai.together_isolated": {
-  "ko": "격리 런타임 배포는 기본 AI 하나만 실행해요",
-  "en": "the isolated runtime deployment runs only the Main AI",
-  "ja": "隔離ランタイム構成ではメイン AI だけを実行します",
-  "zh": "隔离运行时部署只运行主 AI"
- },
  "main_ai.together_refused": {
   "ko": "{name}은(는) 함께 쓸 수 없어요: {reason}. 아무것도 바꾸지 않았어요.",
   "en": "{name} cannot be used together: {reason}. Nothing was changed.",
@@ -15000,12 +14868,6 @@
   "en": "State what you observed that led you to conclude the trigger was met before sending the protective order.",
   "ja": "保護注文の送信前に、条件を満たしたと判断した観察内容を記入してください。",
   "zh": "发送保护性订单前，请说明您观察到什么并据此判断触发条件已满足。"
- },
- "lines.protective_observation": {
-  "ko": "라인의 AI가 보고한 관찰: {observation}",
-  "en": "Observation reported by the line’s AI: {observation}",
-  "ja": "ラインのAIが報告した観察内容: {observation}",
-  "zh": "委托任务的 AI 报告的观察：{observation}"
  },
  "lines.protective_revoked": {
   "ko": "보호 주문 {id}에 대한 Still의 확인을 철회했어요.",

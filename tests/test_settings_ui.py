@@ -94,9 +94,9 @@ summaryVariant.decision_route.active.stale=false;summaryVariant.decision_route.a
 summaryVariant.decision_route.active={transport:'direct_api',provider:'openai',requested_model:'api-model',source:'default',available:true};summaryVariant.decision_route.effective={state:'fallback',transport:'direct_api',model:'api-model'};assert(ctx.judgmentSummary(summaryVariant).summary.startsWith('OpenAI · api-model'));
 ctx.renderExecutionConnection(settings);
 // Truthful state matrix: selected route, saved credential and observed check remain distinct.
-for(const [login,label,kind] of [['signed-out','로그인 필요','attention'],['unchecked','로그인 확인 전','neutral'],['unknown','로그인 상태 확인 필요','attention'],['token-saved','토큰 저장됨 · 로그인 확인 전','neutral'],['sidecar','실행 환경에서 인증 관리','neutral'],['signed-in','로그인 확인됨','neutral']]){
+for(const [login,label,kind] of [['signed-out','로그인 필요','attention'],['unchecked','로그인 확인 전','neutral'],['unknown','로그인 상태 확인 필요','attention'],['token-saved','토큰 저장됨 · 로그인 확인 전','neutral'],['signed-in','로그인 확인됨','neutral']]){
  const view=ctx.mainAiView(settingsFor('codex',{codex:sub('codex',{login:{state:login}})}));
- assert.equal(view.state,label);assert.equal(view.kind,kind);assert.equal(view.checkable,login!=='sidecar');
+ assert.equal(view.state,label);assert.equal(view.kind,kind);assert.equal(view.checkable,true);
 }
 // Only finite numeric evidence times can supersede a failed subscription check.
 for(const [loginTime,checkTime,kind] of [
@@ -290,14 +290,6 @@ assert(descendants($('active-ai')).find(node=>node.dataset.disclosure==='technic
  assert($('ai-chooser-list').textContent.includes('자동 (api-default)'));dialog.close();
  ctx.renderExecutionConnection(settingsFor('claude-code',{'claude-code':sub('claude-code',{model:''})}));
  assert($('active-ai').textContent.includes('CLI 기본값'));
- // #679 review P1: the isolated sidecar takes no model - no field, and 확인하고 사용 clears a stored one.
- const isolatedNote='격리 런타임 배포는 작업 모델 지정을 지원하지 않아 CLI 기본 모델을 씁니다.';
- ctx.renderExecutionConnection(settingsFor('codex',{codex:sub('codex',{model:'gpt-5.6-luna',model_selectable:false,model_note:isolatedNote})}));
- assert($('active-ai').textContent.includes(isolatedNote));
- ctx.openAiChooser(changeButton);calls.length=0;
- assert(!descendants($('ai-chooser-list')).some(node=>node.tag==='select'&&node.name==='main-ai-model'),'no model field on an isolated route');
- await ctx.applyAiChoice($('ai-chooser-apply'));
- same(calls.find(call=>call.path==='/api/main-ai/activate'),{path:'/api/main-ai/activate',body:{route:'codex',model_mode:'auto',effort:''}});
  clearModelLists();
  // #782 compact account/model layout, local drafts and deferred completion isolation.
  settings=settingsFor('codex',{codex:sub('codex',{model_mode:'pinned',model:'server-model'}),anthropic:api('anthropic',{key:{saved:true,pending:false}})},{model_lists:{codex:{models:[{id:'draft-model'}]}}});

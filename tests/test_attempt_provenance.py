@@ -192,15 +192,11 @@ class RecordedAttemptInputs(unittest.TestCase):
 
 
 class RouteAttemptInputs(unittest.TestCase):
-    def _cli(self, engine=None, isolated=None):
+    def _cli(self, engine=None):
         tmp = tempfile.TemporaryDirectory(); self.addCleanup(tmp.cleanup)
         self.store = QuickStore(Path(tmp.name) / 'state')
-        options = {}
-        if isolated is not None:
-            from personal_agent.isolated_mcp_proxy import TaskCapabilityRegistry
-            options = {'isolated_engine_adapter': isolated, 'isolated_mcp_registry': TaskCapabilityRegistry()}
         service = AgentService(self.store, subscription_engines=SubscriptionEngines(finder=lambda c: '/runtime/' + c, clock=lambda: 1),
-                               execution_adapter=engine or _Engine(), **options)
+                               execution_adapter=engine or _Engine())
         service.connect_subscription_engine({'engine': 'codex', 'officially_authenticated': True})
         self.store.enqueue('hello', 'k1')
         service.run_one()
@@ -276,34 +272,6 @@ class RouteAttemptInputs(unittest.TestCase):
         launched.meta = {'argv': ['codex', 'exec']}
         record = self._cli(_Engine(fail=launched))
         self.assertEqual(record['attempt_inputs'][0]['input'], 'unknown')
-
-    def test_isolated_route_records_the_sidecar_listing_as_unavailable(self):
-        token = secrets.token_urlsafe(32)
-
-        class Isolated:
-            def issue_task_token(self, **kwargs):
-                return token
-
-            def execute(self, **kwargs):
-                return 'isolated answer'
-        record = self._cli(isolated=Isolated())
-        entry = record['attempt_inputs'][-1]
-        self.assertEqual((entry['route'], entry['input'], entry['instructions_channel']), ('isolated', 'sent', 'prompt'))
-        self.assertEqual([tool['name'] for tool in entry['offered']['tools']], ['list_notes'])
-        self.assertEqual(entry['served'], attempt_identity.unavailable('isolated-mcp:sidecar',
-                                                                       'served inside the isolated sidecar; not observed by Still'))
-        self.assertNotIn(token, json.dumps(record))
-
-    def test_isolated_failure_before_dispatch_is_not_sent(self):
-        class Isolated:
-            def issue_task_token(self, **kwargs):
-                raise ValueError('prompt is empty')
-
-            def execute(self, **kwargs):
-                raise AssertionError('never dispatched')
-        record = self._cli(isolated=Isolated())
-        self.assertEqual(record['attempt_inputs'][0]['input'], 'not-sent')
-
 
 if __name__ == '__main__':
     unittest.main()

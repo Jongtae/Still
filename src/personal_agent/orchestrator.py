@@ -673,13 +673,12 @@ def worker_catalogue(service):
     catalog read, at most once a day (#1406).  A route other than
     the current Main AI is available only when the owner already connected it
     with 확인하고 사용 (its check passed) and nothing observed since says it
-    cannot run: a subscription CLI must be installed and not signed out (the
-    isolated deployment serves only its own engine; a strict-isolated CLI
-    needs its own qualification); an API route must still hold the key that
-    passed the tool-call probe.
+    cannot run: a subscription CLI must be installed and not signed out (a
+    strict-isolated CLI needs its own qualification); an API route must still
+    hold the key that passed the tool-call probe.
     """
     from .agent_runtime import BROWSER_ACTIONS
-    from .bounded_execution import BOUNDED_PROFILE, HOST_CLI_PROFILES, ISOLATED_PROFILE, STRICT_PROFILE, profile_actions
+    from .bounded_execution import BOUNDED_PROFILE, HOST_CLI_PROFILES, STRICT_PROFILE, profile_actions
     from .decision_routes import RANKED_MODELS, known_models
     from .main_ai import CHECKS, KEY_META, SUBSCRIPTION_ROUTES, api_route_of, key_slot
     store = service.store
@@ -697,7 +696,6 @@ def worker_catalogue(service):
     listed = store.config('decision_model_lists', {})
     refused = refused_models(store)
     cooling = usage_cooldowns(store)
-    isolated =bool(getattr(service, 'isolated_engine_adapter', None))
     profile = service.subscription_isolation()['profile']
     host_profile = profile if profile in HOST_CLI_PROFILES else STRICT_PROFILE
     package_tools = sorted({tool['id'] for package in service.runtime_packages() for tool in package['tools']})
@@ -721,44 +719,39 @@ def worker_catalogue(service):
         if route_id in SUBSCRIPTION_ROUTES:
             login = (row.get('login') or {}).get('state')
             configured = service.main_ai.subscription_model(route_id)
-            if isolated:
-                reason = '' if route_id == current else 'isolated'
-                tools = list(profile_actions(ISOLATED_PROFILE))
-                models = []
-            else:
-                reason = ('not_installed' if not row.get('installed') else 'signed_out' if login == 'signed-out'
-                          else 'not_connected' if route_id != current and not checked else '')
-                if not reason and host_profile != BOUNDED_PROFILE:
-                    _facade, options = service.subscription_facade(route_id)
-                    reason = '' if options.get('qualification') else 'strict_unqualified'
-                tools = [*profile_actions(host_profile), 'web_search']
-                models = runnable_models(service, route_id, configured, known_models(route_id, listed), refused)
-                # #1434: the effort levels the installed CLI declares for each model.
-                lookup = getattr(getattr(service, 'decision_routes', None), 'bundled_efforts', None)
-                try:
-                    declared = lookup(route_id) if callable(lookup) else {}
-                except Exception:
-                    declared = {}
-                worker['model_efforts'] = {model: list(declared.get(model) or ()) for model in models
-                                           if isinstance(declared, dict) and declared.get(model)}
-                # #1439: what the installed CLI says each listed model is for.
-                lookup = getattr(getattr(service, 'decision_routes', None), 'bundled_notes', None)
-                try:
-                    notes = lookup(route_id) if callable(lookup) else {}
-                except Exception:
-                    notes = {}
-                worker['model_notes'] = {model: notes[model] for model in models
-                                         if isinstance(notes, dict) and isinstance(notes.get(model), str)}
-                if configured and configured in (refused.get(route_id) or set()):
-                    # #735 review: the owner's configured model was refused for this
-                    # account; "" resolves to the next runnable model instead.
-                    reason = reason or ('' if models else 'default_model_refused')
+            reason = ('not_installed' if not row.get('installed') else 'signed_out' if login == 'signed-out'
+                      else 'not_connected' if route_id != current and not checked else '')
+            if not reason and host_profile != BOUNDED_PROFILE:
+                _facade, options = service.subscription_facade(route_id)
+                reason = '' if options.get('qualification') else 'strict_unqualified'
+            tools = [*profile_actions(host_profile), 'web_search']
+            models = runnable_models(service, route_id, configured, known_models(route_id, listed), refused)
+            # #1434: the effort levels the installed CLI declares for each model.
+            lookup = getattr(getattr(service, 'decision_routes', None), 'bundled_efforts', None)
+            try:
+                declared = lookup(route_id) if callable(lookup) else {}
+            except Exception:
+                declared = {}
+            worker['model_efforts'] = {model: list(declared.get(model) or ()) for model in models
+                                       if isinstance(declared, dict) and declared.get(model)}
+            # #1439: what the installed CLI says each listed model is for.
+            lookup = getattr(getattr(service, 'decision_routes', None), 'bundled_notes', None)
+            try:
+                notes = lookup(route_id) if callable(lookup) else {}
+            except Exception:
+                notes = {}
+            worker['model_notes'] = {model: notes[model] for model in models
+                                     if isinstance(notes, dict) and isinstance(notes.get(model), str)}
+            if configured and configured in (refused.get(route_id) or set()):
+                # #735 review: the owner's configured model was refused for this
+                # account; "" resolves to the next runnable model instead.
+                reason = reason or ('' if models else 'default_model_refused')
             if not browser:
                 tools = [tool for tool in tools if tool not in BROWSER_ACTIONS]
             # #1197/#1296: a CLI turn runs with the owner's AI connections while they are on; the decision
             # model is told which owner services that worker reads itself (reviewed read operations only):
             # Claude Code's claude.ai connectors, and the MCP servers the owner confirmed for that worker.
-            if (route_id in owner_mcp.ENGINES and not isolated and callable(getattr(service, 'ai_connections_enabled', None))
+            if (route_id in owner_mcp.ENGINES and callable(getattr(service, 'ai_connections_enabled', None))
                     and service.ai_connections_enabled()):
                 store = getattr(service, 'store', None)
                 seed = service.reviewed_connector_reads()

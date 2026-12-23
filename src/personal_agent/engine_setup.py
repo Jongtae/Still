@@ -9,7 +9,7 @@ import sys
 import time
 
 from .quickstart_service import (BOUNDED_PROFILE, HOST_CLI_PROFILES, STRICT_PROFILE, TOOL_PROBE, AgentOSMcpTools,
-                                 msg, profile_status, ProviderError, ReadOnlyAgentOSMcpTools,
+                                 msg, profile_status, ProviderError,
                                  StrictIsolatedAgentOSMcpTools, validate_model, ws)
 
 
@@ -27,8 +27,6 @@ class EngineSetup:
         whether the current CLI, platform or paths no longer match them.
         """
         service=self.service
-        if service.isolated_engine_adapter:
-            return profile_status(ReadOnlyAgentOSMcpTools.PROFILE)
         selection=service.subscription_isolation()
         if selection['profile']==service.UNRECOGNISED_PROFILE:
             return {'profile':service.UNRECOGNISED_PROFILE,'mode':'bounded-agentos-mcp','trust':'unknown',
@@ -115,8 +113,6 @@ class EngineSetup:
         service=self.service
         if not isinstance(body,dict) or body.get('profile') not in HOST_CLI_PROFILES:
             raise ValueError(msg('quickstart_service.select_execution_profile'))
-        if service.isolated_engine_adapter:
-            raise ValueError(msg('quickstart_service.sidecar_profile'))
         profile=body['profile']
         if profile==BOUNDED_PROFILE:
             with service.lock:
@@ -154,8 +150,6 @@ class EngineSetup:
             item['authentication']=connected.get('authentication','') if item['connected'] else ''
             # Last observed login check (#571); never run on page entry.
             item['login']=dict((service.store.config('engine_login',{}) or {}).get(engine['id']) or {'state':'unchecked'})
-            # The isolated sidecar owns its own CLI login; host state would mislead.
-            if service.isolated_engine_adapter:item['login']={'state':'sidecar'}
             if engine['id']=='claude-code':item['credential']=bool(service.store.secret('claude_code_token'))
             engines.append(item)
         return {'engines':engines, 'selected':connected.get('id','')}
@@ -165,7 +159,6 @@ class EngineSetup:
         service=self.service
         from .subscription_engines import ENGINES
         if engine_id not in ENGINES:raise ValueError(msg('quickstart_service.select_subscription_engine'))
-        if service.isolated_engine_adapter:return {'state':'sidecar'}
         checker=getattr(service.execution_adapter,'login_status',None)
         # Resolve the CLI exactly as discovery does, so the check and the
         # installed/selectable state describe the same binary.
@@ -298,9 +291,7 @@ class EngineSetup:
         # with, before switching. A known sign-out refuses the switch; an
         # unknown result is allowed only as this explicit owner action and is
         # labelled as unconfirmed.
-        # The isolated sidecar owns its own CLI login, so the host check does
-        # not describe it.
-        if not service.isolated_engine_adapter and callable(getattr(service.execution_adapter,'login_status',None)):
+        if callable(getattr(service.execution_adapter,'login_status',None)):
             login=service.check_engine_login(record['id'])
             if login['state']=='signed-out':
                 from .subscription_engines import ENGINES

@@ -2,8 +2,7 @@
 
 Evidence is disposable, model-free process integration. Only the underlying
 network/document targets are synthetic; serve, facade, broker, shared Work
-ledger, installed SDK transport and dispatcher execute normally. The separate
-isolated-engine bridge is outside this migration's supported profiles.
+ledger, installed SDK transport and dispatcher execute normally.
 """
 import importlib.metadata
 import importlib.util

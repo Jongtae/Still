@@ -66,12 +66,12 @@ class Fixture:
                 "check": {"state": "failed", "failure": "auth", "checked_at": 1}},
         "subscription_cli": [
             {"id": "codex", "name": "Codex", "installed": True, "login": "signed-in", "model_selection": "supported",
-             "destination": "OpenAI (Codex 구독 계정)", "isolated_deployment": False,
+             "destination": "OpenAI (Codex 구독 계정)",
              "ranked_models": ["gpt-5.6-luna", "gpt-5.6-terra"],
              "model_efforts": {"gpt-5.6-luna": ["low", "medium", "high"], "gpt-5.6-terra": ["low", "medium", "high"]},
              "check": {"state": "active", "observed_model": "not reported", "checked_at": 1}},
             {"id": "claude-code", "name": "Claude Code", "installed": True, "login": "signed-out", "model_selection": "unchecked",
-             "destination": "Anthropic (Claude Code 구독 계정)", "isolated_deployment": False,
+             "destination": "Anthropic (Claude Code 구독 계정)",
              "ranked_models": ["haiku", "sonnet"], "model_efforts": {"haiku": [], "sonnet": ["low", "medium", "high", "xhigh", "max"]}}],
         "suite_version": "decision-qualification/3"}
     model = {"provider": "openai", "endpoint": "https://example.invalid/v1", "model": "fixture-model"}

@@ -64,7 +64,7 @@ The Python package is `src/personal_agent`, and the `agentos` command starts at 
 | Owner state | `owner_model`, `memory_service`, `personal_knowledge`, `current_context`, `context_inbox`, `information_use` | Owner model upkeep, Memory and candidates, local retrieval, current context, per-Work information-use audit |
 | Files | `file_workspace`, `folder_grants`, `document_reader`, `draft_formats` | Connected folders (read-only references, new result files) and document extraction |
 | Connectors | `gmail`, `calendar`, `google_calendar`, `google_drive_read`, `connector_contract`, `connector_http`, `connector_revocation` | Owner-bound accounts, destination containment and disconnect |
-| Isolation and code runs | `code_run`, `isolated_engine_gateway`, `isolated_mcp_proxy`, `limited_egress_proxy`, `sandbox/` | Running code and engines with scoped capabilities and default-deny egress |
+| Isolation and code runs | `code_run`, `sandbox/` | Running code with scoped capabilities and default-deny egress |
 | Browser | `browser_session`, `browser_worker`, `browser_jar`, `cli_browser_relay` | Browser actions in the owner's signed-in profile |
 | Settings and web UI | `settings_orchestrator`, `web/` | Conversation-first settings and the local web page. Read `web/AGENTS.md` before changing `web/`. |
 

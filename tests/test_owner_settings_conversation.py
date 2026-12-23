@@ -23,7 +23,7 @@ from urllib.request import HTTPCookieProcessor, Request, build_opener
 
 from personal_agent.messages import msg
 from personal_agent.agent_runtime import SETTINGS_ACTIONS, Capabilities, recorded_arguments
-from personal_agent.bounded_execution import (BOUNDED_PROFILE, ISOLATED_PROFILE, STRICT_PROFILE, profile_actions,
+from personal_agent.bounded_execution import (BOUNDED_PROFILE, STRICT_PROFILE, profile_actions,
                                               route_unavailable)
 from personal_agent.providers import ModelAdapter
 from test_openai_responses_994 import responses_reply
@@ -296,10 +296,8 @@ class ToolSurface(_Case):
         self.assertFalse(SETTINGS_ACTIONS & names(self.caps()))
         self.assertEqual(SETTINGS_ACTIONS & names(self.caps(settings=lambda *a: None)), SETTINGS_ACTIONS)
         self.assertLessEqual(SETTINGS_ACTIONS, set(profile_actions(BOUNDED_PROFILE)))
-        for profile in (STRICT_PROFILE, ISOLATED_PROFILE):
-            with self.subTest(profile=profile):
-                self.assertFalse(SETTINGS_ACTIONS & set(profile_actions(profile)))
-                self.assertLessEqual(SETTINGS_ACTIONS, set(route_unavailable(profile)))
+        self.assertFalse(SETTINGS_ACTIONS & set(profile_actions(STRICT_PROFILE)))
+        self.assertLessEqual(SETTINGS_ACTIONS, set(route_unavailable(STRICT_PROFILE)))
         delegated = self.caps(settings=lambda *a: {'applied': True}, delegated=True)
         with self.assertRaisesRegex(Exception, '설정'):
             delegated.execute('settings_change', {'category': 'current_context', 'setting': 'enabled', 'value': 'on'})

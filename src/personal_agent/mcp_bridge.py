@@ -3,7 +3,6 @@
 The host-only MCP SDK owns stdio framing and JSON-RPC response correlation.
 Still retains handshake negotiation, the supported method/tool profiles,
 serialized execution and Work/Grant/secret/effect/Event/Evidence callbacks.
-The isolated engine bridge keeps its separate envelope contract.
 #673 owner decision: peer Work returns before opening a store; its MCP
 discovery and calls are served exclusively by the scoped host relay.
 """
@@ -210,9 +209,9 @@ CALL_ARRIVED = ContextVar('still_bridge_call_arrived', default=None)
 def _serve_stdio(handle, concurrent=None):
     """Adapt the exact-pinned SDK's public dispatcher to Still callbacks.
 
-    Imports stay here so importing the host facade does not require the SDK
-    in the isolated engine's base package. No SDK Server/session registration
-    is used: it would add methods and require a different initialize shape.
+    Imports stay here so importing the host facade does not require the SDK.
+    Server/session registration would add methods and require a different
+    initialize shape.
     """
     import anyio
     from mcp import MCPError
@@ -594,8 +593,8 @@ def serve(data, job_id, provenance=(), native_search=False, profile=BOUNDED_PROF
             if ai_connections and relay:
                 # The permission prompt is only for the CLI that invokes it outside the model's allowlist.
                 if connector_permission_prompt:
-                    extra.append(mcp_tool(CONNECTOR_PERMISSION_DEFINITION, 'bounded_write', profile))
-                extra.append(mcp_tool(CONNECTOR_APPROVAL_NOTE_DEFINITION, 'bounded_write', profile))
+                    extra.append(mcp_tool(CONNECTOR_PERMISSION_DEFINITION, 'bounded_write'))
+                extra.append(mcp_tool(CONNECTOR_APPROVAL_NOTE_DEFINITION, 'bounded_write'))
             result = {'tools': tools.definitions() + extra}
             # #825: the definitions this bridge actually served, on the host's turn record.
             with served_workers_lock:

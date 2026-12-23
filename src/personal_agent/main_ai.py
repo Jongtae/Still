@@ -71,13 +71,7 @@ SUBSCRIPTION_MODELS = 'subscription_engine_models'
 MAIN_AI_CHOICES = 'main_ai_model_choices'
 #: Owner-visible note for the Codex model row.
 CODEX_CONFIG_NOTE = (msg('main_ai.agentos_isolates_your_personal_codex_settings'))
-#: The isolated sidecar deployment has a closed request contract (prompt,
-#: engine, bearer, task id; `isolated_engine_sidecar._validate`) and a pinned
-#: CLI image, so it takes no model: the setting is hidden and refused there
-#: instead of being silently ignored (#679 review).
-ISOLATED_MODEL_NOTE = msg('main_ai.the_isolated_runtime_deployment_does_not')
 #: #701: owner-facing reasons of the per-route agency line (Settings › AI 연결).
-ISOLATED_AGENCY_TEXT = msg('main_ai.the_isolated_runtime_deployment_offers_neither')
 STRICT_BROWSER_TEXT = msg('main_ai.the_strict_isolated_profile_does_not')
 CLI_SEARCH_NOTE = msg('main_ai.turned_off_only_for_a_task')
 CLI_NOT_INSTALLED_TEXT = msg('main_ai.the_cli_was_not_found_on')
@@ -88,7 +82,7 @@ CLI_SIGNED_OUT_TEXT = msg('main_ai.the_cli_is_not_signed_in')
 #: ``{'enabled': bool, 'routes': [subscription route ids]}``.  The Main AI is always included.
 TOGETHER = 'combined_ai'
 #: #1425: the owner-facing reason a CLI cannot be ticked.
-TOGETHER_REASONS = {'isolated': msg('main_ai.together_isolated'), 'not_installed': CLI_NOT_INSTALLED_TEXT,
+TOGETHER_REASONS = {'not_installed': CLI_NOT_INSTALLED_TEXT,
                     'signed_out': CLI_SIGNED_OUT_TEXT, 'not_connected': msg('main_ai.together_not_connected')}
 
 
@@ -247,7 +241,7 @@ class MainAiRoutes:
                 from .orchestrator import clear_usage_limit
                 clear_usage_limit(self.store, route_id)
 
-    def agency(self, route_id, isolated, saved_key=False, engine=None):
+    def agency(self, route_id, saved_key=False, engine=None):
         """#701: whether this route's own web search and the browser tools are available, and why not.
 
         Read-only: stored configuration and remembered observations only, no
@@ -274,8 +268,6 @@ class MainAiRoutes:
         if route_id in SUBSCRIPTION_ROUTES:
             host_profile = self.service.subscription_isolation()['profile'] if hasattr(self.service, 'subscription_isolation') \
                 else BOUNDED_PROFILE
-            if isolated:
-                return {'search': row(False, 'isolated', ISOLATED_AGENCY_TEXT), 'browser': row(False, 'isolated', ISOLATED_AGENCY_TEXT)}
             engine = engine if isinstance(engine, dict) else {}
             if not engine.get('installed'):
                 return {'search': row(False, 'not_installed', CLI_NOT_INSTALLED_TEXT),
@@ -317,7 +309,6 @@ class MainAiRoutes:
         model = self.store.config('model', {}) or {}
         meta, checks = self._meta(), self._checks()
         engines = {item['id']: item for item in self.service.subscription_engine_status()['engines']}
-        isolated = bool(getattr(self.service, 'isolated_engine_adapter', None))
         model_test = self.store.config('model_test')
         routes = []
         for route_id in CHOOSER_ORDER:
@@ -337,16 +328,12 @@ class MainAiRoutes:
                                'destination': destination, 'cloud': cloud, 'installed': bool(engine_row.get('installed')),
                                'login': login, 'credential': bool(engine.get('credential')), 'check': check,
                                # #679: '' means the CLI's own default.
-                               # Shown even when isolated, so a refused Work names it;
-                               # 확인하고 사용 there clears it.
                                'model': self.subscription_model(route_id),
                                'model_mode': choice['mode'], 'default_model': '', 'effort': choice['effort'],
-                               'model_selectable': not isolated,
-                               'model_note': ISOLATED_MODEL_NOTE if isolated
-                               else CODEX_CONFIG_NOTE if route_id == 'codex' else '',
-                               'agency': self.agency(route_id, isolated, engine=engine),
-                               # The isolated deployment runs its sidecar, never either transport.
-                               **({} if isolated else self._transport(route_id, cloud))})
+                               'model_selectable': True,
+                               'model_note': CODEX_CONFIG_NOTE if route_id == 'codex' else '',
+                               'agency': self.agency(route_id, engine=engine),
+                               **self._transport(route_id, cloud)})
                 continue
             preset = API_ROUTES[route_id]
             saved = bool(self.store.secret(key_slot(route_id)))
@@ -358,7 +345,7 @@ class MainAiRoutes:
                            'key': {'saved': saved, 'saved_at': (meta.get(route_id) or {}).get('saved_at') if saved else None,
                                    # A replaced key of the current route is used only after 확인하고 사용.
                                    'pending': bool(current == route_id and saved and not active_key)},
-                           'check': check, 'agency': self.agency(route_id, isolated, saved)})
+                           'check': check, 'agency': self.agency(route_id, saved)})
         last = None
         if current in SUBSCRIPTION_ROUTES:
             login = (engines.get(current) or {}).get('login') or {}
@@ -373,7 +360,7 @@ class MainAiRoutes:
             other = {'provider': model.get('provider', ''), 'model': model.get('model', ''),
                      'destination': str(model.get('endpoint', ''))}
         return {'current': current, 'routes': routes, 'last_check': last, 'other': other,
-                'order': list(CHOOSER_ORDER), 'together': self._together(routes, current, isolated)}
+                'order': list(CHOOSER_ORDER), 'together': self._together(routes, current)}
 
     def _transport(self, route_id, cloud=None):
         """#1554: how this subscription AI's Work turns reach it, for a read-only Settings line.
@@ -411,8 +398,6 @@ class MainAiRoutes:
         every adapter.  Returns whether an install was started.
         """
         from .bounded_execution import ACP_ADAPTERS
-        if getattr(self.service, 'isolated_engine_adapter', None):
-            return False
         current = self.current()
         installed = {row['id'] for row in self.service.subscription_engine_status()['engines'] if row.get('installed')}
         clouds = getattr(self.service, 'cloud_engines', None)
@@ -452,18 +437,15 @@ class MainAiRoutes:
         return {'enabled': row.get('enabled') is True, 'routes': [item for item in SUBSCRIPTION_ROUTES if item in routes]}
 
     @staticmethod
-    def _joinable(row, current, isolated):
+    def _joinable(row, current):
         """'' when the CLI ``row`` may join the Main AI, else the reason it may not (#1425).
 
         The rule the worker catalogue applies to a route other than the Main AI
         (#710): installed, not last seen signed out, and connected once with
-        확인하고 사용 (its check passed).  The isolated deployment runs only the
-        Main AI's engine.  Read from the status row only: no subprocess, no model.
+        확인하고 사용 (its check passed). Read from the status row only: no subprocess, no model.
         """
         if row['id'] == current:
             return 'main_ai'
-        if isolated:
-            return 'isolated'
         if not row.get('installed'):
             return 'not_installed'
         if (row.get('login') or {}).get('state') == 'signed-out':
@@ -472,13 +454,13 @@ class MainAiRoutes:
             return 'not_connected'
         return ''
 
-    def _together(self, routes, current, isolated):
+    def _together(self, routes, current):
         stored = self._together_stored()
         candidates = []
         for row in routes:
             if row['kind'] != 'subscription':
                 continue
-            reason = self._joinable(row, current, isolated)
+            reason = self._joinable(row, current)
             candidates.append({'id': row['id'], 'name': row['name'], 'destination': row.get('destination') or '',
                                'ticked': row['id'] in stored['routes'], 'joinable': not reason, 'reason': reason,
                                'reason_text': TOGETHER_REASONS.get(reason, '')})
@@ -555,8 +537,7 @@ class MainAiRoutes:
             if isinstance(model, str):
                 model = model.strip()
             mode = body.get('model_mode')
-            isolated = route_id in SUBSCRIPTION_ROUTES and bool(getattr(self.service, 'isolated_engine_adapter', None))
-            effort = body.get('effort') if 'effort' in body else ('' if isolated else saved.get('effort', ''))
+            effort = body.get('effort') if 'effort' in body else saved.get('effort', '')
             if 'model_mode' in body and mode not in ('auto', 'pinned'):
                 raise MainAiError('모델 방식은 자동 또는 고정 중에서 고르세요.' + unchanged)
             if not isinstance(effort, str) or (effort and not valid_effort(effort)):
@@ -565,8 +546,6 @@ class MainAiRoutes:
                 raise MainAiError('고정할 모델을 목록에서 고르세요.' + unchanged)
             if model and not valid_model_id(model):
                 raise MainAiError('모델 이름 형식을 확인하세요.' + unchanged)
-            if isolated and (mode == 'pinned' or model or effort):
-                raise MainAiError(ISOLATED_MODEL_NOTE + unchanged)
             if mode == 'auto':
                 model = '' if route_id in SUBSCRIPTION_ROUTES else API_ROUTES[route_id]['model']
             self.migrate()
@@ -618,22 +597,18 @@ class MainAiRoutes:
         # #679: an explicit Work model for this CLI ('' clears it to the CLI
         # default); checked for shape before anything else changes.
         from .decision_adapters import valid_model_id
-        isolated = bool(getattr(self.service, 'isolated_engine_adapter', None))
         if model_name is not None:
             model_name = model_name.strip() if isinstance(model_name, str) else model_name
             if model_name and not valid_model_id(model_name):
                 raise MainAiError('모델 이름 형식을 확인하세요. 현재 기본 AI와 판단 AI는 그대로입니다.')
-            if model_name and isolated:
-                raise MainAiError(ISOLATED_MODEL_NOTE + ' 현재 기본 AI와 판단 AI는 그대로입니다.')
         name = ENGINE_NAMES[route_id]
         used = self.subscription_model(route_id) if model_name is None else model_name
         verdict = ''
-        if used and not isolated:
+        if used:
             verdict = self._check_model(route_id, used)
             if verdict == 'refused' and model_name is not None:
                 raise MainAiError(msg('main_ai.model_refused', name=name, model=used))
-        # The isolated sidecar takes no model, and every Work with a saved one is refused.
-        stale = bool(used) and model_name is None and (isolated or verdict == 'refused')
+        stale = bool(used) and model_name is None and verdict == 'refused'
         try:
             # The owner's 확인하고 사용 is the login attestation; the CLI's own
             # login check runs first and a known sign-out refuses the switch.
