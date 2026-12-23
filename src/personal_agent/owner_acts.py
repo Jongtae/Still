@@ -74,7 +74,7 @@ ANSWERS = {
     KIND_MEMORY_PROPOSAL: 'approve remembers the facts shown; decline does not remember them',
     KIND_PREPARATION: 'approve schedules what was proposed; decline does not',
     KIND_RESERVATIONS: 'approve keeps all of these reservations as scheduled; decline cancels all of these reservations',
-    KIND_RULES: 'approve keeps these rule changes; decline undoes them, so the rules before them apply again',
+    KIND_RULES: 'approve keeps these changes; decline undoes them, so what applied before them applies again',
     KIND_TERMS: ('approve confirms exactly these terms, which then apply; decline leaves them unconfirmed, '
                  'and what applied before keeps applying'),
 }
@@ -226,9 +226,14 @@ class OwnerActs:
         terms_service = self.service.preparations_service.terms_service
         with self.service.store.db() as db:
             changes = terms_service.reply_rule_changes(turn['job_id'], db)
-        shown_at = self._shown_at(turn) if changes else None
-        return [{'kind': KIND_RULES, 'message_id': target, 'shown_text': text, 'shown_at': shown_at, 'expires_at': None,
-                 'ref': {'work_id': turn['job_id'], 'ranges': [found]}} for found, text in changes]
+            applied = terms_service.reply_applied_terms(turn['job_id'], db)
+        shown_at = self._shown_at(turn) if changes or applied else None
+        # #2182: terms the owner ordered changed and the rules changed with them are one order, undone together.
+        sets = [(applied, changes)] if applied else [([], [change]) for change in changes]
+        return [{'kind': KIND_RULES, 'message_id': target, 'shown_text': '\n\n'.join(text for _f, text in terms + rules),
+                 'shown_at': shown_at, 'expires_at': None,
+                 'ref': {'work_id': turn['job_id'], 'ranges': [found for found, _t in rules],
+                         'terms': [found for found, _t in terms]}} for terms, rules in sets]
 
     def _reply_reservations(self, job, target, turn):
         """Reservations set up by the Work that sent this reply in the current pairing (#1907)."""
@@ -519,6 +524,10 @@ class OwnerActs:
                     LOG.info('line rule undone by owner answer id=%s version=%s', line_id, versions)
                 except el.LineRefusal:
                     stale = True
+            terms_undone = [service.preparations_service.terms_service.undo_applied(found, job) for found in ref['terms']]
+        language = owner_language(service.store, ref['work_id'])
+        if any(terms_undone):
+            return '\n'.join([msg('lines.terms_undone', language)] + [msg('lines.undone', language)] * undone)
         return msg('lines.undone' if undone else 'lines.undo_stale', owner_language(service.store, ref['work_id']))
 
     def _settle_terms(self, ref, approve, job, by):

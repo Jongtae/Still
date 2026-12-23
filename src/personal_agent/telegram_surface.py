@@ -224,7 +224,7 @@ class TelegramSurface(ConversationSurface):
         # #798: a line's announcement carries its stop control; a standing rule's restatement its undo.
         if kind.startswith(entrusted_lines.NOTICE_OPENED):
             return {'inline_keyboard':[[{'text':msg('button.line_stop'),'callback_data':f"p7k:{nid}:stop"}]]}
-        if kind.startswith(entrusted_lines.NOTICE_RULE):
+        if kind.startswith((entrusted_lines.NOTICE_RULE, entrusted_lines.NOTICE_TERMS_APPLIED)):
             return {'inline_keyboard':[[{'text':msg('button.undo'),'callback_data':f"p7k:{nid}:undo"}]]}
         # #1838: a terms version's confirmation, bound to that version and its digest (C17 owner path).
         if kind.startswith(entrusted_lines.NOTICE_TERMS):
@@ -333,7 +333,8 @@ class TelegramSurface(ConversationSurface):
                         elif (notification['kind'] in (prep.CHECK_DISPATCH_NOTICE_KIND, prep.LOSS_CAP_NOTICE_KIND)
                               # #1227: one Work's rule changes can be long; Undo goes on the last part.
                               or notification['kind'].startswith((prep.SELF_CHANGE_NOTICE_PREFIX,
-                                                                 entrusted_lines.NOTICE_RULE, entrusted_lines.NOTICE_TERMS))):
+                                                                 entrusted_lines.NOTICE_RULE, entrusted_lines.NOTICE_TERMS,
+                                                                 entrusted_lines.NOTICE_TERMS_APPLIED))):
                             # Full receipts and proposals can exceed a Telegram message.
                             # Put any confirm or undo button on the last part.
                             while len(text)>3800:
@@ -886,6 +887,19 @@ class TelegramSurface(ConversationSurface):
                         changed=True
                     else:
                         alert=(msg('preparations.self_change_undo_stale'),False)
+                elif exact and parts[2]=='undo' and notification['kind'].startswith(entrusted_lines.NOTICE_TERMS_APPLIED):
+                    # #2182: put back the terms this notice's change replaced, while that change still applies.
+                    if service.preparations_service.terms_service.undo_applied(
+                            notification['fingerprint'],service.store.job(notification['job_id'])):
+                        LOG.info('line terms undone by owner button id=%s',line_id)
+                        service.store.update_notification(notification['id'],'line_undone')
+                        try:service.telegram.edit_message_text(sender,notification['message_id'],
+                                                               service._redact_known_secrets(msg('lines.terms_undone')),
+                                                               {'inline_keyboard':[]})
+                        except ProviderError:pass
+                        changed=True
+                    else:
+                        alert=(msg('lines.undo_stale'),False)
                 # Keep Undo working for open-matters notices that were already sent (#1228).
                 elif exact and parts[2]=='undo' and (rule_range or (
                         notification['kind'].startswith(entrusted_lines.NOTICE_PLAN) and version.isdecimal())):

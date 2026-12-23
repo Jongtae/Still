@@ -4953,6 +4953,7 @@ class PreparationsService:
         kind=notification['kind']
         fingerprint=str(notification.get('fingerprint') or '')
         if kind.startswith(el.NOTICE_TERMS):return self.terms_service.notice_text(notification)
+        if kind.startswith(el.NOTICE_TERMS_APPLIED):return self.terms_service.applied_notice_text(notification)
         if kind.startswith(el.NOTICE_PROTECTIVE):return self.protective_orders.notice_text(notification)
         if kind.startswith(el.NOTICE_ENTRUSTED):
             parts=fingerprint.split(':',2)

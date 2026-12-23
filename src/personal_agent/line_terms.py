@@ -7,9 +7,10 @@ items of an investment policy statement, and the one-screen summary it wrote for
 Terms are versions in the existing ``procedure_versions`` store under the reserved slot prefix ``terms:``
 (``procedures.TERMS_PREFIX``), saved through ``commit_version`` with an expected-version check, as a line's brief
 is.  A version is a **draft** until the owner confirms that exact version (its number and digest) through the
-authenticated owner-interaction path (C17): a supported button bound to it, or the owner's own typed words judged
-to ask for exactly it.  The confirmation is an Evidence row (``CONFIRMED_EVENT``); only ``confirm`` writes it, and
-the service calls ``confirm`` only from those two paths.  The previous confirmed version applies until a newer one
+authenticated owner-interaction path (C17): a supported button bound to it, the owner's own typed words judged
+to ask for exactly it, or, for a change to terms that already run, the typed message judged to order it (#2182).
+The confirmation is an Evidence row (``CONFIRMED_EVENT``); only ``confirm`` writes it, and the service calls
+``confirm`` only from those paths.  The previous confirmed version applies until a newer one
 is confirmed, so an amendment never runs before the owner confirms it.
 
 Terms grant nothing.  They have no authority, rung, Grant or amount field that code reads (an unknown field is
@@ -45,7 +46,9 @@ UNANSWERED_EVENT = 'line_terms_review_unanswered_told'
 #: How the owner confirmed: a supported button bound to the exact version, or the owner's own typed words.
 # #1913: a reaction on the reply that showed the exact version is the owner's act on that message, like its button.
 BY_BUTTON, BY_WORDS, BY_REACTION = 'owner-button', 'owner-answer', 'owner-reaction'
-CONFIRMED_BY = (BY_BUTTON, BY_WORDS, BY_REACTION)
+# #2182: the owner's own typed message ordered this change to terms that already run, or undid one it was told.
+BY_REQUEST, BY_UNDO = 'owner-request', 'owner-undo'
+CONFIRMED_BY = (BY_BUTTON, BY_WORDS, BY_REACTION, BY_REQUEST, BY_UNDO)
 
 #: Lifecycle states (contract: draft -> confirmed -> running -> review -> amended -> ended).
 DRAFT, RUNNING, REVIEW, AMENDED, ENDED = 'draft', 'running', 'review', 'amended', 'ended'

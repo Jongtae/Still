@@ -14383,6 +14383,36 @@
   "ja": "• お話がなく私が決めたこと: {value}",
   "zh": "• 您未说明、由我设定的内容：{value}"
  },
+ "lines.terms_applied_in_reply": {
+   "ko": "요청대로 「{title}」 조건을 바꿨고, 지금부터 적용돼요.\n{items}\n나머지는 그대로예요.",
+   "en": "I changed the terms of “{title}” as you asked, and they apply now.\n{items}\nThe rest stays the same.",
+   "ja": "お話のとおり「{title}」の条件を変え、いまから適用しています。\n{items}\nほかはそのままです。",
+   "zh": "已按你说的更改“{title}”的条款，现在开始适用。\n{items}\n其余保持不变。"
+ },
+ "lines.terms_rewrite_next": {
+  "ko": "아직 저장하지 않았어요. 소유자가 시킨 변경 말고도 달라진 곳이 있어요: {detail}\n시킨 것만 바꾸고 나머지 조건은 지금 조건의 글을 그대로 둔 채 draft_terms를 다시 부르세요. 고치면 확정을 묻지 않고 바로 적용돼요. 소유자에게는 묻지 마세요.",
+  "en": "Not saved yet. The text changes more than the owner ordered: {detail}\nCall draft_terms again changing only what they ordered and keeping the rest of the running terms word for word. Put right, it applies at once with no confirmation. Do not ask the owner.",
+  "ja": "まだ保存していません。オーナーが指示した変更のほかにも変わっているところがあります: {detail}\n指示されたところだけを変え、ほかはいまの条件の文をそのまま残して draft_terms をもう一度呼んでください。直せば確定を求めずすぐ適用されます。オーナーには尋ねないでください。",
+  "zh": "尚未保存。除了所有者要求的更改，还有其他变动：{detail}\n请只改所要求的部分，其余保持现行条款原文，再次调用 draft_terms。改正后无需确认即可生效。不要询问所有者。"
+ },
+ "lines.terms_undo_by_asking": {
+  "ko": "되돌리려면 알려 주세요.",
+  "en": "To undo it, just say so.",
+  "ja": "元に戻すときは、そう言ってください。",
+  "zh": "如需撤销，直接说即可。"
+ },
+ "lines.terms_undone": {
+   "ko": "조건을 바꾸기 전으로 되돌렸어요.",
+   "en": "The terms are back to what they were before the change.",
+   "ja": "条件を変更前に戻しました。",
+   "zh": "条款已恢复到更改之前。"
+ },
+ "lines.terms_applied_next": {
+   "ko": "소유자가 직접 시킨 조건 변경이라 조건 {version}판이 지금 적용돼요. 확정을 다시 묻지 말고, 이 조건에 맞게 시킨 일을 바로 진행하세요. 바뀐 조건과 되돌리는 방법은 Still이 답 끝에 붙이니 되풀이하지 마세요.",
+   "en": "The owner ordered this change, so terms version {version} applies now. Do not ask them to confirm it; carry on with what they asked for under these terms. Still closes your reply with what changed and how to undo it, so do not repeat it.",
+   "ja": "オーナーが直接指示した条件の変更なので、条件の第{version}版がいま適用されます。確定を改めて求めず、この条件で頼まれたことをすぐ進めてください。変わった条件と元に戻す方法は Still が返信の最後に付けるので、繰り返さないでください。",
+   "zh": "这是所有者直接要求的条款更改，因此条款第 {version} 版现在生效。不要再请其确认，按这些条款立即进行所交代的事。更改内容和撤销方法由 Still 附在回复末尾，不要重复。"
+ },
  "lines.terms_change_in_reply": {
   "ko": "「{title}」에서 바뀌는 조건이에요.\n{items}\n나머지는 그대로예요. {previous} 이대로 좋으면 편하게 답하거나 👍를 눌러 주세요. 바꿀 곳이 있으면 말해 주세요.",
   "en": "This is what changes for “{title}”.\n{items}\nThe rest stays the same. {previous} If this is right, just say so or react with 👍. If not, tell me what to change.",
