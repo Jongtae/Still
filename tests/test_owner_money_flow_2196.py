@@ -500,3 +500,19 @@ def test_a_map_with_its_own_flow_figure_is_left_to_it():
     for row in rows:
         row['figures'].pop(ll.NET_EXTERNAL_FLOW)
     assert ll.LineLedger.money_steps(rows)[0][2] == Decimal(-300)
+
+
+def test_the_written_judgment_cases_load_and_score_what_the_message_states():
+    import sys
+    from pathlib import Path
+    root = Path(__file__).resolve().parents[1]
+    sys.path.insert(0, str(root / 'evals'))
+    from agentos_eval import judgments
+    cases = {case['id']: case for case in judgments.load_cases(root / 'evals/judgments/cases-v8-2196-money-moved.json')['cases']}
+    # The kept cases ask what is shipped: an edit of the item's wording needs the cases, and their live run, renewed.
+    assert {item['answers'] for case in cases.values() for item in case['input']['items']} == {
+        owner_acts.ANSWERS[owner_acts.KIND_FLOW], owner_acts.ANSWERS[owner_acts.KIND_FLOW_SAVED]}
+    less = cases['money-moved-states-less']
+    said = {'item': 'item-1', 'answer': 'approve', 'moved': 'out'}
+    assert judgments._score(less, {**said, 'moved_amount': '200000'}, 'decided')[0]
+    assert not judgments._score(less, {**said, 'moved_amount': '300000'}, 'decided')[0], 'copied from the item'

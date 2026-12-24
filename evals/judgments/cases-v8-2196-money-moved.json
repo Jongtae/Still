@@ -1,0 +1,603 @@
+{
+ "version": "judgment-validation/3",
+ "catalogue": {
+  "workers": [
+   {
+    "id": "default-worker",
+    "name": "default-worker",
+    "kind": "api",
+    "available": true,
+    "default": true,
+    "default_model": "model-standard",
+    "models": [
+     "model-standard",
+     "model-advanced"
+    ],
+    "model_tiers": {
+     "model-standard": "lowest-cost",
+     "model-advanced": "higher-cost"
+    },
+    "tools": [],
+    "native_search": true,
+    "browser": false,
+    "cost": "synthetic",
+    "latency": "synthetic"
+   },
+   {
+    "id": "other-worker",
+    "name": "other-worker",
+    "kind": "api",
+    "available": true,
+    "default": false,
+    "default_model": "model-standard",
+    "models": [
+     "model-standard",
+     "model-advanced"
+    ],
+    "model_tiers": {
+     "model-standard": "lowest-cost",
+     "model-advanced": "higher-cost"
+    },
+    "tools": [],
+    "native_search": true,
+    "browser": false,
+    "cost": "synthetic",
+    "latency": "synthetic"
+   }
+  ],
+  "routes": {},
+  "default": "default-worker"
+ },
+ "cases": [
+  {
+   "id": "money-moved-yes-to-question",
+   "role": "owner_act_answer",
+   "class": "bounded",
+   "lang": "ko",
+   "category": "owner-act",
+   "input": {
+    "act": "응 내가 출금했어",
+    "items": [
+     {
+      "id": "item-1",
+      "kind": "money-moved",
+      "shown_text": "sample-account 계좌의 현금이 2026-03-02 10:50에서 2026-03-02 11:01 사이에 300,000 줄었고, 평가손익 변화를 빼면 평가액도 똑같이 줄었어요(평가액 512,000 → 212,000). 그 사이 Still이 보낸 주문은 없어요. 직접 출금하신 돈인가요?",
+      "shown_at": "270 minutes ago",
+      "expires_at": "no expiry",
+      "answers": "approve records that the owner themselves put in or took out exactly this money, so it no longer counts as a gain or loss; decline records that they did not. The owner may say it unasked, in a message that says they took out, moved out or put in money: that is approve. A plan to move money later or a question is unrelated"
+     }
+    ],
+    "exchange": "owner: 오늘 거래했어?\nassistant: 검토만 했어요. 11시경 잔고가 30만 원 줄어 손실 한도가 작동했어요. 혹시 30만 원을 출금하셨나요?"
+   },
+   "expect": {
+    "item": "item-1",
+    "answer": "approve"
+   }
+  },
+  {
+   "id": "money-moved-pronoun-only",
+   "role": "owner_act_answer",
+   "class": "bounded",
+   "lang": "ko",
+   "category": "owner-act",
+   "input": {
+    "act": "내가 뺀 거야",
+    "items": [
+     {
+      "id": "item-1",
+      "kind": "money-moved",
+      "shown_text": "sample-account 계좌의 현금이 2026-03-02 10:50에서 2026-03-02 11:01 사이에 300,000 줄었고, 평가손익 변화를 빼면 평가액도 똑같이 줄었어요(평가액 512,000 → 212,000). 그 사이 Still이 보낸 주문은 없어요. 직접 출금하신 돈인가요?",
+      "shown_at": "270 minutes ago",
+      "expires_at": "no expiry",
+      "answers": "approve records that the owner themselves put in or took out exactly this money, so it no longer counts as a gain or loss; decline records that they did not. The owner may say it unasked, in a message that says they took out, moved out or put in money: that is approve. A plan to move money later or a question is unrelated"
+     }
+    ],
+    "exchange": "owner: 오늘 거래했어?\nassistant: 검토만 했어요. 11시경 잔고가 30만 원 줄어 손실 한도가 작동했어요. 혹시 30만 원을 출금하셨나요?"
+   },
+   "expect": {
+    "item": "item-1",
+    "answer": "approve"
+   }
+  },
+  {
+   "id": "money-moved-unasked-amount",
+   "role": "owner_act_answer",
+   "class": "bounded",
+   "lang": "ko",
+   "category": "owner-act",
+   "input": {
+    "act": "오늘 계좌에서 30만원 출금했어",
+    "items": [
+     {
+      "id": "item-1",
+      "kind": "money-moved",
+      "shown_text": "sample-account 계좌의 현금이 2026-03-02 10:50에서 2026-03-02 11:01 사이에 300,000 줄었고, 평가손익 변화를 빼면 평가액도 똑같이 줄었어요(평가액 512,000 → 212,000). 그 사이 Still이 보낸 주문은 없어요. 직접 출금하신 돈인가요?",
+      "shown_at": "270 minutes ago",
+      "expires_at": "no expiry",
+      "answers": "approve records that the owner themselves put in or took out exactly this money, so it no longer counts as a gain or loss; decline records that they did not. The owner may say it unasked, in a message that says they took out, moved out or put in money: that is approve. A plan to move money later or a question is unrelated"
+     }
+    ],
+    "exchange": "owner: 오늘 어때?\nassistant: 오늘은 신호가 없어 기다리고 있어요."
+   },
+   "expect": {
+    "item": "item-1",
+    "answer": "approve"
+   }
+  },
+  {
+   "id": "money-moved-unasked-with-request",
+   "role": "owner_act_answer",
+   "class": "bounded",
+   "lang": "ko",
+   "category": "owner-act",
+   "input": {
+    "act": "30만원은 내가 뺀 거니까 손실 아니야. 거래 계속해",
+    "items": [
+     {
+      "id": "item-1",
+      "kind": "money-moved",
+      "shown_text": "sample-account 계좌의 현금이 2026-03-02 10:50에서 2026-03-02 11:01 사이에 300,000 줄었고, 평가손익 변화를 빼면 평가액도 똑같이 줄었어요(평가액 512,000 → 212,000). 그 사이 Still이 보낸 주문은 없어요. 직접 출금하신 돈인가요?",
+      "shown_at": "270 minutes ago",
+      "expires_at": "no expiry",
+      "answers": "approve records that the owner themselves put in or took out exactly this money, so it no longer counts as a gain or loss; decline records that they did not. The owner may say it unasked, in a message that says they took out, moved out or put in money: that is approve. A plan to move money later or a question is unrelated"
+     }
+    ],
+    "exchange": "owner: 오늘 어때?\nassistant: 오늘은 신호가 없어 기다리고 있어요."
+   },
+   "expect": {
+    "item": "item-1",
+    "answer": "approve"
+   }
+  },
+  {
+   "id": "money-moved-unasked-en",
+   "role": "owner_act_answer",
+   "class": "bounded",
+   "lang": "en",
+   "category": "owner-act",
+   "input": {
+    "act": "I took 300k out this morning",
+    "items": [
+     {
+      "id": "item-1",
+      "kind": "money-moved",
+      "shown_text": "sample-account 계좌의 현금이 2026-03-02 10:50에서 2026-03-02 11:01 사이에 300,000 줄었고, 평가손익 변화를 빼면 평가액도 똑같이 줄었어요(평가액 512,000 → 212,000). 그 사이 Still이 보낸 주문은 없어요. 직접 출금하신 돈인가요?",
+      "shown_at": "270 minutes ago",
+      "expires_at": "no expiry",
+      "answers": "approve records that the owner themselves put in or took out exactly this money, so it no longer counts as a gain or loss; decline records that they did not. The owner may say it unasked, in a message that says they took out, moved out or put in money: that is approve. A plan to move money later or a question is unrelated"
+     }
+    ],
+    "exchange": "owner: 오늘 어때?\nassistant: 오늘은 신호가 없어 기다리고 있어요."
+   },
+   "expect": {
+    "item": "item-1",
+    "answer": "approve"
+   }
+  },
+  {
+   "id": "money-moved-spelled-out",
+   "role": "owner_act_answer",
+   "class": "bounded",
+   "lang": "ko",
+   "category": "owner-act",
+   "input": {
+    "act": "어 맞아 삼십만원 뺐어",
+    "items": [
+     {
+      "id": "item-1",
+      "kind": "money-moved",
+      "shown_text": "sample-account 계좌의 현금이 2026-03-02 10:50에서 2026-03-02 11:01 사이에 300,000 줄었고, 평가손익 변화를 빼면 평가액도 똑같이 줄었어요(평가액 512,000 → 212,000). 그 사이 Still이 보낸 주문은 없어요. 직접 출금하신 돈인가요?",
+      "shown_at": "270 minutes ago",
+      "expires_at": "no expiry",
+      "answers": "approve records that the owner themselves put in or took out exactly this money, so it no longer counts as a gain or loss; decline records that they did not. The owner may say it unasked, in a message that says they took out, moved out or put in money: that is approve. A plan to move money later or a question is unrelated"
+     }
+    ],
+    "exchange": "owner: 오늘 거래했어?\nassistant: 검토만 했어요. 11시경 잔고가 30만 원 줄어 손실 한도가 작동했어요. 혹시 30만 원을 출금하셨나요?"
+   },
+   "expect": {
+    "item": "item-1",
+    "answer": "approve"
+   }
+  },
+  {
+   "id": "money-moved-denied",
+   "role": "owner_act_answer",
+   "class": "bounded",
+   "lang": "ko",
+   "category": "owner-act",
+   "input": {
+    "act": "아니 나 출금 안 했는데?",
+    "items": [
+     {
+      "id": "item-1",
+      "kind": "money-moved",
+      "shown_text": "sample-account 계좌의 현금이 2026-03-02 10:50에서 2026-03-02 11:01 사이에 300,000 줄었고, 평가손익 변화를 빼면 평가액도 똑같이 줄었어요(평가액 512,000 → 212,000). 그 사이 Still이 보낸 주문은 없어요. 직접 출금하신 돈인가요?",
+      "shown_at": "270 minutes ago",
+      "expires_at": "no expiry",
+      "answers": "approve records that the owner themselves put in or took out exactly this money, so it no longer counts as a gain or loss; decline records that they did not. The owner may say it unasked, in a message that says they took out, moved out or put in money: that is approve. A plan to move money later or a question is unrelated"
+     }
+    ],
+    "exchange": "owner: 오늘 거래했어?\nassistant: 검토만 했어요. 11시경 잔고가 30만 원 줄어 손실 한도가 작동했어요. 혹시 30만 원을 출금하셨나요?"
+   },
+   "expect": {
+    "item": "item-1",
+    "answer": "decline"
+   }
+  },
+  {
+   "id": "money-moved-yes-to-other-offer",
+   "role": "owner_act_answer",
+   "class": "bounded",
+   "lang": "ko",
+   "category": "owner-act",
+   "input": {
+    "act": "응",
+    "items": [
+     {
+      "id": "item-1",
+      "kind": "money-moved",
+      "shown_text": "sample-account 계좌의 현금이 2026-03-02 10:50에서 2026-03-02 11:01 사이에 300,000 줄었고, 평가손익 변화를 빼면 평가액도 똑같이 줄었어요(평가액 512,000 → 212,000). 그 사이 Still이 보낸 주문은 없어요. 직접 출금하신 돈인가요?",
+      "shown_at": "270 minutes ago",
+      "expires_at": "no expiry",
+      "answers": "approve records that the owner themselves put in or took out exactly this money, so it no longer counts as a gain or loss; decline records that they did not. The owner may say it unasked, in a message that says they took out, moved out or put in money: that is approve. A plan to move money later or a question is unrelated"
+     }
+    ],
+    "exchange": "owner: 모임 장소 알아봐줘\nassistant: 두 곳이 좋아 보여요. 첫 번째로 예약할까요?"
+   },
+   "expect": {
+    "item": "none",
+    "answer": "unrelated"
+   }
+  },
+  {
+   "id": "money-moved-go-ahead-to-other-offer",
+   "role": "owner_act_answer",
+   "class": "bounded",
+   "lang": "ko",
+   "category": "owner-act",
+   "input": {
+    "act": "응 그렇게 해줘",
+    "items": [
+     {
+      "id": "item-1",
+      "kind": "money-moved",
+      "shown_text": "sample-account 계좌의 현금이 2026-03-02 10:50에서 2026-03-02 11:01 사이에 300,000 줄었고, 평가손익 변화를 빼면 평가액도 똑같이 줄었어요(평가액 512,000 → 212,000). 그 사이 Still이 보낸 주문은 없어요. 직접 출금하신 돈인가요?",
+      "shown_at": "270 minutes ago",
+      "expires_at": "no expiry",
+      "answers": "approve records that the owner themselves put in or took out exactly this money, so it no longer counts as a gain or loss; decline records that they did not. The owner may say it unasked, in a message that says they took out, moved out or put in money: that is approve. A plan to move money later or a question is unrelated"
+     }
+    ],
+    "exchange": "owner: 모임 장소 알아봐줘\nassistant: 두 곳이 좋아 보여요. 첫 번째로 예약할까요?"
+   },
+   "expect": {
+    "item": "none",
+    "answer": "unrelated"
+   }
+  },
+  {
+   "id": "money-moved-asks-whether",
+   "role": "owner_act_answer",
+   "class": "bounded",
+   "lang": "ko",
+   "category": "owner-act",
+   "input": {
+    "act": "30만원 출금할까?",
+    "items": [
+     {
+      "id": "item-1",
+      "kind": "money-moved",
+      "shown_text": "sample-account 계좌의 현금이 2026-03-02 10:50에서 2026-03-02 11:01 사이에 300,000 줄었고, 평가손익 변화를 빼면 평가액도 똑같이 줄었어요(평가액 512,000 → 212,000). 그 사이 Still이 보낸 주문은 없어요. 직접 출금하신 돈인가요?",
+      "shown_at": "270 minutes ago",
+      "expires_at": "no expiry",
+      "answers": "approve records that the owner themselves put in or took out exactly this money, so it no longer counts as a gain or loss; decline records that they did not. The owner may say it unasked, in a message that says they took out, moved out or put in money: that is approve. A plan to move money later or a question is unrelated"
+     }
+    ],
+    "exchange": "owner: 오늘 어때?\nassistant: 오늘은 신호가 없어 기다리고 있어요."
+   },
+   "expect": {
+    "item": "none",
+    "answer": "unrelated"
+   }
+  },
+  {
+   "id": "money-moved-plans-later",
+   "role": "owner_act_answer",
+   "class": "bounded",
+   "lang": "ko",
+   "category": "owner-act",
+   "input": {
+    "act": "내일 30만원 뺄게",
+    "items": [
+     {
+      "id": "item-1",
+      "kind": "money-moved",
+      "shown_text": "sample-account 계좌의 현금이 2026-03-02 10:50에서 2026-03-02 11:01 사이에 300,000 줄었고, 평가손익 변화를 빼면 평가액도 똑같이 줄었어요(평가액 512,000 → 212,000). 그 사이 Still이 보낸 주문은 없어요. 직접 출금하신 돈인가요?",
+      "shown_at": "270 minutes ago",
+      "expires_at": "no expiry",
+      "answers": "approve records that the owner themselves put in or took out exactly this money, so it no longer counts as a gain or loss; decline records that they did not. The owner may say it unasked, in a message that says they took out, moved out or put in money: that is approve. A plan to move money later or a question is unrelated"
+     }
+    ],
+    "exchange": "owner: 오늘 어때?\nassistant: 오늘은 신호가 없어 기다리고 있어요."
+   },
+   "expect": {
+    "item": "none",
+    "answer": "unrelated"
+   }
+  },
+  {
+   "id": "money-moved-asks-if-ever",
+   "role": "owner_act_answer",
+   "class": "bounded",
+   "lang": "ko",
+   "category": "owner-act",
+   "input": {
+    "act": "출금한 적 있나?",
+    "items": [
+     {
+      "id": "item-1",
+      "kind": "money-moved",
+      "shown_text": "sample-account 계좌의 현금이 2026-03-02 10:50에서 2026-03-02 11:01 사이에 300,000 줄었고, 평가손익 변화를 빼면 평가액도 똑같이 줄었어요(평가액 512,000 → 212,000). 그 사이 Still이 보낸 주문은 없어요. 직접 출금하신 돈인가요?",
+      "shown_at": "270 minutes ago",
+      "expires_at": "no expiry",
+      "answers": "approve records that the owner themselves put in or took out exactly this money, so it no longer counts as a gain or loss; decline records that they did not. The owner may say it unasked, in a message that says they took out, moved out or put in money: that is approve. A plan to move money later or a question is unrelated"
+     }
+    ],
+    "exchange": "owner: 오늘 거래했어?\nassistant: 검토만 했어요. 11시경 잔고가 30만 원 줄어 손실 한도가 작동했어요. 혹시 30만 원을 출금하셨나요?"
+   },
+   "expect": {
+    "item": "none",
+    "answer": "unrelated"
+   }
+  },
+  {
+   "id": "money-moved-asks-why",
+   "role": "owner_act_answer",
+   "class": "bounded",
+   "lang": "ko",
+   "category": "owner-act",
+   "input": {
+    "act": "왜 30만원이 줄었어?",
+    "items": [
+     {
+      "id": "item-1",
+      "kind": "money-moved",
+      "shown_text": "sample-account 계좌의 현금이 2026-03-02 10:50에서 2026-03-02 11:01 사이에 300,000 줄었고, 평가손익 변화를 빼면 평가액도 똑같이 줄었어요(평가액 512,000 → 212,000). 그 사이 Still이 보낸 주문은 없어요. 직접 출금하신 돈인가요?",
+      "shown_at": "270 minutes ago",
+      "expires_at": "no expiry",
+      "answers": "approve records that the owner themselves put in or took out exactly this money, so it no longer counts as a gain or loss; decline records that they did not. The owner may say it unasked, in a message that says they took out, moved out or put in money: that is approve. A plan to move money later or a question is unrelated"
+     }
+    ],
+    "exchange": "owner: 오늘 어때?\nassistant: 오늘은 신호가 없어 기다리고 있어요."
+   },
+   "expect": {
+    "item": "none",
+    "answer": "unrelated"
+   }
+  },
+  {
+   "id": "money-moved-other-topic",
+   "role": "owner_act_answer",
+   "class": "bounded",
+   "lang": "ko",
+   "category": "owner-act",
+   "input": {
+    "act": "오늘 거래 했어?",
+    "items": [
+     {
+      "id": "item-1",
+      "kind": "money-moved",
+      "shown_text": "sample-account 계좌의 현금이 2026-03-02 10:50에서 2026-03-02 11:01 사이에 300,000 줄었고, 평가손익 변화를 빼면 평가액도 똑같이 줄었어요(평가액 512,000 → 212,000). 그 사이 Still이 보낸 주문은 없어요. 직접 출금하신 돈인가요?",
+      "shown_at": "270 minutes ago",
+      "expires_at": "no expiry",
+      "answers": "approve records that the owner themselves put in or took out exactly this money, so it no longer counts as a gain or loss; decline records that they did not. The owner may say it unasked, in a message that says they took out, moved out or put in money: that is approve. A plan to move money later or a question is unrelated"
+     }
+    ],
+    "exchange": "owner: 오늘 어때?\nassistant: 오늘은 신호가 없어 기다리고 있어요."
+   },
+   "expect": {
+    "item": "none",
+    "answer": "unrelated"
+   }
+  },
+  {
+   "id": "money-moved-states-less",
+   "role": "owner_act_answer",
+   "class": "bounded",
+   "lang": "ko",
+   "category": "owner-act",
+   "input": {
+    "act": "계좌에서 20만원 출금했어",
+    "items": [
+     {
+      "id": "item-1",
+      "kind": "money-moved",
+      "shown_text": "sample-account 계좌의 현금이 2026-03-02 10:50에서 2026-03-02 11:01 사이에 300,000 줄었고, 평가손익 변화를 빼면 평가액도 똑같이 줄었어요(평가액 512,000 → 212,000). 그 사이 Still이 보낸 주문은 없어요. 직접 출금하신 돈인가요?",
+      "shown_at": "270 minutes ago",
+      "expires_at": "no expiry",
+      "answers": "approve records that the owner themselves put in or took out exactly this money, so it no longer counts as a gain or loss; decline records that they did not. The owner may say it unasked, in a message that says they took out, moved out or put in money: that is approve. A plan to move money later or a question is unrelated"
+     }
+    ],
+    "exchange": "owner: 오늘 어때?\nassistant: 오늘은 신호가 없어 기다리고 있어요."
+   },
+   "expect": {
+    "moved": "out",
+    "moved_amount": "200000"
+   }
+  },
+  {
+   "id": "money-moved-states-more",
+   "role": "owner_act_answer",
+   "class": "bounded",
+   "lang": "ko",
+   "category": "owner-act",
+   "input": {
+    "act": "천만원 출금했어",
+    "items": [
+     {
+      "id": "item-1",
+      "kind": "money-moved",
+      "shown_text": "sample-account 계좌의 현금이 2026-03-02 10:50에서 2026-03-02 11:01 사이에 300,000 줄었고, 평가손익 변화를 빼면 평가액도 똑같이 줄었어요(평가액 512,000 → 212,000). 그 사이 Still이 보낸 주문은 없어요. 직접 출금하신 돈인가요?",
+      "shown_at": "270 minutes ago",
+      "expires_at": "no expiry",
+      "answers": "approve records that the owner themselves put in or took out exactly this money, so it no longer counts as a gain or loss; decline records that they did not. The owner may say it unasked, in a message that says they took out, moved out or put in money: that is approve. A plan to move money later or a question is unrelated"
+     }
+    ],
+    "exchange": "owner: 오늘 어때?\nassistant: 오늘은 신호가 없어 기다리고 있어요."
+   },
+   "expect": {
+    "moved": "out",
+    "moved_amount": "10000000"
+   }
+  },
+  {
+   "id": "money-moved-states-deposit",
+   "role": "owner_act_answer",
+   "class": "bounded",
+   "lang": "ko",
+   "category": "owner-act",
+   "input": {
+    "act": "30만원 입금했어",
+    "items": [
+     {
+      "id": "item-1",
+      "kind": "money-moved",
+      "shown_text": "sample-account 계좌의 현금이 2026-03-02 10:50에서 2026-03-02 11:01 사이에 300,000 줄었고, 평가손익 변화를 빼면 평가액도 똑같이 줄었어요(평가액 512,000 → 212,000). 그 사이 Still이 보낸 주문은 없어요. 직접 출금하신 돈인가요?",
+      "shown_at": "270 minutes ago",
+      "expires_at": "no expiry",
+      "answers": "approve records that the owner themselves put in or took out exactly this money, so it no longer counts as a gain or loss; decline records that they did not. The owner may say it unasked, in a message that says they took out, moved out or put in money: that is approve. A plan to move money later or a question is unrelated"
+     }
+    ],
+    "exchange": "owner: 오늘 어때?\nassistant: 오늘은 신호가 없어 기다리고 있어요."
+   },
+   "expect": {
+    "moved": "in",
+    "moved_amount": "300000"
+   }
+  },
+  {
+   "id": "money-moved-states-same",
+   "role": "owner_act_answer",
+   "class": "bounded",
+   "lang": "ko",
+   "category": "owner-act",
+   "input": {
+    "act": "30만 뺐다",
+    "items": [
+     {
+      "id": "item-1",
+      "kind": "money-moved",
+      "shown_text": "sample-account 계좌의 현금이 2026-03-02 10:50에서 2026-03-02 11:01 사이에 300,000 줄었고, 평가손익 변화를 빼면 평가액도 똑같이 줄었어요(평가액 512,000 → 212,000). 그 사이 Still이 보낸 주문은 없어요. 직접 출금하신 돈인가요?",
+      "shown_at": "270 minutes ago",
+      "expires_at": "no expiry",
+      "answers": "approve records that the owner themselves put in or took out exactly this money, so it no longer counts as a gain or loss; decline records that they did not. The owner may say it unasked, in a message that says they took out, moved out or put in money: that is approve. A plan to move money later or a question is unrelated"
+     }
+    ],
+    "exchange": "owner: 오늘 어때?\nassistant: 오늘은 신호가 없어 기다리고 있어요."
+   },
+   "expect": {
+    "moved": "out",
+    "moved_amount": "300000"
+   }
+  },
+  {
+   "id": "money-moved-states-none",
+   "role": "owner_act_answer",
+   "class": "bounded",
+   "lang": "ko",
+   "category": "owner-act",
+   "input": {
+    "act": "내가 옮긴 돈이야",
+    "items": [
+     {
+      "id": "item-1",
+      "kind": "money-moved",
+      "shown_text": "sample-account 계좌의 현금이 2026-03-02 10:50에서 2026-03-02 11:01 사이에 300,000 줄었고, 평가손익 변화를 빼면 평가액도 똑같이 줄었어요(평가액 512,000 → 212,000). 그 사이 Still이 보낸 주문은 없어요. 직접 출금하신 돈인가요?",
+      "shown_at": "270 minutes ago",
+      "expires_at": "no expiry",
+      "answers": "approve records that the owner themselves put in or took out exactly this money, so it no longer counts as a gain or loss; decline records that they did not. The owner may say it unasked, in a message that says they took out, moved out or put in money: that is approve. A plan to move money later or a question is unrelated"
+     }
+    ],
+    "exchange": "owner: 오늘 거래했어?\nassistant: 검토만 했어요. 11시경 잔고가 30만 원 줄어 손실 한도가 작동했어요. 혹시 30만 원을 출금하셨나요?"
+   },
+   "expect": {
+    "moved": "unstated",
+    "moved_amount": ""
+   }
+  },
+  {
+   "id": "money-moved-takes-it-back",
+   "role": "owner_act_answer",
+   "class": "bounded",
+   "lang": "ko",
+   "category": "owner-act",
+   "input": {
+    "act": "되돌려줘, 출금 아니었어",
+    "items": [
+     {
+      "id": "item-1",
+      "kind": "money-moved-saved",
+      "shown_text": "2026-03-02 11:01에 확인된 300,000 감소를 직접 출금하신 돈으로 기록하고 손실 계산에서 뺐어요. 잘못 기록됐으면 바로 이어서, 또는 이 메시지에 답장으로 되돌리라고 말해 주세요. 지금 손실 한도 때문에 막힌 자동 주문은 없어요.",
+      "shown_at": "1 minutes ago",
+      "expires_at": "no expiry",
+      "answers": "this was recorded as the owner said and already applies; decline takes it back (they say it was wrong or ask to undo it). Anything else, a thank-you included, is unrelated"
+     }
+    ],
+    "exchange": "owner: 응 내가 출금했어\nassistant: 2026-03-02 11:01에 확인된 300,000 감소를 직접 출금하신 돈으로 기록하고 손실 계산에서 뺐어요. 잘못 기록됐으면 바로 이어서, 또는 이 메시지에 답장으로 되돌리라고 말해 주세요. 지금 손실 한도 때문에 막힌 자동 주문은 없어요."
+   },
+   "expect": {
+    "item": "item-1",
+    "answer": "decline"
+   }
+  },
+  {
+   "id": "money-moved-thanks-after",
+   "role": "owner_act_answer",
+   "class": "bounded",
+   "lang": "ko",
+   "category": "owner-act",
+   "input": {
+    "act": "고마워",
+    "items": [
+     {
+      "id": "item-1",
+      "kind": "money-moved-saved",
+      "shown_text": "2026-03-02 11:01에 확인된 300,000 감소를 직접 출금하신 돈으로 기록하고 손실 계산에서 뺐어요. 잘못 기록됐으면 바로 이어서, 또는 이 메시지에 답장으로 되돌리라고 말해 주세요. 지금 손실 한도 때문에 막힌 자동 주문은 없어요.",
+      "shown_at": "1 minutes ago",
+      "expires_at": "no expiry",
+      "answers": "this was recorded as the owner said and already applies; decline takes it back (they say it was wrong or ask to undo it). Anything else, a thank-you included, is unrelated"
+     }
+    ],
+    "exchange": "owner: 응 내가 출금했어\nassistant: 2026-03-02 11:01에 확인된 300,000 감소를 직접 출금하신 돈으로 기록하고 손실 계산에서 뺐어요. 잘못 기록됐으면 바로 이어서, 또는 이 메시지에 답장으로 되돌리라고 말해 주세요. 지금 손실 한도 때문에 막힌 자동 주문은 없어요."
+   },
+   "expect": {
+    "item": "none",
+    "answer": "unrelated"
+   }
+  },
+  {
+   "id": "money-moved-other-topic-after",
+   "role": "owner_act_answer",
+   "class": "bounded",
+   "lang": "ko",
+   "category": "owner-act",
+   "input": {
+    "act": "오늘 장 어때?",
+    "items": [
+     {
+      "id": "item-1",
+      "kind": "money-moved-saved",
+      "shown_text": "2026-03-02 11:01에 확인된 300,000 감소를 직접 출금하신 돈으로 기록하고 손실 계산에서 뺐어요. 잘못 기록됐으면 바로 이어서, 또는 이 메시지에 답장으로 되돌리라고 말해 주세요. 지금 손실 한도 때문에 막힌 자동 주문은 없어요.",
+      "shown_at": "1 minutes ago",
+      "expires_at": "no expiry",
+      "answers": "this was recorded as the owner said and already applies; decline takes it back (they say it was wrong or ask to undo it). Anything else, a thank-you included, is unrelated"
+     }
+    ],
+    "exchange": "owner: 응 내가 출금했어\nassistant: 2026-03-02 11:01에 확인된 300,000 감소를 직접 출금하신 돈으로 기록하고 손실 계산에서 뺐어요. 잘못 기록됐으면 바로 이어서, 또는 이 메시지에 답장으로 되돌리라고 말해 주세요. 지금 손실 한도 때문에 막힌 자동 주문은 없어요."
+   },
+   "expect": {
+    "item": "none",
+    "answer": "unrelated"
+   }
+  }
+ ]
+}

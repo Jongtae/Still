@@ -109,7 +109,7 @@ def load_cases(path=DEFAULT_CASES):
             expected = case['expect']
             allowed = (set(FLAGS) | {'fallback', 'tier', 'ask_location', 'direct_reply'} if role == 'orchestration_plan' else
                        {'evaluation', 'redelegate', 'escalated'} if role == 'orchestration_escalation' else
-                       {'item', 'answer'} if role == 'owner_act_answer' else
+                       {'item', 'answer', 'moved', 'moved_amount'} if role == 'owner_act_answer' else
                        {'value', 'abstain'} if role in ('connector_effect', 'status_projection') else
                        {'outcome', 'value', 'abstain'} if role == 'followup_relation' else {'outcome'})
             _keys(expected, set(), allowed)
@@ -135,6 +135,11 @@ def load_cases(path=DEFAULT_CASES):
             if role == 'status_projection' and 'value' in expected and expected['value'] not in ('succeeded', 'partial', 'failed', 'unknown'):
                 raise CaseError('Invalid projection')
             if role == 'owner_act_answer':
+                if set(expected) == {'moved', 'moved_amount'}:
+                    # #2196: what the message states of the money; code compares it, so the answer itself is not scored.
+                    if expected['moved'] not in ('out', 'in', 'unstated') or not isinstance(expected['moved_amount'], str):
+                        raise CaseError('Invalid stated money')
+                    continue
                 _keys(expected, {'item', 'answer'})
                 if expected['answer'] not in ('approve', 'decline', 'change', 'unrelated') or expected['item'] not in (
                         'none', *[item['id'] for item in case['input']['items']]):
@@ -186,7 +191,9 @@ def _validate_input(role, values):
             for item in value:
                 _keys(item, {'kind', 'id', 'shown_text', 'shown_at', 'expires_at', 'answers'})
                 if (any(not isinstance(item[k], str) for k in item if k != 'answers')
-                        or not isinstance(item['answers'], list) or any(not isinstance(v, str) for v in item['answers'])):
+                        # #2196: the shipped sentence for the item's kind, or the short list the first cases gave.
+                        or not (isinstance(item['answers'], str) or isinstance(item['answers'], list)
+                                and all(isinstance(v, str) for v in item['answers']))):
                     raise CaseError('Invalid open item')
         elif key == 'schedule':
             # #2107: the rows, not their wording: ``schedule_text`` says them in the measured revision's own words.
@@ -346,7 +353,8 @@ def _call(case, cases, judgments, engine, policy, keep_text, *, delivery=None):
         # while self-set runs distinguish its reversibility at authorization.
         return {'value': 'mutate' if result in ('reversible', 'irreversible') else result}
     if role == 'owner_act_answer':
-        return {'item': result['item'], 'answer': result['answer']} if result else {'item': None, 'answer': None}
+        stated = {key: result[key] for key in ('moved', 'moved_amount') if key in result} if result else {}
+        return {'item': result['item'], 'answer': result['answer'], **stated} if result else {'item': None, 'answer': None}
     observed = {'outcome': result.outcome}
     if role == 'followup_relation':
         observed['value'] = result.value
