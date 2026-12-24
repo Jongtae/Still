@@ -493,6 +493,10 @@ class PaymentAuthority:
         if not lines:return ''
         # The gate decides, the AI does not judge the caps again (#2018): one statement of that, and what moves the figure.
         flows=[msg('lines.ledger_caps_flows')] if unadjusted else []
+        if unadjusted:
+            ledger=self.service.preparations_service.ledger_service
+            flows+=[msg('lines.ledger_open_step',step=ledger.step_text(step,'owner_roots.flow_question'))
+                    for step in ledger.open_steps(db) if any(ref['line']==line_id for ref in step['refs'])][:1]
         return '\n'.join([*dict.fromkeys(lines),msg('lines.ledger_caps_note'),*flows])
 
     def cap_hold(self, db, *, line_id=None):

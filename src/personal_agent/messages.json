@@ -14899,6 +14899,66 @@
   "ja": "この基準額の依頼は無効になりました。最新の口座通知を確認してください。",
   "zh": "这条期初值请求已失效，请查看最新的账户通知。"
  },
+ "owner_roots.flow_question_out": {
+  "ko": "{source} 계좌의 평가액이 {since}에서 {until} 사이에 {before} → {after}(으)로 {amount} 줄었고, 현금도 똑같이 줄었어요. 그 사이 Still이 보낸 주문은 없어요. 직접 출금하신 돈인가요?",
+  "en": "The {source} account value fell by {amount} between {since} and {until} ({before} → {after}), and its cash fell by the same amount. Still sent no order in between. Is this money you took out yourself?",
+  "ja": "{source} 口座の評価額が {since} から {until} の間に {before} → {after} と {amount} 減り、現金も同じだけ減りました。その間に Still が送った注文はありません。ご自身で出金されたお金ですか？",
+  "zh": "{source} 账户的估值在 {since} 至 {until} 之间从 {before} 变为 {after}，减少 {amount}，现金也减少了同样金额。期间 Still 没有发送任何订单。这是您自己取出的钱吗？"
+ },
+ "owner_roots.flow_question_in": {
+  "ko": "{source} 계좌의 평가액이 {since}에서 {until} 사이에 {before} → {after}(으)로 {amount} 늘었고, 현금도 똑같이 늘었어요. 그 사이 Still이 보낸 주문은 없어요. 직접 입금하신 돈인가요?",
+  "en": "The {source} account value rose by {amount} between {since} and {until} ({before} → {after}), and its cash rose by the same amount. Still sent no order in between. Is this money you put in yourself?",
+  "ja": "{source} 口座の評価額が {since} から {until} の間に {before} → {after} と {amount} 増え、現金も同じだけ増えました。その間に Still が送った注文はありません。ご自身で入金されたお金ですか？",
+  "zh": "{source} 账户的估值在 {since} 至 {until} 之间从 {before} 变为 {after}，增加 {amount}，现金也增加了同样金额。期间 Still 没有发送任何订单。这是您自己存入的钱吗？"
+ },
+ "owner_roots.flow_saved_out": {
+  "ko": "{until}에 확인된 {amount} 감소를 직접 출금하신 돈으로 기록하고 손실 계산에서 뺐어요. 잘못 기록됐으면 되돌리라고 답해 주세요.",
+  "en": "I recorded the {amount} drop seen at {until} as money you took out and left it out of the loss. If that is wrong, reply that I should undo it.",
+  "ja": "{until} に確認した {amount} の減少を、ご自身の出金として記録し、損失の計算から除きました。間違いなら、取り消すよう返信してください。",
+  "zh": "已将 {until} 查到的 {amount} 减少记为您自己取出的钱，并从亏损计算中扣除。如果有误，请回复让我撤销。"
+ },
+ "owner_roots.flow_saved_in": {
+  "ko": "{until}에 확인된 {amount} 증가를 직접 입금하신 돈으로 기록하고 손익 계산에서 뺐어요. 잘못 기록됐으면 되돌리라고 답해 주세요.",
+  "en": "I recorded the {amount} rise seen at {until} as money you put in and left it out of the gain or loss. If that is wrong, reply that I should undo it.",
+  "ja": "{until} に確認した {amount} の増加を、ご自身の入金として記録し、損益の計算から除きました。間違いなら、取り消すよう返信してください。",
+  "zh": "已将 {until} 查到的 {amount} 增加记为您自己存入的钱，并从盈亏计算中扣除。如果有误，请回复让我撤销。"
+ },
+ "owner_roots.flow_caps_free": {
+  "ko": "지금 손실 한도 때문에 막힌 자동 주문은 없어요.",
+  "en": "No loss limit is holding automatic orders now.",
+  "ja": "現在、損失上限で止まっている自動注文はありません。",
+  "zh": "目前没有因亏损上限而被暂停的自动订单。"
+ },
+ "owner_roots.flow_caps_held": {
+  "ko": "그래도 손실 한도에 닿아 있어 자동 주문은 계속 멈춰 있어요.",
+  "en": "A loss limit is still reached, so automatic orders stay paused.",
+  "ja": "それでも損失上限に達しているため、自動注文は止まったままです。",
+  "zh": "但仍达到亏损上限，自动订单继续暂停。"
+ },
+ "owner_roots.flow_not_owner": {
+  "ko": "직접 옮기신 돈이 아닌 것으로 기록했어요. 이 변화는 손익 계산에 그대로 들어가요.",
+  "en": "I recorded that you did not move this money. The change keeps counting as a gain or loss.",
+  "ja": "ご自身で動かしたお金ではないと記録しました。この変化は引き続き損益に含まれます。",
+  "zh": "已记录这不是您自己转移的钱。此变动继续计入盈亏。"
+ },
+ "owner_roots.flow_undone": {
+  "ko": "입출금 기록을 되돌렸어요. 그 변화는 다시 손익 계산에 들어가요.",
+  "en": "I undid that record. The change counts as a gain or loss again.",
+  "ja": "入出金の記録を取り消しました。その変化は再び損益に含まれます。",
+  "zh": "已撤销该存取款记录。此变动重新计入盈亏。"
+ },
+ "owner_roots.flow_stale": {
+  "ko": "그 변화는 이미 기록됐거나 더 이상 확인할 수 없어 아무것도 바꾸지 않았어요.",
+  "en": "That change was already recorded or can no longer be matched, so nothing changed.",
+  "ja": "その変化はすでに記録済みか、もう照合できないため、何も変更していません。",
+  "zh": "该变动已记录或无法再核对，因此未作任何更改。"
+ },
+ "lines.ledger_open_step": {
+  "ko": "장부에 매매 손익으로 설명되지 않는 변화가 있어요: {step} 지금은 손익으로 계산돼요. 소유자가 직접 옮긴 돈이라고 자기 메시지로 말하면 Still이 그 말로 기록하고 한도 계산에서 빼요. 규칙·메모에 적거나 도구를 쓰는 것으로는 한도 계산이 바뀌지 않으니, 반영했다고 말하지 마세요.",
+  "en": "The ledger shows a change that profit or loss does not explain: {step} It counts as a gain or loss for now. When the owner says in their own message that they moved this money, Still records it from those words and leaves it out of the limits. Writing it in a rule or note, or calling a tool, does not change what the limits read, so never say it was applied.",
+  "ja": "帳簿に売買損益では説明できない変化があります: {step} 今は損益として計算されています。所有者が自分のメッセージでこのお金を動かしたと言えば、Still がその言葉で記録し、上限の計算から除きます。規則やメモに書いても、ツールを使っても上限の計算は変わらないので、反映したと言わないでください。",
+  "zh": "账本中有一笔无法用盈亏解释的变动：{step} 目前按盈亏计算。若所有者在自己的消息中说这是自己转移的钱，Still 会据此记录并从上限计算中扣除。写入规则或备注、调用工具都不会改变上限计算，因此不要说已经生效。"
+ },
  "owner_roots.baseline_saved": {
   "en": "I recorded {value} as the opening value you provided for today's loss limit.",
   "ko": "오늘 손실 한도 기준액을 {value}(으)로 기록했어요.",

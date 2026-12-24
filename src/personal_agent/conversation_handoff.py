@@ -614,6 +614,8 @@ WITHDRAWAL_PROPOSITION = prompt('parked_work_withdrawn')
 OWNER_ACT_ANSWERS = ('approve', 'decline', 'change', 'unrelated')
 OWNER_ACT_NONE = 'none'
 OWNER_ACT_QUESTION = prompt('owner_act_answer')
+#: #2196: added only while a money-moved item is open.
+OWNER_ACT_MONEY = '\n\n' + prompt('owner_act_money')
 CONNECTOR_EFFECT_QUESTION = prompt('connector_effect')
 #: #1063: a browser press, judged as a press on a page element rather than as a connector operation.
 PRESS_EFFECT_QUESTION = prompt('press_effect')
@@ -824,7 +826,7 @@ class ConversationJudgments:
                                               **({'recent_conversation': exchange} if exchange else {})},
                                 work_id=work_id, uncut=('owner_message', 'open_items',
                                                         *(('recent_conversation',) if exchange else ())))
-        from .owner_acts import KIND_BASELINE
+        from .owner_acts import KIND_BASELINE, KIND_FLOW
         accepts_value = any(item['kind'] == KIND_BASELINE for item in items)
         answers = (*OWNER_ACT_ANSWERS, 'provide') if accepts_value else OWNER_ACT_ANSWERS
         schema = {'type': 'object', 'additionalProperties': False,
@@ -837,16 +839,24 @@ class ConversationJudgments:
         if accepts_value:
             schema['properties']['value'] = {'type': 'string'}
             schema['required'].append('value')
+        question = OWNER_ACT_QUESTION
+        states_money = any(item['kind'] == KIND_FLOW for item in items)
+        if states_money:
+            # #2196: what the owner said is copied, and code compares it with what the ledger observed.
+            schema['properties'].update(moved={'type': 'string', 'enum': ['out', 'in', 'unstated']}, moved_amount={'type': 'string'})
+            schema['required'] += ['moved', 'moved_amount']
+            question += OWNER_ACT_MONEY
 
         def shape(data):
             # #424: ``parts`` (which numbered entries of the item the act answers) may be absent: the whole item.
             parts = data.get('parts', [])
             return (data.get('item') in (*ids, OWNER_ACT_NONE) and data.get('answer') in answers
                     and (data['answer'] != 'provide' or isinstance(data.get('value'), str) and data['value'])
+                    and (not states_money or isinstance(data.get('moved'), str) and isinstance(data.get('moved_amount'), str))
                     and isinstance(data.get('rest'), str) and isinstance(parts, list)
                     and all(isinstance(part, int) and not isinstance(part, bool) for part in parts))
         method = getattr(self.engine, 'structured', None)
-        decision = (method(context, OWNER_ACT_QUESTION, schema, shape) if method is not None
+        decision = (method(context, question, schema, shape) if method is not None
                     else StructuredDecision(OUTCOME_UNAVAILABLE))
         data = self.policy.structured(decision)
         if data is None or not shape(data):
@@ -857,6 +867,8 @@ class ConversationJudgments:
                   'parts': sorted({part for part in data.get('parts') or () if part > 0})}
         if data['answer'] == 'provide':
             result['value'] = data['value']
+        if states_money:
+            result['moved'], result['moved_amount'] = data['moved'], data['moved_amount'].strip()
         return result
 
     def connector_effect(self, tool_name, argument_names, owner_request, work_id=None, *, target=None, form_method=''):

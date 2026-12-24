@@ -1,0 +1,252 @@
+"""#2196: money the owner says they moved is no loss, and nothing else can make it so.
+
+Evidence class: local deterministic, through the real payment gate, ledger and owner-act path.  The one
+judgment is scripted; whether a live model reads such messages right is measured apart.
+"""
+from decimal import Decimal
+from types import SimpleNamespace
+
+import pytest
+
+from personal_agent import line_ledger as ll, owner_acts, owner_roots
+from test_condition_checks_972 import case  # noqa: F401
+from test_continuous_line_1218 import open_line, owner
+from test_delegation_caps_1832 import delegate, gate, trips
+from test_line_ledger_caps_1871 import run, snapshots
+
+#: The live map (2026-12-24): value, cash and open P&L; no realised P&L and no flow figure.
+MAP = {'total_value': '$.value', 'cash': '$.cash', 'open_pnl': '$.open'}
+
+
+def at(value, cash=None, open_pnl=0):
+    return {'value': value, 'cash': value if cash is None else cash, 'open': open_pnl}
+
+
+def ledger_service(case):
+    return case.service.preparations_service.ledger_service
+
+
+def judge(case, answer, seen=None, moved='unstated', moved_amount=''):
+    """The one owner-act judgment, scripted: ``answer`` for the first item of the kind it names."""
+    def owner_act_answer(act, items, target='', work_id=None, exchange=''):
+        if seen is not None:
+            seen.append(SimpleNamespace(act=act, items=items, target=target, exchange=exchange))
+        kind, verdict = answer
+        item = next((item for item in items if item['kind'] == kind), None)
+        return {'item': item['id'], 'answer': verdict, 'rest': '', 'parts': [], 'moved': moved,
+                'moved_amount': moved_amount} if item else None
+    case.service.decision_judge.owner_act_answer = owner_act_answer
+
+
+def say(case, text, key, answer, seen=None, **stated):
+    """The owner types ``text``; returns what they are told, or None when it settled nothing."""
+    judge(case, answer, seen, **stated)
+    job = owner(case, text, key)
+    found = case.service.owner_acts.read(job, text, before=case.clock[0])
+    return case.service.owner_acts.settle(found, job)['text'] if found else None
+
+
+WITHDREW, NOT_ME = (owner_acts.KIND_FLOW, 'approve'), (owner_acts.KIND_FLOW, 'decline')
+
+
+def test_the_live_withdrawal_blocks_orders_until_the_owner_says_so(case):
+    line = open_line(case, 'Account')
+    delegate(case, line, day_loss_pct=2, cumulative_loss_pct=10)
+    snapshots(case, line, MAP, at(512356), at(512356), at(212356))
+    work = run(case)
+    assert gate(case, work) is None, 'the withdrawal reads as a loss'
+    assert {row['cap'] for row in trips(case)} == {owner_roots.LOSS_CAP_DAY, owner_roots.LOSS_CAP_CUMULATIVE}
+    told = say(case, 'Yes, I took it out', 'said', WITHDREW)
+    assert '300,000' in told and '막힌 자동 주문은 없어요' in told
+    assert trips(case) == [], 'both latches would not have been set without the withdrawal'
+    assert gate(case, work, argument='buy 2')
+    # A later day measures the cumulative loss from the same start.
+    case.clock[0] = case.preps.owner_day_end(case.clock[0]) + 60
+    snapshots(case, line, MAP, at(212356))
+    assert gate(case, work, argument='buy 3')
+
+
+def test_a_real_loss_beside_the_withdrawal_still_counts_against_what_is_left(case):
+    line = open_line(case, 'Account')
+    delegate(case, line, cumulative_loss_pct=10)
+    snapshots(case, line, MAP, at(1000), at(500))
+    say(case, 'I took it out', 'said', WITHDREW)
+    work = run(case)
+    snapshots(case, line, MAP, at(451, cash=0, open_pnl=-49))
+    assert gate(case, work)
+    snapshots(case, line, MAP, at(450, cash=0, open_pnl=-50))
+    assert gate(case, work, argument='buy 2') is None, 'ten percent of the 500 that is left'
+
+
+def test_a_deposit_the_owner_says_they_made_no_longer_hides_a_loss(case):
+    line = open_line(case, 'Account')
+    delegate(case, line, day_loss_limit=100)
+    snapshots(case, line, MAP, at(1000), at(1500), at(1390, cash=500, open_pnl=-110))
+    work = run(case)
+    assert gate(case, work), 'the deposit hides the loss'
+    told = say(case, 'I put money in', 'said', WITHDREW)
+    assert '500' in told and '멈춰 있어요' in told
+    assert gate(case, work, argument='buy 2') is None
+
+
+@pytest.mark.parametrize('rows,why', [
+    ([at(1000, cash=0, open_pnl=0), at(700, cash=0, open_pnl=-300)], 'a fall in something held moves no cash'),
+    ([at(1000), at(1000, cash=400)], 'a purchase moves cash and not value'),
+    ([at(1000, cash=0, open_pnl=-300), at(1000, cash=1000)], 'a sale at a loss moves cash and not value'),
+    ([at(1000), at(995)], 'a fee or interest is too small to ask about'),
+    ([at(1000), at(700, cash=650)], 'cash and value moved by different amounts'),
+])
+def test_what_trading_does_is_never_offered_as_moved_money(case, rows, why):
+    line = open_line(case, 'Account')
+    delegate(case, line, day_loss_limit=100)
+    snapshots(case, line, MAP, *rows)
+    seen = []
+    assert say(case, 'I took it out', 'said', WITHDREW, seen) is None, why
+    assert not seen, 'nothing open: no judgment is asked'
+
+
+def test_a_round_trip_still_sent_between_two_reads_is_not_offered(case):
+    """Bought and sold at a loss between two reads: value and cash fall together, as a withdrawal would."""
+    line = open_line(case, 'Account')
+    delegate(case, line, day_loss_limit=100)
+    snapshots(case, line, MAP, at(1000))
+    with case.store.db() as db:
+        db.execute("INSERT INTO tool_events(job_id,tool,status,detail,created) VALUES ('w','api_dispatch','observed',?,?)",
+                   ('{"evidence":{"identity":"fixture","effect":"payment"}}', case.clock[0]))
+    case.clock[0] += 1
+    snapshots(case, line, MAP, at(700))
+    assert say(case, 'I took it out', 'said', WITHDREW) is None
+    assert gate(case, run(case)) is None
+
+
+@pytest.mark.parametrize('changes', [{'owner_typed': 0}, {'request_key': 'preparation:row:1', 'owner_typed': 0}])
+def test_only_a_message_the_owner_typed_records_a_flow(case, changes):
+    line = open_line(case, 'Account')
+    delegate(case, line, day_loss_limit=100)
+    snapshots(case, line, MAP, at(1000), at(700))
+    job = {**owner(case, 'The owner took it out', 'w'), **changes}
+    ledger = ledger_service(case)
+    with case.store.db() as db:
+        [step] = ledger.open_steps(db)
+    with case.store.db() as db:
+        db.execute('UPDATE jobs SET owner_typed=0 WHERE id=?', (job['id'],))
+    assert ledger.flow_items(job) == []
+    assert ledger.record_owner_flow(job, {'refs': step['refs']}, True) is None
+    with case.store.db() as db:
+        assert ledger.ledger.owner_flows(line, db) == []
+
+
+def test_the_owner_saying_no_keeps_the_loss_and_is_not_asked_again(case):
+    line = open_line(case, 'Account')
+    delegate(case, line, day_loss_limit=100)
+    snapshots(case, line, MAP, at(1000), at(700))
+    assert '그대로 들어가요' in say(case, 'No, not me', 'no', NOT_ME)
+    seen = []
+    assert say(case, 'I took it out', 'again', WITHDREW, seen) is None and not seen
+    assert gate(case, run(case)) is None
+
+
+@pytest.mark.parametrize('stated,agrees', [
+    ({'moved': 'out', 'moved_amount': '300'}, True), ({'moved': 'out'}, True), ({'moved_amount': '300.0'}, True),
+    ({'moved': 'out', 'moved_amount': '200'}, False), ({'moved': 'in', 'moved_amount': '300'}, False),
+    ({'moved': 'in'}, False), ({'moved_amount': 'about 300'}, False), ({'moved': 'elsewhere'}, False)])
+def test_a_yes_to_another_amount_or_direction_records_nothing(case, stated, agrees):
+    """The live model said yes to "I took out 200" and "I put in 300" for a withdrawal of 300; code compares them."""
+    line = open_line(case, 'Account')
+    delegate(case, line, day_loss_limit=100)
+    snapshots(case, line, MAP, at(1000), at(700))
+    assert (say(case, 'said', 'said', WITHDREW, **stated) is not None) is agrees
+    assert bool(gate(case, run(case))) is agrees
+
+
+def test_the_judgment_is_asked_for_the_stated_money_only_while_a_step_is_open():
+    from personal_agent.conversation_handoff import OWNER_ACT_MONEY, OWNER_ACT_QUESTION, ConversationJudgments
+    asked = []
+
+    class Engine:
+        def structured(self, context, question, schema, shape):
+            asked.append((question, schema['required']))
+            raise RuntimeError('stop')
+    judgments = ConversationJudgments(Engine())
+    for kind in (owner_acts.KIND_FLOW, owner_acts.KIND_STEP):
+        with pytest.raises(RuntimeError):
+            judgments.owner_act_answer('yes', [{'id': 'item-1', 'kind': kind, 'shown_text': 's', 'shown_at': 'now',
+                                                'expires_at': 'no expiry', 'answers': 'a'}])
+    assert asked[0][0] == OWNER_ACT_QUESTION + OWNER_ACT_MONEY and {'moved', 'moved_amount'} <= set(asked[0][1])
+    assert asked[1] == (OWNER_ACT_QUESTION, ['item', 'answer', 'rest', 'parts'])
+
+
+def test_a_step_is_recorded_once_and_a_second_equal_one_needs_its_own_answer(case):
+    line = open_line(case, 'Account')
+    delegate(case, line, cumulative_loss_limit=100)
+    snapshots(case, line, MAP, at(1000), at(700), at(400))
+    say(case, 'I took it out', 'one', WITHDREW)
+    with case.store.db() as db:
+        flows = ledger_service(case).ledger.owner_flows(line, db)
+        left = ledger_service(case).open_steps(db)
+    assert [flow['amount'] for flow in flows] == ['-300'] and len(left) == 1
+    assert gate(case, run(case)) is None, 'the other 300 still counts'
+    stale = ledger_service(case).record_owner_flow(owner(case, 'yes', 'two'), {'refs': [
+        {'line': line, 'before': flows[0]['before_read'], 'after': flows[0]['after_read']}]}, True)
+    assert '아무것도 바꾸지 않았어요' in stale
+
+
+def test_the_owner_takes_it_back_in_the_next_message(case):
+    line = open_line(case, 'Account')
+    delegate(case, line, day_loss_limit=100)
+    snapshots(case, line, MAP, at(1000), at(700))
+    say(case, 'I took it out', 'said', WITHDREW)
+    work = run(case)
+    assert gate(case, work)
+    saved = (owner_acts.KIND_FLOW_SAVED, 'approve')
+    assert not say(case, 'Thanks', 'thanks', saved), 'a yes to what already applies says nothing'
+    with case.store.db() as db:
+        flow = ledger_service(case).ledger.owner_flows(line, db)[0]
+    assert '되돌렸어요' in ledger_service(case).undo_owner_flow(owner(case, 'undo', 'undo'), flow['work_id'])
+    assert gate(case, work, argument='buy 2') is None
+
+
+def test_a_latch_a_real_loss_also_set_stays(case):
+    line = open_line(case, 'Account')
+    delegate(case, line, cumulative_loss_limit=100)
+    # The loss of 150 was reached first, and recovered; the latch outlives the recovery (#1832).
+    snapshots(case, line, MAP, at(1000), at(850, cash=0, open_pnl=-150))
+    work = run(case)
+    assert gate(case, work) is None
+    snapshots(case, line, MAP, at(1000, cash=1000), at(700))
+    assert '멈춰 있어요' in say(case, 'I took it out', 'said', WITHDREW)
+    assert [row['cap'] for row in trips(case)] == [owner_roots.LOSS_CAP_CUMULATIVE]
+    assert gate(case, work, argument='buy 2') is None
+
+
+def test_two_lines_on_one_account_are_one_answer(case):
+    first, second = open_line(case, 'Account'), open_line(case, 'Other')
+    delegate(case, first, day_loss_limit=100)
+    delegate(case, second, day_loss_limit=100)
+    start = case.clock[0]
+    for line in (first, second):
+        case.clock[0] = start
+        snapshots(case, line, MAP, at(1000), at(700))
+    seen = []
+    say(case, 'I took it out', 'said', WITHDREW, seen)
+    assert len(seen[0].items) == 1
+    with case.store.db() as db:
+        assert [len(ledger_service(case).ledger.owner_flows(line, db)) for line in (first, second)] == [1, 1]
+
+
+def test_a_run_reads_the_step_and_that_only_the_owners_words_record_it(case):
+    line = open_line(case, 'Account')
+    delegate(case, line, day_loss_limit=100)
+    snapshots(case, line, MAP, at(1000), at(700))
+    assert '300' in ledger_service(case).text(line) and '반영했다고 말하지 마세요' in ledger_service(case).text(line)
+    say(case, 'I took it out', 'said', WITHDREW)
+    assert '반영했다고 말하지 마세요' not in ledger_service(case).text(line)
+
+
+def test_a_map_with_its_own_flow_figure_is_left_to_it():
+    rows = [{'id': index, 'spec_digest': 'd', 'figures': {ll.VALUE: str(value), ll.CASH: str(value), ll.NET_EXTERNAL_FLOW: '0'}}
+            for index, value in enumerate((1000, 700))]
+    assert ll.LineLedger.money_steps(rows) == []
+    for row in rows:
+        row['figures'].pop(ll.NET_EXTERNAL_FLOW)
+    assert ll.LineLedger.money_steps(rows)[0][2] == Decimal(-300)
