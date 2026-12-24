@@ -299,6 +299,21 @@ def test_two_lines_on_one_account_are_one_answer(case):
         assert [len(ledger_service(case).ledger.owner_flows(line, db)) for line in (first, second)] == [1, 1]
 
 
+def test_two_equal_movements_two_lines_read_apart_need_an_answer_each(case):
+    """Codex P1 on #2197: one line read 1000 to 700, the other the later 700 to 400."""
+    first, second = open_line(case, 'Account'), open_line(case, 'Other')
+    delegate(case, first, day_loss_limit=100)
+    delegate(case, second, day_loss_limit=100)
+    snapshots(case, first, MAP, at(1000), at(700))
+    case.clock[0] -= 1
+    snapshots(case, second, MAP, at(700), at(400))
+    seen = []
+    say(case, 'I took it out', 'said', WITHDREW, seen)
+    assert len(seen[0].items) == 2
+    with case.store.db() as db:
+        assert sorted(len(ledger_service(case).ledger.owner_flows(line, db)) for line in (first, second)) == [0, 1]
+
+
 def test_a_run_reads_the_step_and_that_only_the_owners_words_record_it(case):
     line = open_line(case, 'Account')
     delegate(case, line, day_loss_limit=100)
