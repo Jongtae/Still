@@ -745,7 +745,11 @@ class PaymentAuthority:
                     now=service.preparations.clock()
                     if owner_roots.record_trip(db,now,trip['root'],trip['code'],trip['window'],trip['line'],
                                                trip['loss'],trip['limit'],trip.get('limits') or ()):
-                        self._tell_cap_trip(db,trip,now)
+                        # #2196: a refusal measured before the owner's answer can be written after it.
+                        service.preparations_service.ledger_service.release_latches(db,trip['line'])
+                        if db.execute('SELECT 1 FROM owner_root_cap_trips WHERE root_id=? AND cap=? AND win=?',
+                                      (trip['root'],trip['code'],trip['window'])).fetchone():
+                            self._tell_cap_trip(db,trip,now)
                 written(trip)
             except Exception as exc:  # noqa: BLE001 - the refusal stands; the latch and its notice are retried later
                 LOG.warning('delegation cap notice not recorded root=%s kind=%s',trip['root'],type(exc).__name__)

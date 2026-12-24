@@ -146,6 +146,11 @@ def _decimal(text):
         return None
 
 
+def moved_any(rows, flows):
+    """Whether one of ``flows`` falls between the first and the last of ``rows``."""
+    return bool({row['id'] for row in rows[1:]} & {flow['after_read'] for flow in flows})
+
+
 class LineLedger:
     """The ledger rows of one owner store.  No model and no network: reads come in already observed."""
 
@@ -217,8 +222,8 @@ class LineLedger:
             open_pnl = LineLedger._delta(first, last, (OPEN_PNL,)) if OPEN_PNL in last else Decimal(0)
             if not cash or open_pnl is None:
                 continue
-            opening = _decimal(first[VALUE])
-            if _decimal(last[VALUE]) - opening - open_pnl == cash and opening > 0 and abs(cash) >= opening * MIN_STEP_SHARE:
+            opening, closing = _decimal(first[VALUE]), _decimal(last[VALUE])
+            if closing - opening - open_pnl == cash and abs(cash) >= max(opening, closing) * MIN_STEP_SHARE:
                 found.append((before, after, cash))
         return found
 
@@ -231,10 +236,25 @@ class LineLedger:
         return [dict(row) for row in rows if state is None or row['state'] == state]
 
     @staticmethod
-    def _moved(rows, flows):
-        """The money the owner moved between the first and the last of ``rows``."""
-        seen = {row['id'] for row in rows[1:]}
-        return sum((_decimal(flow['amount']) for flow in flows if flow['after_read'] in seen), Decimal(0))
+    def _capital(rows, flows):
+        """``[(basis, moved)]`` at each of ``rows``: what is still invested, and the money the owner moved so far.
+
+        Average cost, as for a holding: a deposit adds itself, a withdrawal takes out its share of the capital and so
+        of the gain or loss.  Neither changes the loss as a share of the capital, and taking out gains never leaves
+        a line without a basis.
+        """
+        amounts = {flow['after_read']: _decimal(flow['amount']) for flow in flows}
+        basis, moved, out = _decimal(rows[0]['figures'][VALUE]), Decimal(0), []
+        for index, row in enumerate(rows):
+            amount = amounts.get(row['id'], Decimal(0)) if index else Decimal(0)
+            if amount > 0:
+                basis += amount
+            elif amount < 0:
+                value = _decimal(row['figures'][VALUE])
+                basis = basis * value / (value - amount)
+            moved += amount
+            out.append((basis, moved))
+        return out
 
     @classmethod
     def ever_reached(cls, rows, flows, *, day, fixed, pct):
@@ -243,17 +263,15 @@ class LineLedger:
         if not rows:
             return True
         opening = _decimal(rows[0]['figures'][VALUE])
-        amounts = {flow['after_read']: _decimal(flow['amount']) for flow in flows}
-        moved = Decimal(0)
-        for index, row in enumerate(rows):
-            if index:
-                moved += amounts.get(row['id'], Decimal(0))
-            loss = opening + moved - _decimal(row['figures'][VALUE])
-            limits = [Decimal(str(fixed))] if fixed is not None else []
-            if pct is not None:
-                limits.append((opening if day else opening + moved) * Decimal(str(pct)) / 100)
-            if any(loss >= limit for limit in limits):
+        for row, (basis, moved) in zip(rows, cls._capital(rows, flows)):
+            value = _decimal(row['figures'][VALUE])
+            loss = opening + moved - value
+            if fixed is not None and loss >= Decimal(str(fixed)):
                 return True
+            if pct is not None:
+                capital, part = (opening, loss) if day else (basis, basis - value)
+                if part > 0 and part >= capital * Decimal(str(pct)) / 100:
+                    return True
         return False
 
     # -- settlement ----------------------------------------------------------------------------------------------
@@ -369,7 +387,7 @@ class LineLedger:
             rows = []
         opening = basis = supplied_opening
         latest = change = None
-        flows_unadjusted = False
+        flows_unadjusted, share_loss = False, None
         if supplied_opening is not None and not has_reads:
             latest, change = supplied_opening, Decimal(0)
         comparable = rows and all(row['spec_digest'] == rows[0]['spec_digest'] for row in rows)
@@ -399,15 +417,17 @@ class LineLedger:
                                    else _decimal(rows[0]['figures'][VALUE]))
                 latest = _decimal(rows[-1]['figures'][VALUE])
                 # #2196: money the owner said they moved is no gain or loss; another flow may still be in the change.
-                moved = cls._moved(rows, flows)
+                capital, moved = cls._capital(rows, flows)[-1]
                 change = latest - opening - moved
-                if not day:
-                    basis = opening + moved
+                if not day and moved_any(rows, flows):
+                    basis, share_loss = capital, max(Decimal(0), capital - latest)
                 flows_unadjusted = True
         return {'since': rows[0]['read_at'] if rows and not day else start,
                 ('opening' if day else 'baseline'): opening, 'latest': latest, 'basis': basis,
                 'change': change, 'loss': max(Decimal(0), -change) if change is not None else None,
-                'unknown': change is None, 'flows_unadjusted': flows_unadjusted}
+                'unknown': change is None, 'flows_unadjusted': flows_unadjusted,
+                # The loss on what is still invested, which a share of it is judged by; an amount limit keeps ``loss``.
+                **({'share_loss': share_loss} if share_loss is not None else {})}
 
 
 # -- progress against the terms ------------------------------------------------------------------------------

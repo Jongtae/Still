@@ -136,14 +136,114 @@ def test_only_a_message_the_owner_typed_records_a_flow(case, changes):
         assert ledger.ledger.owner_flows(line, db) == []
 
 
-def test_the_owner_saying_no_keeps_the_loss_and_is_not_asked_again(case):
+def test_the_owner_saying_no_closes_the_question_while_no_limit_holds(case):
     line = open_line(case, 'Account')
-    delegate(case, line, day_loss_limit=100)
+    delegate(case, line, day_loss_limit=500)
     snapshots(case, line, MAP, at(1000), at(700))
     assert '그대로 들어가요' in say(case, 'No, not me', 'no', NOT_ME)
     seen = []
     assert say(case, 'I took it out', 'again', WITHDREW, seen) is None and not seen
-    assert gate(case, run(case)) is None
+
+
+def test_a_mistaken_no_can_be_put_right_while_it_holds_orders(case):
+    line = open_line(case, 'Account')
+    delegate(case, line, cumulative_loss_limit=100)
+    snapshots(case, line, MAP, at(1000), at(700))
+    work = run(case)
+    say(case, 'No, not me', 'no', NOT_ME)
+    assert gate(case, work) is None
+    assert '막힌 자동 주문은 없어요' in say(case, 'Sorry, it was me', 'again', WITHDREW)
+    assert gate(case, work, argument='buy 2')
+
+
+def test_a_withdrawal_told_weeks_later_still_frees_a_cumulative_limit(case):
+    line = open_line(case, 'Account')
+    delegate(case, line, cumulative_loss_limit=100)
+    snapshots(case, line, MAP, at(1000), at(700))
+    work = run(case)
+    assert gate(case, work) is None
+    case.clock[0] += 20 * 86400
+    assert '막힌 자동 주문은 없어요' in say(case, 'I took it out back then', 'late', WITHDREW)
+
+
+def test_taking_out_gains_never_blocks_a_line_that_lost_nothing(case):
+    line = open_line(case, 'Account')
+    delegate(case, line, cumulative_loss_pct=10)
+    snapshots(case, line, MAP, at(1000), at(2000, cash=0, open_pnl=1000), at(2000), at(1000))
+    work = run(case)
+    say(case, 'I took it out', 'said', WITHDREW)
+    assert gate(case, work), 'half of what was invested is left, with no loss on it'
+    snapshots(case, line, MAP, at(451, cash=0, open_pnl=-549))
+    assert gate(case, work, argument='buy 2')
+    snapshots(case, line, MAP, at(450, cash=0, open_pnl=-550))
+    assert gate(case, work, argument='buy 3') is None, 'ten percent of the 500 still invested'
+
+
+def test_a_withdrawal_keeps_the_loss_the_same_share_of_what_is_left(case):
+    line = open_line(case, 'Account')
+    delegate(case, line, cumulative_loss_pct=10)
+    snapshots(case, line, MAP, at(1000), at(940, cash=0, open_pnl=-60), at(940), at(440))
+    work = run(case)
+    say(case, 'I took it out', 'said', WITHDREW)
+    assert gate(case, work), 'six percent before and after'
+
+
+def test_an_amount_limit_counts_all_that_was_lost(case):
+    line = open_line(case, 'Account')
+    delegate(case, line, cumulative_loss_limit=60)
+    snapshots(case, line, MAP, at(1000), at(940, cash=0, open_pnl=-60), at(940), at(440))
+    assert '멈춰 있어요' in say(case, 'I took it out', 'said', WITHDREW)
+
+
+def test_emptying_the_account_and_putting_the_money_back_leaves_no_block(case):
+    line = open_line(case, 'Account')
+    delegate(case, line, cumulative_loss_pct=10)
+    snapshots(case, line, MAP, at(1000), at(0))
+    work = run(case)
+    assert gate(case, work) is None
+    assert '잴 수 없어' in say(case, 'I took it all out', 'out', WITHDREW)
+    snapshots(case, line, MAP, at(1000))
+    assert say(case, 'I put it back', 'in', WITHDREW)
+    assert gate(case, work, argument='buy 2')
+
+
+def test_the_receipt_covers_a_line_of_the_account_with_a_loss_of_its_own(case):
+    first, second = open_line(case, 'Account'), open_line(case, 'Other')
+    delegate(case, first, day_loss_limit=100)
+    delegate(case, second, day_loss_limit=50)
+    snapshots(case, first, MAP, at(1000), at(700))
+    snapshots(case, second, MAP, at(1000), at(940, cash=0, open_pnl=-60))
+    assert '멈춰 있어요' in say(case, 'I took it out', 'said', WITHDREW)
+
+
+def test_a_refusal_measured_before_the_answer_and_written_after_it_does_not_hold(case):
+    line = open_line(case, 'Account')
+    root = delegate(case, line, cumulative_loss_limit=100)
+    snapshots(case, line, MAP, at(1000), at(700))
+    say(case, 'I took it out', 'said', WITHDREW)
+    authority = case.service.payment_authority
+    with case.store.db() as db:
+        authority._note_cap_trip(db, {'root': root, 'line': line, 'code': owner_roots.LOSS_CAP_CUMULATIVE,
+                                      'window': owner_roots.CUMULATIVE_WINDOW, 'loss': '300', 'limit': 100,
+                                      'limits': ('cumulative_loss_limit',), 'row': None})
+    authority.flush_cap_trips()
+    assert trips(case) == [] and gate(case, run(case))
+
+
+@pytest.mark.parametrize('status,resolution,offered', [
+    ('rejected', None, True), ('cancelled', None, True), ('observed', 'not-applied', True), ('observed', None, False)])
+def test_an_order_that_never_ran_explains_nothing(case, status, resolution, offered):
+    import json
+    line = open_line(case, 'Account')
+    delegate(case, line, day_loss_limit=100)
+    snapshots(case, line, MAP, at(1000))
+    with case.store.db() as db:
+        db.execute("INSERT INTO tool_events(job_id,tool,status,detail,created) VALUES ('w','api_dispatch',?,?,?)",
+                   (status, json.dumps({'evidence': {'identity': 'fixture', 'effect': 'payment', 'resolution': resolution}}),
+                    case.clock[0]))
+    case.clock[0] += 1
+    snapshots(case, line, MAP, at(700))
+    assert (say(case, 'I took it out', 'said', WITHDREW) is not None) is offered
 
 
 @pytest.mark.parametrize('stated,agrees', [

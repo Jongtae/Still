@@ -31,8 +31,11 @@ from .quickstart_store import HOST_LEDGER_RESULT_CHARS, owner_words_work
 
 LOG = logging.getLogger(__name__)
 
-#: #2196: how long after a step in the balance the owner's words can still say it was money they moved.
+#: #2196: how long after a step in the balance the owner's words can still say it was money they moved.  A step of a line
+#: whose loss limit holds stays open: there the answer decides whether its orders go.
 FLOW_ASK_SECONDS = 7 * 86400
+#: The newest steps one message is read against.
+FLOW_ITEMS = 3
 
 def draft_slot(row):
     """The connection an API-connection draft changes, or None."""
@@ -361,7 +364,8 @@ class LedgerService:
         """Whether Still sent a state change through ``source`` between two reads: that step may be a trade's."""
         return db.execute("SELECT 1 FROM tool_events WHERE tool='api_dispatch' AND created>=? AND created<=? "
                           "AND json_extract(detail,'$.evidence.identity')=? "
-                          "AND COALESCE(json_extract(detail,'$.evidence.effect'),'')!='read' LIMIT 1",
+                          "AND status NOT IN ('cancelled','rejected') "
+                          "AND COALESCE(json_extract(detail,'$.evidence.resolution'),'')!='not-applied' AND COALESCE(json_extract(detail,'$.evidence.effect'),'')!='read' LIMIT 1",
                           (start, end, source)).fetchone() is not None
 
     def open_steps(self, db):
@@ -375,10 +379,14 @@ class LedgerService:
         ledger = ll.LineLedger(self.service.store, self.service.preparations.clock, ensure=False)
         found = []
         for line in dict.fromkeys(root['line_id'] for root in owner_roots.capped_delegations(db, now) if root['line_id']):
-            answered = {flow['after_read'] for flow in ledger.owner_flows(line, db)}
+            holds = bool(self.service.payment_authority.cap_hold(db, line_id=line)[0])
+            # A "no" closes the question while nothing hangs on it; the owner may have been wrong, or misread.
+            answered = {flow['after_read'] for flow in ledger.owner_flows(line, db)
+                        if flow['state'] == ll.FLOW_OWNER or not holds}
+            since = self.since(line, db)[0] if holds else now - FLOW_ASK_SECONDS
             for source in ledger.sources(line, db):
                 for before, after, moved in ll.LineLedger.money_steps(
-                        ledger.reads(line, db, source=source, since=now - FLOW_ASK_SECONDS)):
+                        ledger.reads(line, db, source=source, since=since)):
                     if after['id'] in answered or self._sent_between(db, source, before['read_at'], after['read_at']):
                         continue
                     ref = {'line': line, 'before': before['id'], 'after': after['id']}
@@ -414,8 +422,8 @@ class LedgerService:
         with self.service.store.db() as db:
             steps = self.open_steps(db)
         return [{'shown_text': self.step_text(step, 'owner_roots.flow_question', lang), 'message_id': None,
-                 'shown_at': step['until'], 'expires_at': step['until'] + FLOW_ASK_SECONDS, 'ref': {'refs': step['refs'], 'amount': step['amount']}}
-                for step in steps]
+                 'shown_at': step['until'], 'expires_at': None, 'ref': {'refs': step['refs'], 'amount': step['amount']}}
+                for step in steps[:FLOW_ITEMS]]
 
     def record_owner_flow(self, job, ref, moved, lang='ko'):
         """Record the owner's answer to one step; the amount is the ledger's, never the message's or the AI's.
@@ -433,23 +441,28 @@ class LedgerService:
             if step is None:
                 return msg('owner_roots.flow_stale', lang)
             for item in step['refs']:
-                db.execute('INSERT INTO line_ledger_owner_flows(line_id,source,before_read,after_read,amount,state,work_id,created) '
+                db.execute('INSERT OR REPLACE INTO line_ledger_owner_flows(line_id,source,before_read,after_read,amount,state,work_id,created) '
                            'VALUES (?,?,?,?,?,?,?,?)',
                            (item['line'], step['source'], item['before'], item['after'], str(step['amount']),
                             ll.FLOW_OWNER if moved else ll.FLOW_NOT_OWNER, job['id'], service.preparations.clock()))
                 if moved:
-                    self._release_latches(db, item['line'])
+                    self.release_latches(db, item['line'])
             if not moved:
                 return msg('owner_roots.flow_not_owner', lang)
             return self.step_text(step, 'owner_roots.flow_saved', lang) + ' ' + self._caps_now(
-                db, [item['line'] for item in step['refs']], lang)
+                db, step['source'], [item['line'] for item in step['refs']], lang)
 
-    def _caps_now(self, db, lines, lang):
-        """Whether a cap of any of ``lines`` still refuses: one that does is enough to hold their orders."""
-        held = any(self.service.payment_authority.cap_hold(db, line_id=line)[0] for line in lines)
+    def _caps_now(self, db, source, lines, lang):
+        """Whether a cap on the account still refuses: one of any line's is enough to hold its orders."""
+        roots = owner_roots.account_delegations(db, self.service.preparations.clock(), source)
+        codes = {code for line in dict.fromkeys([*lines, *(root['line_id'] for root in roots)])
+                 for _root, code, _text in self.service.payment_authority.cap_hold(db, line_id=line)[0]}
+        if codes == {owner_roots.LOSS_UNKNOWN}:
+            return msg('owner_roots.flow_caps_unknown', lang)
+        held = bool(codes)
         return msg('owner_roots.flow_caps_held' if held else 'owner_roots.flow_caps_free', lang)
 
-    def _release_latches(self, db, line):
+    def release_latches(self, db, line):
         """End each latch of ``line``'s delegations that no read of its window would set, with the owner's flows left out.
 
         A latch outlives a recovery on purpose (#1832), so every read of the window is judged, not only the last; when
@@ -457,8 +470,11 @@ class LedgerService:
         the newest flow, so taking a flow back can set it again (``_restore_latches``).
         """
         ledger = ll.LineLedger(self.service.store, self.service.preparations.clock, ensure=False)
-        sources, flows = ledger.sources(line, db), ledger.owner_flows(line, db, state=ll.FLOW_OWNER)
-        if len(sources) != 1 or not flows:
+        flows = ledger.owner_flows(line, db, state=ll.FLOW_OWNER)
+        if not flows:   # A latch is also written before any ledger exists; nothing here may stop that.
+            return
+        sources = ledger.sources(line, db)
+        if len(sources) != 1:
             return
         ended = []
         since, _running = self.since(line, db)
@@ -519,7 +535,7 @@ class LedgerService:
                 db.execute('DELETE FROM line_ledger_owner_flows WHERE line_id=? AND work_id=? AND state=?',
                            (line, work_id, ll.FLOW_OWNER))
                 self._restore_latches(db, line, flows)
-                self._release_latches(db, line)
+                self.release_latches(db, line)
         return msg('owner_roots.flow_undone' if lines else 'owner_roots.flow_stale', lang)
 
     def losses_in(self, line_id, db, *, root_id=None):

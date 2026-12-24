@@ -191,7 +191,8 @@ class OwnerActs:
                      and (item['kind'] != KIND_BASELINE or float(before) < item['expires_at'])]
         if target is not None:
             items = [item for item in items if item['message_id'] == target]
-        items.sort(key=lambda item: item['shown_at'] or 0, reverse=True)
+        # #2196: a step in a balance was never put to the owner as a question, so it takes only the room others leave.
+        items.sort(key=lambda item: (item['kind'] != KIND_FLOW, item['shown_at'] or 0), reverse=True)
         items = items[:ITEM_LIMIT]
         for index, item in enumerate(items, 1):
             item['id'] = f'item-{index}'

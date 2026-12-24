@@ -556,7 +556,7 @@ class OwnerForget:
             if protective_orders:
                 counts['line_protective_orders'] = protective_orders
             # #2138: the ledger keeps every read of a line, so deleting the line deletes them and its settled days.
-            for table in ('line_ledger_reads', 'line_ledger_days'):
+            for table in ('line_ledger_reads', 'line_ledger_days', 'line_ledger_owner_flows'):
                 if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (table,)).fetchone():
                     deleted = db.execute(f'DELETE FROM {table} WHERE line_id=?', (line_id,)).rowcount
                     if deleted:

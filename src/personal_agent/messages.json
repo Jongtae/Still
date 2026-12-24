@@ -14900,34 +14900,40 @@
   "zh": "这条期初值请求已失效，请查看最新的账户通知。"
  },
  "owner_roots.flow_question_out": {
-  "ko": "{source} 계좌의 평가액이 {since}에서 {until} 사이에 {before} → {after}(으)로 {amount} 줄었고, 현금도 똑같이 줄었어요. 그 사이 Still이 보낸 주문은 없어요. 직접 출금하신 돈인가요?",
-  "en": "The {source} account value fell by {amount} between {since} and {until} ({before} → {after}), and its cash fell by the same amount. Still sent no order in between. Is this money you took out yourself?",
-  "ja": "{source} 口座の評価額が {since} から {until} の間に {before} → {after} と {amount} 減り、現金も同じだけ減りました。その間に Still が送った注文はありません。ご自身で出金されたお金ですか？",
-  "zh": "{source} 账户的估值在 {since} 至 {until} 之间从 {before} 变为 {after}，减少 {amount}，现金也减少了同样金额。期间 Still 没有发送任何订单。这是您自己取出的钱吗？"
+  "ko": "{source} 계좌의 현금이 {since}에서 {until} 사이에 {amount} 줄었고, 평가손익 변화를 빼면 평가액도 똑같이 줄었어요(평가액 {before} → {after}). 그 사이 Still이 보낸 주문은 없어요. 직접 출금하신 돈인가요?",
+  "en": "The cash in the {source} account fell by {amount} between {since} and {until}, and apart from open profit or loss its value fell by the same amount (value {before} → {after}). Still sent no order in between. Is this money you took out yourself?",
+  "ja": "{source} 口座の現金が {since} から {until} の間に {amount} 減り、含み損益の変化を除くと評価額も同じだけ減りました（評価額 {before} → {after}）。その間に Still が送った注文はありません。ご自身で出金されたお金ですか？",
+  "zh": "{source} 账户的现金在 {since} 至 {until} 之间减少 {amount}，除去浮动盈亏变化，估值也减少了同样金额（估值 {before} → {after}）。期间 Still 没有发送任何订单。这是您自己取出的钱吗？"
  },
  "owner_roots.flow_question_in": {
-  "ko": "{source} 계좌의 평가액이 {since}에서 {until} 사이에 {before} → {after}(으)로 {amount} 늘었고, 현금도 똑같이 늘었어요. 그 사이 Still이 보낸 주문은 없어요. 직접 입금하신 돈인가요?",
-  "en": "The {source} account value rose by {amount} between {since} and {until} ({before} → {after}), and its cash rose by the same amount. Still sent no order in between. Is this money you put in yourself?",
-  "ja": "{source} 口座の評価額が {since} から {until} の間に {before} → {after} と {amount} 増え、現金も同じだけ増えました。その間に Still が送った注文はありません。ご自身で入金されたお金ですか？",
-  "zh": "{source} 账户的估值在 {since} 至 {until} 之间从 {before} 变为 {after}，增加 {amount}，现金也增加了同样金额。期间 Still 没有发送任何订单。这是您自己存入的钱吗？"
+  "ko": "{source} 계좌의 현금이 {since}에서 {until} 사이에 {amount} 늘었고, 평가손익 변화를 빼면 평가액도 똑같이 늘었어요(평가액 {before} → {after}). 그 사이 Still이 보낸 주문은 없어요. 직접 입금하신 돈인가요?",
+  "en": "The cash in the {source} account rose by {amount} between {since} and {until}, and apart from open profit or loss its value rose by the same amount (value {before} → {after}). Still sent no order in between. Is this money you put in yourself?",
+  "ja": "{source} 口座の現金が {since} から {until} の間に {amount} 増え、含み損益の変化を除くと評価額も同じだけ増えました（評価額 {before} → {after}）。その間に Still が送った注文はありません。ご自身で入金されたお金ですか？",
+  "zh": "{source} 账户的现金在 {since} 至 {until} 之间增加 {amount}，除去浮动盈亏变化，估值也增加了同样金额（估值 {before} → {after}）。期间 Still 没有发送任何订单。这是您自己存入的钱吗？"
  },
  "owner_roots.flow_saved_out": {
-  "ko": "{until}에 확인된 {amount} 감소를 직접 출금하신 돈으로 기록하고 손실 계산에서 뺐어요. 잘못 기록됐으면 되돌리라고 답해 주세요.",
-  "en": "I recorded the {amount} drop seen at {until} as money you took out and left it out of the loss. If that is wrong, reply that I should undo it.",
-  "ja": "{until} に確認した {amount} の減少を、ご自身の出金として記録し、損失の計算から除きました。間違いなら、取り消すよう返信してください。",
-  "zh": "已将 {until} 查到的 {amount} 减少记为您自己取出的钱，并从亏损计算中扣除。如果有误，请回复让我撤销。"
+  "ko": "{until}에 확인된 {amount} 감소를 직접 출금하신 돈으로 기록하고 손실 계산에서 뺐어요. 잘못 기록됐으면 바로 이어서, 또는 이 메시지에 답장으로 되돌리라고 말해 주세요.",
+  "en": "I recorded the {amount} drop seen at {until} as money you took out and left it out of the loss. If that is wrong, tell me to undo it in your next message, or in a reply to this one.",
+  "ja": "{until} に確認した {amount} の減少を、ご自身の出金として記録し、損失の計算から除きました。間違いなら、続けて、またはこのメッセージへの返信で取り消すよう伝えてください。",
+  "zh": "已将 {until} 查到的 {amount} 减少记为您自己取出的钱，并从亏损计算中扣除。如果有误，请在下一条消息中或回复本消息让我撤销。"
  },
  "owner_roots.flow_saved_in": {
-  "ko": "{until}에 확인된 {amount} 증가를 직접 입금하신 돈으로 기록하고 손익 계산에서 뺐어요. 잘못 기록됐으면 되돌리라고 답해 주세요.",
-  "en": "I recorded the {amount} rise seen at {until} as money you put in and left it out of the gain or loss. If that is wrong, reply that I should undo it.",
-  "ja": "{until} に確認した {amount} の増加を、ご自身の入金として記録し、損益の計算から除きました。間違いなら、取り消すよう返信してください。",
-  "zh": "已将 {until} 查到的 {amount} 增加记为您自己存入的钱，并从盈亏计算中扣除。如果有误，请回复让我撤销。"
+  "ko": "{until}에 확인된 {amount} 증가를 직접 입금하신 돈으로 기록하고 손익 계산에서 뺐어요. 잘못 기록됐으면 바로 이어서, 또는 이 메시지에 답장으로 되돌리라고 말해 주세요.",
+  "en": "I recorded the {amount} rise seen at {until} as money you put in and left it out of the gain or loss. If that is wrong, tell me to undo it in your next message, or in a reply to this one.",
+  "ja": "{until} に確認した {amount} の増加を、ご自身の入金として記録し、損益の計算から除きました。間違いなら、続けて、またはこのメッセージへの返信で取り消すよう伝えてください。",
+  "zh": "已将 {until} 查到的 {amount} 增加记为您自己存入的钱，并从盈亏计算中扣除。如果有误，请在下一条消息中或回复本消息让我撤销。"
  },
  "owner_roots.flow_caps_free": {
   "ko": "지금 손실 한도 때문에 막힌 자동 주문은 없어요.",
   "en": "No loss limit is holding automatic orders now.",
   "ja": "現在、損失上限で止まっている自動注文はありません。",
   "zh": "目前没有因亏损上限而被暂停的自动订单。"
+ },
+ "owner_roots.flow_caps_unknown": {
+  "ko": "다만 지금 장부로는 손실 한도를 잴 수 없어 자동 주문은 멈춰 있어요. 다음 잔고 조회 뒤 다시 확인해요.",
+  "en": "The ledger cannot measure a loss limit now, so automatic orders stay paused. It is checked again after the next balance read.",
+  "ja": "ただし、今の帳簿では損失上限を測れないため、自動注文は止まっています。次の残高照会のあとに再確認します。",
+  "zh": "不过目前账本无法计算亏损上限，自动订单暂停。下次查询余额后会重新检查。"
  },
  "owner_roots.flow_caps_held": {
   "ko": "그래도 손실 한도에 닿아 있어 자동 주문은 계속 멈춰 있어요.",
