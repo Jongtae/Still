@@ -219,6 +219,57 @@ def test_a_latch_a_real_loss_also_set_stays(case):
     assert gate(case, work, argument='buy 2') is None
 
 
+def said(case, key):
+    with case.store.db() as db:
+        return db.execute('SELECT id FROM jobs WHERE request_key=?', (key,)).fetchone()['id']
+
+
+def test_taking_it_back_sets_the_latch_again_even_after_a_recovery(case):
+    """Codex P1 on #2197: a retracted withdrawal was a real breach, and its latch outlives a recovery (#1832)."""
+    line = open_line(case, 'Account')
+    delegate(case, line, cumulative_loss_limit=100)
+    snapshots(case, line, MAP, at(1000), at(700))
+    work = run(case)
+    assert gate(case, work) is None
+    before = trips(case)
+    say(case, 'I took it out', 'said', WITHDREW)
+    assert trips(case) == []
+    snapshots(case, line, MAP, at(1000, cash=700, open_pnl=300))
+    ledger_service(case).undo_owner_flow(owner(case, 'undo', 'undo'), said(case, 'said'))
+    assert trips(case) == before
+    assert gate(case, work, argument='buy 2') is None
+
+
+@pytest.mark.parametrize('undone,holds', [('one', True), ('two', True)])
+def test_a_latch_two_flows_ended_comes_back_with_either(case, undone, holds):
+    line = open_line(case, 'Account')
+    delegate(case, line, cumulative_loss_limit=100)
+    snapshots(case, line, MAP, at(1000), at(700), at(400))
+    work = run(case)
+    assert gate(case, work) is None
+    before = trips(case)
+    say(case, 'I took it out', 'one', WITHDREW)
+    assert trips(case) == before, 'the other 300 alone still reaches the limit'
+    say(case, 'I took that out too', 'two', WITHDREW)
+    assert trips(case) == []
+    ledger_service(case).undo_owner_flow(owner(case, 'undo', 'undo'), said(case, undone))
+    assert bool(trips(case)) is holds
+    say(case, 'I did take it out', 'again', WITHDREW)
+    assert trips(case) == [], 'said again, the money alone explains it again'
+
+
+def test_the_receipt_says_orders_are_held_when_any_line_of_the_account_is(case):
+    """Codex P1 on #2197: the first line is free, the second line's stricter limit is still reached."""
+    first, second = open_line(case, 'Account'), open_line(case, 'Other')
+    delegate(case, first, day_loss_limit=100)
+    delegate(case, second, day_loss_limit=50)
+    start = case.clock[0]
+    for line in (first, second):
+        case.clock[0] = start
+        snapshots(case, line, MAP, at(1000), at(700), at(625, cash=0, open_pnl=-75))
+    assert '멈춰 있어요' in say(case, 'I took it out', 'said', WITHDREW)
+
+
 def test_two_lines_on_one_account_are_one_answer(case):
     first, second = open_line(case, 'Account'), open_line(case, 'Other')
     delegate(case, first, day_loss_limit=100)

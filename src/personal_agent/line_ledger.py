@@ -58,6 +58,7 @@ CREATE TABLE IF NOT EXISTS line_ledger_owner_baselines(
 CREATE TABLE IF NOT EXISTS line_ledger_owner_flows(
   line_id TEXT NOT NULL, source TEXT NOT NULL, before_read INTEGER NOT NULL, after_read INTEGER NOT NULL,
   amount TEXT NOT NULL, state TEXT NOT NULL, work_id TEXT NOT NULL, created REAL NOT NULL,
+  released TEXT NOT NULL DEFAULT '[]',
   PRIMARY KEY(line_id, after_read));
 CREATE TABLE IF NOT EXISTS line_ledger_days(
   line_id TEXT NOT NULL, source TEXT NOT NULL, day TEXT NOT NULL,
