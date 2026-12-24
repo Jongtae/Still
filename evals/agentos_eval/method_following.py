@@ -114,12 +114,12 @@ def loads(value, default=None):
 
 
 def loaded(db, skill, since=0):
-    """``{digest: [work ids]}`` of the finished Works that loaded ``skill`` (its id or its last part)."""
+    """``{digest: [work ids]}`` of the Works that loaded ``skill`` (its id or its last part) and ended with an answer."""
     found = defaultdict(list)
     for row in db.execute("SELECT DISTINCT e.job_id AS work, json_extract(e.detail,'$.evidence.skill') AS skill, "
                           "json_extract(e.detail,'$.evidence.digest') AS digest FROM tool_events e JOIN jobs j ON j.id=e.job_id "
                           "WHERE e.tool='skill_load' AND e.status='succeeded' AND e.created>=? "
-                          "AND j.status NOT IN ('queued','running') ORDER BY j.created", (since,)):
+                          "AND j.status IN ('succeeded','partial') ORDER BY j.created", (since,)):
         if row['digest'] and row['skill'] and skill in (row['skill'], row['skill'].rsplit('/', 1)[-1]):
             found[row['digest']].append(row['work'])
     return dict(found)

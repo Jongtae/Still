@@ -590,7 +590,7 @@ The judge never sees Still's outcome judgment, and no profit is counted. Before 
 
 The store is read from a private copy. The report holds owner records and stays in `~/.local/share/agentos-evals/method-following/`; the terminal shows counts and rule texts only. `--seed` needs a seed whose Judgment AI is the Codex subscription. The default run is about 22 judgments of that subscription.
 
-Limits: a small sample shows which rules to look at, not a rate for the skill. The checklist covers only rules a record can show. Read the reasons in the local report before calling a deviation a fault.
+Limits: a small sample shows which rules to look at, not a rate for the skill. The checklist covers only rules a record can show. Read the reasons in the local report before calling a deviation a fault. A rule whose text can be read two ways shows up as the same deviation in most Works; that is a finding about the skill text first.
 
 ## Limitations
 

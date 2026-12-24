@@ -189,9 +189,10 @@ def test_an_owner_skill_is_measured_end_to_end_and_its_checklist_is_kept(live, t
     assert len(again.asked) == 2, 'the kept checklist is reused, so runs compare the same rules'
 
 
-def test_a_work_still_running_is_not_measured(live):
+@pytest.mark.parametrize('status', ['running', 'failed', 'cancelled', 'interrupted'])
+def test_a_work_that_broke_off_is_not_measured(live, status):
     with live.store.db() as db:
-        db.execute("UPDATE jobs SET status='running' WHERE id=?", (live.works[0],))
+        db.execute("UPDATE jobs SET status=? WHERE id=?", (status, live.works[0]))
     db = open_live(live)
     assert mf.loaded(db, 'owner/steady-entry')[live.digest] == live.works[1:]
     db.close()
