@@ -237,20 +237,17 @@ class LineLedger:
         return sum((_decimal(flow['amount']) for flow in flows if flow['after_read'] in seen), Decimal(0))
 
     @classmethod
-    def reached_since(cls, rows, flows, moment, *, day, fixed, pct):
-        """Whether a limit was reached at any read from the last one before ``moment`` on, flows left out."""
+    def ever_reached(cls, rows, flows, *, day, fixed, pct):
+        """Whether a limit was reached at any of ``rows``, a window's reads, with the owner's flows left out."""
         rows = [row for row in rows if _decimal(row['figures'].get(VALUE)) is not None]
         if not rows:
             return True
         opening = _decimal(rows[0]['figures'][VALUE])
         amounts = {flow['after_read']: _decimal(flow['amount']) for flow in flows}
-        start = max((index for index, row in enumerate(rows) if row['read_at'] < moment), default=0)
         moved = Decimal(0)
         for index, row in enumerate(rows):
             if index:
                 moved += amounts.get(row['id'], Decimal(0))
-            if index < start:
-                continue
             loss = opening + moved - _decimal(row['figures'][VALUE])
             limits = [Decimal(str(fixed))] if fixed is not None else []
             if pct is not None:

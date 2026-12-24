@@ -219,6 +219,20 @@ def test_a_latch_a_real_loss_also_set_stays(case):
     assert gate(case, work, argument='buy 2') is None
 
 
+def test_a_latch_written_after_the_recovery_still_stands_for_the_loss_that_set_it(case):
+    """Codex P1 on #2197: a latch can be written later than the read that set it."""
+    line = open_line(case, 'Account')
+    delegate(case, line, cumulative_loss_limit=100)
+    snapshots(case, line, MAP, at(1000), at(850, cash=0, open_pnl=-150))
+    work = run(case)
+    assert gate(case, work) is None
+    snapshots(case, line, MAP, at(1000, cash=1000), at(1000, cash=1000), at(700))
+    with case.store.db() as db:
+        db.execute('UPDATE owner_root_cap_trips SET created_at=?', (case.clock[0],))
+    assert '멈춰 있어요' in say(case, 'I took it out', 'said', WITHDREW)
+    assert gate(case, work, argument='buy 2') is None
+
+
 def said(case, key):
     with case.store.db() as db:
         return db.execute('SELECT id FROM jobs WHERE request_key=?', (key,)).fetchone()['id']

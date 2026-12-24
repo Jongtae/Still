@@ -448,10 +448,10 @@ class LedgerService:
         return msg('owner_roots.flow_caps_held' if held else 'owner_roots.flow_caps_free', lang)
 
     def _release_latches(self, db, line):
-        """End each latch of ``line``'s delegations that no read since would set, with the owner's flows left out.
+        """End each latch of ``line``'s delegations that no read of its window would set, with the owner's flows left out.
 
-        A latch outlives a recovery on purpose (#1832), so every read from the one it was set on is judged, not only
-        the last.  Several sources, or an opening the owner supplied, keep the latch.  An ended latch is kept with
+        A latch outlives a recovery on purpose (#1832), so every read of the window is judged, not only the last; when
+        the latch was written says nothing certain about the read that set it.  Several sources, or an opening the owner supplied, keep the latch.  An ended latch is kept with
         the newest flow, so taking a flow back can set it again (``_restore_latches``).
         """
         ledger = ll.LineLedger(self.service.store, self.service.preparations.clock, ensure=False)
@@ -476,8 +476,8 @@ class LedgerService:
                     continue
                 rows = ledger.reads(line, db, source=sources[0], since=start)
                 for trip in trips:
-                    if not ll.LineLedger.reached_since(rows, flows, trip['created_at'], day=win == 'day',
-                                                       fixed=root.get(f'{win}_loss_limit'), pct=root.get(f'{win}_loss_pct')):
+                    if not ll.LineLedger.ever_reached(rows, flows, day=win == 'day',
+                                                      fixed=root.get(f'{win}_loss_limit'), pct=root.get(f'{win}_loss_pct')):
                         db.execute('DELETE FROM owner_root_cap_trips WHERE rowid=?', (trip['rowid'],))
                         ended.append({name: value for name, value in dict(trip).items() if name != 'rowid'})
                         LOG.info('loss cap latch ended by an owner flow root=%s cap=%s', root['id'], code)
