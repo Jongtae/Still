@@ -390,8 +390,8 @@ class LedgerService:
                     if after['id'] in answered or self._sent_between(db, source, before['read_at'], after['read_at']):
                         continue
                     ref = {'line': line, 'before': before['id'], 'after': after['id']}
-                    # The same movement read twice: the same values on both sides, over intervals that share time.
-                    same = next((step for step in found if step['source'] == source
+                    # The same movement read twice: the same amount and values on both sides, over intervals that share time.
+                    same = next((step for step in found if step['source'] == source and step['amount'] == moved
                                  and (step['before'], step['after']) == (before['figures'][ll.VALUE], after['figures'][ll.VALUE])
                                  and step['since'] < after['read_at'] and before['read_at'] < step['until']
                                  and all(item['line'] != line for item in step['refs'])), None)

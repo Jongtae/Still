@@ -466,6 +466,24 @@ def test_two_equal_movements_two_lines_read_apart_need_an_answer_each(case):
         assert sorted(len(ledger_service(case).ledger.owner_flows(line, db)) for line in (first, second)) == [0, 1]
 
 
+def test_equal_values_with_another_amount_behind_them_are_not_one_step(case):
+    """Codex P1 on #2197: one line saw 300 leave, the other 300 arrive while something held lost 600."""
+    first, second = open_line(case, 'Account'), open_line(case, 'Other')
+    delegate(case, first, day_loss_limit=100)
+    delegate(case, second, day_loss_limit=100)
+    start = case.clock[0]
+    snapshots(case, first, MAP, at(1000), at(700))
+    case.clock[0] = start
+    snapshots(case, second, MAP, at(1000, cash=0), at(700, cash=300, open_pnl=-600))
+    with case.store.db() as db:
+        steps = {step['refs'][0]['line']: (step['amount'], step['refs']) for step in ledger_service(case).open_steps(db)}
+    assert {line: step[0] for line, step in steps.items()} == {first: -300, second: 300}
+    job = owner(case, 'I took it out', 'said')
+    ledger_service(case).record_owner_flow(job, {'refs': steps[first][1]}, True)
+    with case.store.db() as db:
+        assert ledger_service(case).ledger.owner_flows(second, db) == [], 'the loss of 600 is untouched'
+
+
 def test_a_run_reads_the_step_and_that_only_the_owners_words_record_it(case):
     line = open_line(case, 'Account')
     delegate(case, line, day_loss_limit=100)
