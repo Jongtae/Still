@@ -573,6 +573,25 @@ No schedule is installed or suggested (#887). The earlier 400–500 runs a day t
 
 Refresh the seed (`snapshot --overwrite`) before a sweep when the owner's profile should be current.
 
+## Does a Work follow the skill it loaded? (#2193)
+
+`method-following` checks whether real Works did what the skill they loaded says, apart from the result. It works for any skill, installed or saved by the owner's AI, and names none.
+
+```sh
+cd evals
+python3 -m agentos_eval method-following --seed <seed> --skill <skill id or name> [--digest <start>] [--since YYYY-MM-DD]
+```
+
+1. The judge turns the exact skill version into at most 20 rules, each quoted from its text. The list is kept per version, so later runs count the same rules.
+2. It marks each rule for each sampled Work as `followed`, `violated`, `not_applicable`, `overridden` (an owner rule said otherwise) or `cannot_tell`, and names the records that show it. Half the sample are Works that sent something out.
+3. Code drops a rule whose quote is not in the skill, and turns a verdict without a real record of that Work into `cannot_tell`. Two passes that disagree also give `cannot_tell`.
+
+The judge never sees Still's outcome judgment, and no profit is counted. Before any owner Work is read, it must find every violation and invent none in the made-up cases of `method-following/grader-cases.json`.
+
+The store is read from a private copy. The report holds owner records and stays in `~/.local/share/agentos-evals/method-following/`; the terminal shows counts and rule texts only. `--seed` needs a seed whose Judgment AI is the Codex subscription. The default run is about 22 judgments of that subscription.
+
+Limits: a small sample shows which rules to look at, not a rate for the skill. The checklist covers only rules a record can show. Read the reasons in the local report before calling a deviation a fault.
+
 ## Limitations
 
 - The judge is an LLM grader and has **not been calibrated** against owner review (docs/default-agent-usefulness.en.md). Treat rubric scores as triage signals and clusters as leads. Read the transcript (`inspect view`) before acting.
