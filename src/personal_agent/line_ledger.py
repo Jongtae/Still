@@ -258,10 +258,15 @@ class LineLedger:
 
     @classmethod
     def ever_reached(cls, rows, flows, *, day, fixed, pct):
-        """Whether a limit was reached at any of ``rows``, a window's reads, with the owner's flows left out."""
-        rows = [row for row in rows if _decimal(row['figures'].get(VALUE)) is not None]
-        if not rows:
+        """Whether a limit was reached at any of ``rows``, a window's reads, with the owner's flows left out.
+
+        True as well when this cannot tell: the window holds no owner flow, so none explains the breach, or
+        ``_measure`` would judge some of its reads by reported results or not at all, and not by value as here.
+        """
+        if (not moved_any(rows, flows) or len({row['spec_digest'] for row in rows}) != 1
+                or any(name in row['figures'] for row in rows for name in (REALISED, NET_EXTERNAL_FLOW))):
             return True
+        rows = [row for row in rows if _decimal(row['figures'].get(VALUE)) is not None]
         opening = _decimal(rows[0]['figures'][VALUE])
         for row, (basis, moved) in zip(rows, cls._capital(rows, flows)):
             value = _decimal(row['figures'][VALUE])

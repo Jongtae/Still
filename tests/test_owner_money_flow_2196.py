@@ -230,6 +230,36 @@ def test_a_refusal_measured_before_the_answer_and_written_after_it_does_not_hold
     assert trips(case) == [] and gate(case, run(case))
 
 
+def test_a_latch_set_by_reported_results_is_never_ended_by_an_older_flow(case):
+    """Codex P1 on #2197: the map later reports realised P&L, and a rise in value hides the reported loss."""
+    line = open_line(case, 'Account')
+    delegate(case, line, day_loss_limit=100)
+    snapshots(case, line, MAP, at(1000), at(700))
+    say(case, 'I took it out', 'said', WITHDREW)
+    work = run(case)
+    assert gate(case, work)
+    case.clock[0] = case.preps.owner_day_end(case.clock[0]) + 60
+    results = {**MAP, 'realised_pnl': '$.closed'}
+    snapshots(case, line, results, {**at(1000), 'closed': 0}, {**at(1500), 'closed': -150})
+    assert gate(case, work, argument='buy 2') is None
+    assert [row['cap'] for row in trips(case)] == [owner_roots.LOSS_CAP_DAY]
+    snapshots(case, line, results, {**at(1500), 'closed': 0})
+    assert gate(case, work, argument='buy 3') is None, 'the latch outlives the recovery'
+
+
+def test_a_flow_of_another_day_ends_no_latch_of_today(case):
+    line = open_line(case, 'Account')
+    delegate(case, line, day_loss_limit=100)
+    snapshots(case, line, MAP, at(1000), at(700))
+    say(case, 'I took it out', 'said', WITHDREW)
+    case.clock[0] = case.preps.owner_day_end(case.clock[0]) + 60
+    snapshots(case, line, MAP, at(700, cash=0), at(550, cash=0, open_pnl=-150))
+    work = run(case)
+    assert gate(case, work) is None and len(trips(case)) == 1
+    snapshots(case, line, MAP, at(700, cash=0))
+    assert gate(case, work, argument='buy 2') is None
+
+
 @pytest.mark.parametrize('status,resolution,offered', [
     ('rejected', None, True), ('cancelled', None, True), ('observed', 'not-applied', True), ('observed', None, False)])
 def test_an_order_that_never_ran_explains_nothing(case, status, resolution, offered):
