@@ -420,7 +420,8 @@ class LineLedger:
                 capital, moved = cls._capital(rows, flows)[-1]
                 change = latest - opening - moved
                 if not day and moved_any(rows, flows):
-                    basis, share_loss = capital, max(Decimal(0), capital - latest)
+                    basis = capital.quantize(Decimal('0.01'))   # shown to the owner with the limit
+                    share_loss = max(Decimal(0), basis - latest)
                 flows_unadjusted = True
         return {'since': rows[0]['read_at'] if rows and not day else start,
                 ('opening' if day else 'baseline'): opening, 'latest': latest, 'basis': basis,
