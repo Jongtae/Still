@@ -786,7 +786,7 @@ class PaymentAuthority:
                 configured=self._limit_text(root,window,shares.get(window))
                 limit=msg('owner_roots.loss_reached_limit', settings=configured, limit=amount(limit))
             text=msg('owner_roots.cap_notice_reached',account=account,delegation=delegation,limit=limit,
-                     loss=trip['loss'],which=msg('owner_roots.cap_which_'+trip['code']))
+                     loss=amount(Decimal(trip['loss'])) if trip['loss'] is not None else trip['loss'],which=msg('owner_roots.cap_which_'+trip['code']))
         notice=f"cap:{trip['root']}:{trip['code']}:{trip['window']}"
         db.execute('INSERT INTO messages(role,content,channel,created,job_id) VALUES (?,?,?,?,?)',
                    ('assistant',text,prep.CHANNEL_WEB,now,notice))

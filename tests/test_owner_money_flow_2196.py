@@ -188,6 +188,28 @@ def test_a_withdrawal_keeps_the_loss_the_same_share_of_what_is_left(case):
     assert gate(case, work), 'six percent before and after'
 
 
+def test_a_small_balance_is_judged_exactly(case):
+    """Codex P2 on #2197: a rounded capital made a loss of what was only withdrawn."""
+    line = open_line(case, 'Account')
+    delegate(case, line, cumulative_loss_pct=10)
+    snapshots(case, line, MAP, at(0.01), at(0.006))
+    say(case, 'I took it out', 'said', WITHDREW)
+    assert gate(case, run(case))
+
+
+def test_what_the_owner_reads_of_an_endless_share_is_short(case):
+    line = open_line(case, 'Account')
+    delegate(case, line, cumulative_loss_pct=10)
+    snapshots(case, line, MAP, at(1000), at(997, cash=0, open_pnl=-3), at(997), at(400))
+    say(case, 'I took it out', 'said', WITHDREW)
+    snapshots(case, line, MAP, at(300, cash=0, open_pnl=-100))
+    assert gate(case, run(case)) is None
+    from test_delegation_caps_1832 import cap_messages
+    import re
+    assert not re.search(r'\d\.\d{3,}', '\n'.join(cap_messages(case)) + ledger_service(case).text(line))
+    assert ll.amount(Decimal('0.123456789012345678')) == '0.123456789012345678', 'a reported figure is never changed'
+
+
 def test_an_amount_limit_counts_all_that_was_lost(case):
     line = open_line(case, 'Account')
     delegate(case, line, cumulative_loss_limit=60)

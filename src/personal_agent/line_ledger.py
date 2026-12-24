@@ -41,6 +41,8 @@ FIGURES = (VALUE, CASH, REALISED, OPEN_PNL, EXECUTIONS, NET_EXTERNAL_FLOW)
 EVIDENCE_CLASS = 'connection-check'
 #: #2196: a step smaller than this share of the value before it is not asked about (interest, a fee).
 MIN_STEP_SHARE = Decimal('0.01')
+#: More digits than this come from a division, not from a destination.
+REPORTED_DIGITS = 20
 #: #2196: what the owner said of a step: they moved the money, or they did not.
 FLOW_OWNER, FLOW_NOT_OWNER = 'owner', 'not_owner'
 #: A bound on the windows one settlement call writes (a long gap leaves the rest to the next call).
@@ -425,8 +427,7 @@ class LineLedger:
                 capital, moved = cls._capital(rows, flows)[-1]
                 change = latest - opening - moved
                 if not day and moved_any(rows, flows):
-                    basis = capital.quantize(Decimal('0.01'))   # shown to the owner with the limit
-                    share_loss = max(Decimal(0), basis - latest)
+                    basis, share_loss = capital, max(Decimal(0), capital - latest)
                 flows_unadjusted = True
         return {'since': rows[0]['read_at'] if rows and not day else start,
                 ('opening' if day else 'baseline'): opening, 'latest': latest, 'basis': basis,
@@ -476,7 +477,12 @@ def progress(terms, cumulative):
 
 
 def amount(value):
-    """A figure as text: the reported number unchanged, or None."""
+    """A figure as text: the reported number unchanged, or None.
+
+    A share of the capital left after a withdrawal rarely ends; only its text is rounded, never what a limit is judged by.
+    """
+    if isinstance(value, Decimal) and len(value.as_tuple().digits) > REPORTED_DIGITS:
+        value = value.quantize(Decimal('0.01')) if abs(value) >= 1 else Decimal(f'{value:.6g}')
     return None if value is None else format(value, 'f') if isinstance(value, Decimal) else str(value)
 
 
