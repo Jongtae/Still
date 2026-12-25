@@ -2054,7 +2054,10 @@ class CodeRunner:
                 _verify_approval_markers(body)
             except ValueError:
                 return False, msg('code_run.approval_preview_unrepresentable')
-            if not self.approvals.consume(cap_binding):
+            try:spent = self.approvals.consume(cap_binding)
+            except ToolError as exc:  # #2200: the owner typed something its worker has not read
+                return _request_error(exc)
+            if not spent:
                 return _refuse_request('approval_required', APPROVAL_REQUESTED_TEXT)
             return self._claim_state_change(api, slot, identity, replay_keys, method, effect, host, path,
                                             approved_next=True, check_request=check_request, binding=cap_binding)
@@ -2087,11 +2090,11 @@ class CodeRunner:
                 scope['check_request'] = check_request
             try:
                 ticket = mode(binding, label, **scope) if callable(mode) else None
+                exact = not ticket and self.approvals.consume(binding)
             except (ToolError, ApiError) as exc:
                 # A check whose row changed since the preflight is refused here, not raised through the run.
                 return _request_error(exc)
             api._payment_ticket = (binding, label, ticket, scope) if ticket else None
-            exact = not ticket and self.approvals.consume(binding)
             if ticket or exact:
                 return self._claim_state_change(api, slot, identity, replay_keys, method, effect, host, path,
                                                 approved_next=bool(exact), check_request=check_request)

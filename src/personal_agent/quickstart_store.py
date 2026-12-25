@@ -1171,13 +1171,14 @@ class QuickStore:
     #: Seconds under which a call cannot be a worker's answer to words it was just handed (a model turn takes longer).
     NEWER_WORDS_TURN_SECONDS=0.25
 
-    def newer_owner_messages(self, job_id, db=None, *, at=None, since_start=False, planned_at=None, hold=False):
+    def newer_owner_messages(self, job_id, db=None, *, at=None, relayed=True, since_start=False, planned_at=None):
         """The rows (``id``, ``message``) of what the owner typed that Work ``job_id`` has not read, oldest first.
 
         The one answer to that question (#2200): the pre-change hold and the payment dispatch check ask it of a
         running Work, the later-words check asks it of something the Work prepared ``at`` a time.  They are the
         owner's own words in any conversation, typed since the Work was set going, not withdrawn and not forgotten.
-        Read are the steers it was handed and the words its attempt was handed (``claim_newer_owner_messages``).
+        Read are the steers it was handed and the words its attempt was handed (``claim_newer_owner_messages``);
+        without ``relayed`` the latter are not, for an item another writer than that worker may have prepared.
 
         For a running Work, a steer still on its way is not listed: it reaches the worker as a steer (#999).  A
         scheduled run is outside every conversation (#2117), so an earlier message a Work is still handling counts
@@ -1185,17 +1186,16 @@ class QuickStore:
         Work the owner started is newer than those, and messages of its own conversation stay with the steer
         judgment.  A peer agent's Work and a replay are never handed the owner's words.
         ``planned_at`` is when a call reached Still: words handed over after it are unread for that call, since the
-        worker sent it without them.  ``hold``: only what may keep a change waiting, so nothing typed before the
-        owner approved an exact step of this Work.
+        worker sent it without them.  An approval exempts nothing: an approved step waits once too, still approved.
         """
         if db is None:
             with self.db() as conn:
-                return self.newer_owner_messages(job_id,db=conn,at=at,since_start=since_start,planned_at=planned_at,hold=hold)
+                return self.newer_owner_messages(job_id,db=conn,at=at,relayed=relayed,since_start=since_start,planned_at=planned_at)
         from .owner_replay import is_replay_key
         from .preparations import preparation_of
         run=db.execute('SELECT request_key,created,channel,chat_id FROM jobs WHERE id=?',(job_id,)).fetchone()
         if run is None:return []
-        since,active,where,values=run['created'],False,'',()
+        active,where,values=False,'',()
         if at is None:
             # A message judged to steer this very run reaches it as a steer (#999).
             where,values=' AND NOT EXISTS (SELECT 1 FROM work_steers s WHERE s.source_job_id=jobs.id AND s.job_id=?)',(job_id,)
@@ -1205,14 +1205,10 @@ class QuickStore:
                 return []
             else:
                 where,values=where+' AND NOT (channel=? AND chat_id IS ?)',(job_id,run['channel'],run['chat_id'])
-                if hold:
-                    approved=db.execute("SELECT max(json_extract(detail,'$.approved_at')) FROM tool_events WHERE job_id=? "
-                                        "AND tool='action_continuation' AND status='queued'",(job_id,)).fetchone()[0]
-                    since=max(since,approved or since)
         rows=[dict(row) for row in db.execute(
             f"SELECT id,message,owner_typed,owner_words,channel FROM jobs WHERE owner_typed=1 AND id!=? "
             f"AND (created>?{f' OR status IN {ws.sql_in(ws.ACTIVE)}' if active else ''}) AND status!='cancelled' "
-            f"AND NOT {forgotten_turn('user')}{where} ORDER BY created,rowid",(job_id,since,*values))]
+            f"AND NOT {forgotten_turn('user')}{where} ORDER BY created,rowid",(job_id,run['created'],*values))]
         rows=[row for row in rows if owner_words_work(row) and (row['message'] or '').strip()]
         if not rows:return []
         until=math.inf if at is None else at
@@ -1223,22 +1219,22 @@ class QuickStore:
                            (job_id,until)).fetchone()[0] or 0
         known=(until if planned_at is None else planned_at)-self.NEWER_WORDS_TURN_SECONDS
         for event in db.execute("SELECT detail FROM tool_events WHERE job_id=? AND tool='owner_steer' AND status='relayed' "
-                                'AND id>? AND created<=?',(job_id,attempt,known)):
+                                'AND id>? AND created<=?',(job_id,attempt,known)) if relayed else ():
             read.update(json.loads(event['detail'])['source_work_ids'])
         return [row for row in rows if row['id'] not in read]
 
-    def claim_newer_owner_messages(self, job_id, *, ledger=None, planned_at=None, hold=False):
+    def claim_newer_owner_messages(self, job_id, *, ledger=None, planned_at=None):
         """``newer_owner_messages``' texts, recorded as handed to the run's worker; each reaches an attempt once.
 
         A call sent before the handover (``planned_at``) gets them again in its place.
         """
         # Read first, so a call with nothing waiting takes no write lock.
-        if not self.newer_owner_messages(job_id,planned_at=planned_at,hold=hold):return []
+        if not self.newer_owner_messages(job_id,planned_at=planned_at):return []
         with self.db() as db:
             db.execute('BEGIN IMMEDIATE')
             if not db.execute("SELECT 1 FROM jobs WHERE id=? AND status='running'",(job_id,)).fetchone():return []
             if ledger is not None and ledger.lapse(db=db) in ('superseded','unavailable'):return []
-            found=self.newer_owner_messages(job_id,db=db,planned_at=planned_at,hold=hold)
+            found=self.newer_owner_messages(job_id,db=db,planned_at=planned_at)
             if found:
                 db.execute('INSERT INTO tool_events(job_id,tool,status,detail,created) VALUES (?,?,?,?,?)',
                            (job_id,'owner_steer','relayed',json.dumps({'source_work_ids':[row['id'] for row in found]}),time.time()))

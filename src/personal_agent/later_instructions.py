@@ -58,14 +58,15 @@ class LaterInstructions:
             self.answer.work_id = None
 
     # -- the owner's words since ----------------------------------------------------------------------------
-    def messages(self, job, at):
-        """The owner's own messages since ``job`` began that it had not read when it wrote something at ``at``.
+    def messages(self, job, item):
+        """The owner's own messages since ``job`` began that the writer of ``item`` had not read.
 
-        The rule is the store's (``newer_owner_messages``, #2200).  The message that is itself
+        The rule is the store's (``newer_owner_messages``, #2200).  Owner-model upkeep proposes memories
+        under the same Work and never sees the words its worker was handed, so a memory counts none as read.  The message that is itself
         the answer being applied (``answering``) is left out when it is the only one; after others it is the
         owner's newest word and may take their change back.
         """
-        found = self.service.store.newer_owner_messages(job['id'], at=at)
+        found = self.service.store.newer_owner_messages(job['id'], at=item['at'], relayed='candidate' not in item)
         return [] if [row['id'] for row in found] == [getattr(self.answer, 'work_id', None)] else found
 
     def _recorded(self, job, key, messages, part=False):
@@ -83,11 +84,11 @@ class LaterInstructions:
         found = self.state(job, item)
         if found != UNCHECKED:
             return found == REPLACED
-        return self._recorded(job, item['key'], self.messages(job, item['at']), part=True) == REPLACED
+        return self._recorded(job, item['key'], self.messages(job, item), part=True) == REPLACED
 
     def state(self, job, item):
         """``clear``, ``replaced`` or ``unchecked`` from what is recorded; asks no model."""
-        messages = self.messages(job, item['at'])
+        messages = self.messages(job, item)
         return (self._recorded(job, item['key'], messages) or UNCHECKED) if messages else CLEAR
 
     def judge(self, job, item):
@@ -97,7 +98,7 @@ class LaterInstructions:
         (within one page of ``WORDS_CHARS``; beyond it any replaced page decides).
         """
         service = self.service
-        messages = self.messages(job, item['at'])
+        messages = self.messages(job, item)
         found = self._recorded(job, item['key'], messages) if messages else CLEAR
         if found:
             return found
@@ -194,7 +195,7 @@ class LaterInstructions:
         for item in self.items(notification):
             found = self.state(job, item)
             if found == UNCHECKED and since is None:
-                messages = tuple(row['id'] for row in self.messages(job, item['at']))
+                messages = tuple(row['id'] for row in self.messages(job, item))
                 mark = (notification['id'], item['key'], messages)
                 if mark not in self.tried:
                     open_items.append((item, mark))
@@ -228,7 +229,7 @@ class LaterInstructions:
 
     def _replacing_work_active(self, job, item):
         """Whether the Work of a replacing message, or the Work it was handed to, has not ended yet."""
-        ids = [row['id'] for row in self.messages(job, item['at'])]
+        ids = [row['id'] for row in self.messages(job, item)]
         marks = ','.join('?' * len(ids))
         with self.service.store.db() as db:
             return db.execute(f"SELECT 1 FROM jobs WHERE status IN {ws.sql_in(ws.ACTIVE)} AND id!=? AND (id IN ({marks}) OR id IN "

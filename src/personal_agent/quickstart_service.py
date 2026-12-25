@@ -5357,7 +5357,11 @@ class AgentService:
             def self_set_browser_take(self):return service._take_self_set_browser(job)
             def self_set_write_release(self,ticket):return service.self_set_write_release(job,ticket)
             def self_set_write_finished(self,ticket,**kwargs):return service.self_set_write_finished(job,ticket,**kwargs)
-            def consume(self,binding):return service._consume_browser_step(job,binding)
+            def consume(self,binding):
+                # Asked before it is spent, so the approval stands when the worker sends the same step again.
+                if service._exact_effect_step_ready(job,binding):service.require_owner_words_read(job)
+                return service._consume_browser_step(job,binding)
+            def owner_words_read(self,db):return service.require_owner_words_read(job,db)
             def payment_autonomy(self,binding,description,*,capability=None,amount=None,also=(),**kwargs):
                 authority=service.payment_authority
                 also=tuple(other for other in dict.fromkeys(also) if other!=capability)
@@ -5369,12 +5373,8 @@ class AgentService:
                         if code:raise authority.refusal_error(code, 'unattended_run')
                     if code:return None
                 if kwargs.get('dispatch') and not kwargs.get('protective_observation'):
-                    # #2117: a call begun before the owner's newer words sends no payment until its worker read
-                    # them.  Earlier words were there when the run began, so its worker read them before its first
-                    # change.  A protective order only limits a loss, so it never waits.
-                    if service.store.newer_owner_messages(job['id'],db=kwargs.get('db'),since_start=True,hold=True):
-                        from .agent_runtime import STEER_FIRST_CODE
-                        raise not_run(ToolError(msg('payment_autonomy.newer_words'),STEER_FIRST_CODE))
+                    # A protective order only limits a loss, so it never waits.
+                    service.require_owner_words_read(job,kwargs.get('db'))
                 authorization=service._authorize_payment_autonomy(job,binding,description,capability=capability,
                                                                   amount=amount,also=also,**kwargs)
                 if binding is not None and not authorization and not kwargs.get('dispatch') and not kwargs.get('cap_exception'):
@@ -5437,6 +5437,14 @@ class AgentService:
             # #636 (Codex P1 on #637): the hosts whose pages no AI step may press or type on.
             def provider_hosts(self):return service.browser_provider_hosts()
         return Approvals()
+
+    def require_owner_words_read(self, job, db=None):
+        """Send no payment of ``job`` while the owner typed something since it was set going that its worker has not
+        read (#2117, #2200): asked where each route hands a payment over, for a call begun before the words.  Earlier
+        words were there when a run began, so its worker read them before its first change."""
+        if self.store.newer_owner_messages(job['id'],db=db,since_start=True):
+            from .agent_runtime import STEER_FIRST_CODE
+            raise not_run(ToolError(msg('payment_autonomy.newer_words'),STEER_FIRST_CODE))
 
     def _exact_effect_step_ready(self, job, binding):
         """A preflight hint only. Dispatch still needs the one-use approval."""
@@ -6073,7 +6081,7 @@ class AgentService:
                 try:words=str(self._redact_known_secrets(words))
                 except Exception:words=NEWER_WORDS_UNREADABLE
             else:
-                words=claim_newer_owner_words(self.store,job['id'],redact=self._redact_known_secrets,planned_at=asked_at,hold=True)
+                words=claim_newer_owner_words(self.store,job['id'],redact=self._redact_known_secrets,planned_at=asked_at)
             if words:
                 handed(STEER_EVENT,'call_not_run',json.dumps({'scope':'connector_permission'}))
                 return {'behavior':'deny','message':f'{STEER_FIRST_TEXT}\n{words}'}
@@ -6142,13 +6150,18 @@ class AgentService:
                     if cap:
                         allow=False
                         detail['evidence']['cap']=cap
+                unread=None
+                if allow and effect=='payment':
+                    try:self.require_owner_words_read(job,db)
+                    except ToolError as exc:allow,unread=False,str(exc)
                 if allow and autonomy:
                     try:allow=bool(self._authorize_payment_autonomy(job,binding,label,ticket=autonomy,dispatch=True,db=db,**payment_scope))
                     except ToolError:allow=False
-                if not allow:detail['evidence'].update(decision='deny',effect='none',refused=effect)
+                if not allow:detail['evidence'].update(decision='deny',effect='none',**({} if unread else {'refused':effect}))
                 db.execute('UPDATE tool_events SET status=?,detail=? WHERE id=?',
                            ('allowed' if allow else 'denied',json.dumps(detail,ensure_ascii=False),event_id))
             self.payment_authority.flush_cap_trips()  # #1849: a cap reached at the dispatch is latched and told
+            if unread:return {'behavior':'deny','message':unread}
             if detail['evidence'].get('cap'):
                 self.self_set_write_release(job,write_ticket)
                 return {'behavior':'deny','message':self.payment_authority.refusal_text(detail['evidence']['cap'])}

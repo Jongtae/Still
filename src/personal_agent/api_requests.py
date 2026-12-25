@@ -1811,6 +1811,12 @@ class ApiRequests:
                                                               dispatch=not protective, db=db, **scope)
                 except ValueError as exc:
                     raise ApiError(str(exc), 'payment_autonomy_changed', ran=False) from None
+            elif effect == 'payment' and callable(words_read := getattr(self.approvals, 'owner_words_read', None)):
+                # #2200: an exact approval was spent for this payment; words typed since still come first.
+                try:
+                    words_read(db)
+                except ValueError as exc:
+                    raise ApiError(str(exc), exc.code, ran=False) from None
             # #1793: every claim records the authority it was sent under (design §1): the payment gate's root,
             # a per-action approval, the owner's own typed Work, or the run's own standing root.
             from .browser_session import keyed_step_binding

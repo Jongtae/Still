@@ -15,21 +15,25 @@ from unittest import mock
 import pytest
 
 from personal_agent import mcp_bridge, trust_record
-from personal_agent.agent_runtime import (NEWER_WORDS_LEAD, STEER_FIRST_CODE, Capabilities, claim_newer_owner_words,
-                                          newer_words_before_effect)
+from personal_agent.agent_runtime import (NEWER_WORDS_LEAD, STEER_FIRST_CODE, Capabilities, ToolError,
+                                          claim_newer_owner_words, newer_words_before_effect)
 from personal_agent.api_requests import ApiError, ApiRequests, save_slot
 from personal_agent.bounded_execution import AgentOSMcpTools
 from personal_agent.decision import FixtureDecisionEngine
 from personal_agent.effect_ledger import connector_change_refused
-from personal_agent.later_instructions import CLEAR, UNCHECKED
+from personal_agent.later_instructions import CLEAR, UNCHECKED, memory_item
+from personal_agent.messages import msg
 from personal_agent.owner_replay import KEY_PREFIX
 from personal_agent.quickstart_store import QuickStore
 import test_connect_effects as effects
+from test_condition_check_orders_1194 import ARGS_WITH_SET, setup_check, switch
+from test_condition_checks_972 import case  # noqa: F401 - fixture
 from test_later_instructions_2123 import NEW, script
 from test_memory_candidate_confirm import TelegramHarness
 from test_newer_owner_words_2117 import PAY, STOP, scheduled, status, typed
 from test_payment_autonomy_662 import Mode, _Case
 from test_preparations import call
+from test_refused_effects_1250 import run as code_order
 from test_steer_running_work import _SteerCase
 
 HOME, ELSEWHERE = {'channel': 'telegram:g', 'chat_id': 7}, {'channel': 'slack:g', 'chat_id': 7}
@@ -41,8 +45,8 @@ def store(tmp_path):
     return QuickStore(tmp_path / 'state')
 
 
-def owner_work(store):
-    work = typed(store, 'Send the report', 'first', **HOME)
+def owner_work(store, **where):
+    work = typed(store, 'Send the report', 'first', **(where or HOME))
     status(store, work, 'running')
     return work
 
@@ -91,23 +95,10 @@ def test_a_peers_work_and_a_replay_never_read_them(store, key, where):
     assert store.newer_owner_messages(work) == [] and claim_newer_owner_words(store, work) is None
 
 
-def test_words_older_than_an_exact_approval_do_not_hold_it_but_are_still_read(store):
+def test_the_same_channel_with_another_chat_is_another_conversation(store):
     work = owner_work(store)
-    typed(store, 'and what is the weather', 'before', **ELSEWHERE)
-    event(store, work, 'action_continuation', 'queued', {'resumed': True, 'approved_at': time.time()})
-    assert newer_words_before_effect(store, work, *CHANGE) is None
-    assert store.newer_owner_messages(work, since_start=True, hold=True) == []
-    typed(store, STOP, 'after', **ELSEWHERE)
-    held = newer_words_before_effect(store, work, *CHANGE)
-    assert STOP in held and 'weather' not in held, 'a stop typed after the approval still holds'
-    assert 'weather' in claim_newer_owner_words(store, work), 'the older words ride on a result'
-
-
-def test_a_continuation_that_is_no_exact_approval_hides_nothing(store):
-    work = owner_work(store)
-    typed(store, **ELSEWHERE)
-    event(store, work, 'action_continuation', 'queued', {'resumed': True})
-    assert STOP in newer_words_before_effect(store, work, *CHANGE)
+    typed(store, channel=HOME['channel'], chat_id=HOME['chat_id'] + 1)
+    assert [row['message'] for row in store.newer_owner_messages(work)] == [STOP]
 
 
 class ConnectorRoute(Mode, effects.EffectBoundary):
@@ -123,6 +114,30 @@ class ConnectorRoute(Mode, effects.EffectBoundary):
         self.assertFalse(connector_change_refused(self.store, self.job['id']))
         time.sleep(self.store.NEWER_WORDS_TURN_SECONDS + 0.05)
         self.assertEqual(self.call()['behavior'], 'allow')
+
+    def test_words_typed_while_the_change_is_being_allowed_stop_it_at_the_dispatch(self):
+        for autonomy in (True, False):
+            with self.subTest(autonomy=autonomy):
+                self.setUp()
+                if autonomy:
+                    self.switch(True)
+                trust_record.set_money(self.store, self.target, True)
+                self.job = self.store.job(owner_work(self.store, channel='web'))
+                if not autonomy:
+                    self.offer()
+                    self.assertTrue(self.approve()['approved'])
+                    status(self.store, self.job['id'], 'running')
+                claim = self.service._connector_effect_claim
+
+                def claimed(*args, **kwargs):
+                    typed(self.store, **ELSEWHERE)
+                    return claim(*args, **kwargs)
+
+                with mock.patch.object(self.service, '_connector_effect_claim', claimed):
+                    denied = self.call()
+                self.assertEqual((denied['behavior'], denied['message']), ('deny', msg('payment_autonomy.newer_words')))
+                self.assertEqual(self.receipts(self.job['id']), [])
+                self.assertFalse(connector_change_refused(self.store, self.job['id']))
 
 
 class DirectRoute(_SteerCase):
@@ -174,29 +189,128 @@ def test_the_bridge_returns_the_words_in_place_of_the_change(store, monkeypatch)
 
 
 class Payment(Mode, _Case):
+    """The real approval queue and the real dispatch of each route; only the transports are replaced."""
+
+    def setUp(self):
+        super().setUp()
+        save_slot(self.store, 'money', ['pay.test'], 'secret-key-value-123456789', money=True)
+        self.sent, self.pay = [], {**PAY, 'approval_note': 'Pay the invoice'}
+
+    def work(self):
+        self.job = self.store.job(owner_work(self.store, channel='web'))  # an unpaired chat approves nothing
+        self.api = ApiRequests(self.store, self.job['id'], approvals=self.service.browser_approvals_for(self.job),
+                               transport=lambda *a, **k: self.sent.append(a) or (200, {}, b'{}'))
+        return self.job
+
+    def approve(self):
+        """The owner presses yes on exactly the step that waits, and the same Work goes on."""
+        status(self.store, self.job['id'], 'partial')
+        pending = self.service._browser_request(self.job['id'])
+        decided = self.service._decide_browser_step(self.job['id'], True, pending['offer_digest'])
+        self.assertTrue(decided['approved'] and decided['resumed'])
+        status(self.store, self.job['id'], 'running')
+
+    def approved(self):
+        self.work()
+        with self.assertRaises(ApiError) as asked:
+            self.api.call(self.pay)
+        self.assertEqual(asked.exception.code, 'approval_required')
+        typed(self.store, 'and what is the weather', 'before', **ELSEWHERE)
+        self.approve()
+
+    def held(self, call, *args, **kwargs):
+        with self.assertRaises(ValueError) as refused:
+            call(*args, **kwargs)
+        self.assertEqual((str(refused.exception), self.sent), (msg('payment_autonomy.newer_words'), []))
+        self.assertIs(refused.exception.ran, False)
+
+    def read(self, text):
+        words = newer_words_before_effect(self.store, self.job['id'], *CHANGE)
+        self.assertIn(text, words)
+
     def test_a_prepared_payment_waits_for_words_typed_in_another_conversation(self):
         self.switch(True)
-        save_slot(self.store, 'money', ['pay.test'], 'secret-key-value-123456789', money=True)
-        job, sent = self.store.job(owner_work(self.store)), []
-        api = ApiRequests(self.store, job['id'], approvals=self.service.browser_approvals_for(job),
-                          transport=lambda *a, **k: sent.append(a) or (200, {}, b'{}'))
-        with self.assertRaises(ApiError) as refused:
-            api._call_slot(PAY, api.slots()['money'], before_send=lambda: typed(self.store, **ELSEWHERE))
-        self.assertIs(refused.exception.ran, False)
-        self.assertEqual((sent, self.receipts(job['id'])), ([], []))
-        self.assertIn(STOP, claim_newer_owner_words(self.store, job['id']))
-        api.call(PAY)  # read, and the Work's AI still judged it right
-        self.assertEqual(len(sent), 1)
+        self.work()
+        self.held(self.api._call_slot, PAY, self.api.slots()['money'], before_send=lambda: typed(self.store, **ELSEWHERE))
+        self.assertEqual(self.receipts(self.job['id']), [])
+        self.read(STOP)
+        self.api.call(PAY)  # read, and the Work's AI still judged it right
+        self.assertEqual(len(self.sent), 1)
 
-    def test_only_an_exact_approval_records_when_the_owner_gave_it(self):
-        job = self.store.job(owner_work(self.store))
-        for row, approved in (({'digest': 'a', 'offer_digest': 'a', 'state': 'issued', 'issued_at': 5.0}, 5.0),
-                              ({'digest': 'b', 'offer_digest': 'b', 'action': 'browser_sign_in'}, None)):
-            status(self.store, job['id'], 'partial')
-            with self.store.db() as db:
-                self.assertTrue(self.service._queue_action_continuation(db, job, row))
-                detail = db.execute("SELECT detail FROM tool_events WHERE tool='action_continuation' ORDER BY id DESC").fetchone()[0]
-            self.assertEqual(json.loads(detail).get('approved_at'), approved)
+    def test_an_approved_payment_waits_once_for_older_words_and_stays_approved(self):
+        self.approved()
+        self.held(self.api.call, self.pay)
+        self.assertEqual(self.service._browser_request(self.job['id'])['state'], 'issued')
+        self.read('weather')
+        self.api.call(self.pay)
+        self.assertEqual(len(self.sent), 1)
+
+    def test_an_approval_of_one_payment_lifts_nothing_for_another(self):
+        self.approved()
+        self.switch(True)
+        other = {**self.pay, 'body': '{"amount":"99"}'}
+        self.assertIsNotNone(newer_words_before_effect(self.store, self.job['id'], 'api_request', other))
+        typed(self.store, **ELSEWHERE)
+        self.held(self.api.call, other)
+
+    def test_a_stop_typed_after_the_approval_stops_the_approved_payment_at_the_dispatch(self):
+        self.approved()
+        self.read('weather')
+        self.held(self.api._call_slot, self.pay, self.api.slots()['money'], before_send=lambda: typed(self.store, **ELSEWHERE))
+
+    def test_a_browser_payment_waits_with_autonomy_and_with_an_approval(self):
+        pay = {'target': 'Buy now', 'effect': 'payment', 'approval_note': 'Buy the item.'}
+        for autonomy in (True, False):
+            with self.subTest(autonomy=autonomy):
+                self.setUp()
+                if autonomy:
+                    self.switch(True)
+                self.work()
+                browser, driver = self.browser(self.job)
+                if not autonomy:
+                    with self.assertRaises(ToolError):
+                        browser.click(pay)
+                    self.approve()
+                typed(self.store, **ELSEWHERE)
+                self.held(browser.click, pay)
+                self.assertNotIn(True, driver.approved)
+                self.read(STOP)
+                browser.click(pay)
+                self.assertEqual(driver.approved[-1], True)
+
+    def test_a_run_ignores_an_earlier_message_at_the_dispatch_but_not_before_the_change(self):
+        # Words from before the run began were there for its worker; only words typed mid-call can be news to it.
+        self.switch(True)
+        typed(self.store, 'an earlier request still being handled', 'earlier')
+        self.job = self.scheduled_job()
+        status(self.store, self.job['id'], 'running')
+        self.assertIn('earlier', self.store.newer_owner_messages(self.job['id'])[0]['message'])
+        ApiRequests(self.store, self.job['id'], approvals=self.service.browser_approvals_for(self.job),
+                    transport=lambda *a, **k: self.sent.append(a) or (200, {}, b'{}')).call(PAY)
+        self.assertEqual(len(self.sent), 1)
+
+
+def test_a_payment_from_code_waits_with_autonomy_and_with_an_approval(case):
+    c = case
+    setup_check(c)
+    for autonomy in (True, False):
+        switch(c, autonomy)
+        work = c.store.job(typed(c.store, f'Order it {autonomy}', f'order-{autonomy}'))
+        sent = []
+
+        def order():
+            job = c.store.job(work['id'])
+            return code_order(c, job, sent, args={**ARGS_WITH_SET, 'approval_note': 'Send the order'})[1][0]
+        if not autonomy:
+            assert not order()['allow']
+            status(c.store, work['id'], 'partial')
+            pending = c.service._browser_request(work['id'])
+            assert c.service._decide_browser_step(work['id'], True, pending['offer_digest'])['approved']
+        typed(c.store, STOP, f'stop-{autonomy}', **ELSEWHERE)
+        refused = order()
+        assert not refused['allow'] and refused['reason'] == msg('payment_autonomy.newer_words') and not sent
+        assert STOP in claim_newer_owner_words(c.store, work['id'])
+        assert order()['allow'] and len(sent) == 1
 
 
 # --- something a Work prepared ------------------------------------------------------------------------------------
@@ -218,6 +332,17 @@ class Prepared(TelegramHarness):
         event(self.store, run, 'orchestrator', 'planned', {})
         self.assertEqual(later.state(job, {**item, 'at': time.time()}), UNCHECKED)
         self.assertEqual(later.state(job, item), CLEAR, 'the attempt that prepared it had read them')
+
+
+    def test_a_memory_upkeep_proposes_is_judged_against_words_only_the_worker_was_handed(self):
+        run = scheduled(self.store)
+        typed(self.store, NEW)
+        self.assertIn(NEW, claim_newer_owner_words(self.store, run))
+        time.sleep(self.store.NEWER_WORDS_TURN_SECONDS + 0.05)
+        # The writer is upkeep, after the reply: same Work, and it never saw what the worker was handed.
+        self.store.save_memory_candidate(run, 'profile.routine.commute', 'by subway')
+        [row] = self.store.memory_candidates(work_id=run)
+        self.assertEqual(self.service.later_instructions.state(self.store.job(run), memory_item(row)), UNCHECKED)
 
 
 def test_the_query_reads_the_owner_index_and_never_scans_the_works(store):
