@@ -4763,6 +4763,24 @@
   "ja": "実行中",
   "zh": "运行中"
  },
+ "settings_orchestrator.reservations_note": {
+  "ko": "각 예약의 지시는 앞부분만 있어요. 전체는 category=preparations와 reservation=<id>로 읽어요. payment는 payment_texts의 항목이에요.",
+  "en": "Each brief shows only its start; read the whole one with category=preparations and reservation=<id>. payment names an entry of payment_texts.",
+  "ja": "各予約の指示は冒頭だけです。全文は category=preparations と reservation=<id> で読みます。payment は payment_texts の項目です。",
+  "zh": "每个预约的指示只显示开头。全文请用 category=preparations 和 reservation=<id> 读取。payment 对应 payment_texts 中的条目。"
+ },
+ "settings_orchestrator.reservation_unknown": {
+  "ko": "그 id의 예약이 지금 목록에 없어요.",
+  "en": "No reservation with that ID is in the current list.",
+  "ja": "その ID の予約は現在の一覧にありません。",
+  "zh": "当前列表中没有该 ID 的预约。"
+ },
+ "settings_orchestrator.reservation_category": {
+  "ko": "reservation은 category가 preparations일 때만 쓸 수 있어요.",
+  "en": "reservation can be used only with category preparations.",
+  "ja": "reservation は category が preparations のときだけ使えます。",
+  "zh": "reservation 只能在 category 为 preparations 时使用。"
+ },
  "settings_orchestrator.cancel_reservation_format": {
   "ko": "취소할 예약의 id",
   "en": "Reservation ID to cancel",
