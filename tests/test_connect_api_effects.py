@@ -146,16 +146,22 @@ class ApiEffects(unittest.TestCase):
         self.assertEqual(len(self.sent), 2)
         self.assertNotEqual(self.sent[0][2]['Idempotency-Key'], self.sent[1][2]['Idempotency-Key'])
 
-    def test_current_slot_is_rechecked_after_payment_consumption(self):
+    def test_current_slot_is_rechecked_before_a_payment_approval_is_spent(self):
         self.save(money=True)
         approvals = self.service.browser_approvals_for(self.job)
-        def consume(_):
-            self.save(money=True)
+        looks = []
+        def ready(_):
+            # The connection is saved again once the approval was found, before the reservation spends it (#2200).
+            looks.append(1)
+            if len(looks) == 2:
+                self.save(money=True)
             return True
-        with mock.patch.object(approvals, 'consume', side_effect=consume):
+        with mock.patch.object(approvals, 'exact_step_ready', side_effect=ready), \
+                mock.patch.object(approvals, 'consume') as consume:
             api = ApiRequests(self.store, self.work, approvals=approvals, transport=self.transport)
             self.assert_error('needs_setup', api=api)
-        self.assertEqual(self.sent, [])
+        self.assertEqual((self.sent, len(looks)), ([], 2))
+        consume.assert_not_called()
 
     def test_actual_payment_callback_restarts_worker_and_finishes_original_result(self):
         from personal_agent.providers import ModelAdapter
