@@ -65,7 +65,8 @@ class ContinuationOffers:
                            (job['id'],)).rowcount==1
         if changed:
             db.execute('INSERT INTO tool_events(job_id,tool,status,detail,created) VALUES (?,?,?,?,?)',
-                       (job['id'],'action_continuation','queued',json.dumps({'action_digest':row['digest'],'offer_digest':row.get('offer_digest'),'resumed':True,**({'budget_progress':row['progress']} if row.get('action')=='budget_continue' else {})}),time.time()))
+                       (job['id'],'action_continuation','queued',json.dumps({'action_digest':row['digest'],'offer_digest':row.get('offer_digest'),'resumed':True,
+                        **({'approved_at':row['issued_at']} if row.get('state')=='issued' and row.get('issued_at') else {}),**({'budget_progress':row['progress']} if row.get('action')=='budget_continue' else {})}),time.time()))
             # #599: a verified owner sign-in is a completed prerequisite too. The same bounded
             # renewal as setup/step approval leaves execution for the original task after discovery.
             if row.get('state')=='issued' or row.get('action')=='browser_sign_in':

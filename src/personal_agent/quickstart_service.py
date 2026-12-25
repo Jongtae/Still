@@ -5372,7 +5372,7 @@ class AgentService:
                     # #2117: a call begun before the owner's newer words sends no payment until its worker read
                     # them.  Earlier words were there when the run began, so its worker read them before its first
                     # change.  A protective order only limits a loss, so it never waits.
-                    if service.store.newer_owner_messages(job['id'],db=kwargs.get('db'),since_start=True):
+                    if service.store.newer_owner_messages(job['id'],db=kwargs.get('db'),since_start=True,hold=True):
                         from .agent_runtime import STEER_FIRST_CODE
                         raise not_run(ToolError(msg('payment_autonomy.newer_words'),STEER_FIRST_CODE))
                 authorization=service._authorize_payment_autonomy(job,binding,description,capability=capability,
@@ -6074,8 +6074,9 @@ class AgentService:
                     try:steer=str(self._redact_known_secrets(steer))
                     except Exception:steer=NEWER_WORDS_UNREADABLE
                     return {'behavior':'deny','message':f'{STEER_FIRST_TEXT}\n{steer}'}
-            # #2117: a scheduled run reads what the owner typed since before it changes anything.
-            newer=claim_newer_owner_words(self.store,job['id'],redact=self._redact_known_secrets,planned_at=asked_at)
+            # #2117, #2200: a run reads what the owner typed elsewhere since before it changes anything.
+            newer=claim_newer_owner_words(self.store,job['id'],redact=self._redact_known_secrets,planned_at=asked_at,
+                                          hold=True)
             if newer:return refused(f'{STEER_FIRST_TEXT}\n{newer}')
             from .code_run import APPROVAL_EXACT_LABEL, APPROVAL_NOTE_REQUIRED, CONNECTOR_APPROVAL_NOTE_SUFFIX
             note=self._connector_approval_note(job['id'],input_digest)

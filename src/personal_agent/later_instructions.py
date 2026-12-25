@@ -61,28 +61,21 @@ class LaterInstructions:
     def messages(self, job, at):
         """The owner's own messages since ``job`` began that it had not read when it wrote something at ``at``.
 
-        Any conversation counts, since there is one owner.  The message that is itself
+        The rule is the store's (``newer_owner_messages``, #2200).  The message that is itself
         the answer being applied (``answering``) is left out when it is the only one; after others it is the
         owner's newest word and may take their change back.
         """
-        service = self.service
-        with service.store.db() as db:
-            rows = [dict(row) for row in db.execute(
-                'SELECT * FROM jobs WHERE created>? AND owner_typed=1 AND id!=? ORDER BY created', (job['created'], job['id']))]
-            read = {row['source_job_id'] for row in db.execute(
-                'SELECT source_job_id FROM work_steers WHERE job_id=? AND delivered_at IS NOT NULL AND delivered_at<=?',
-                (job['id'], at))}
-        found = [row for row in rows if row['id'] not in read and service.owner_typed_work(row)
-                and not service.store.work_request_forgotten(row['id'])]
+        found = self.service.store.newer_owner_messages(job['id'], at=at)
         return [] if [row['id'] for row in found] == [getattr(self.answer, 'work_id', None)] else found
 
-    def _recorded(self, job, key, messages):
-        """The verdict recorded for one item and exactly these ``messages``, or None."""
+    def _recorded(self, job, key, messages, part=False):
+        """The verdict recorded for one item and exactly these ``messages`` (``part``: or only some of them), or None."""
         with self.service.store.db() as db:
             rows = db.execute("SELECT status,detail FROM tool_events WHERE job_id=? AND tool=? AND json_extract(detail,'$.item')=? "
                               "ORDER BY id DESC", (job['id'], EVENT, key)).fetchall()
         ids = {row['id'] for row in messages}
-        return next((row['status'] for row in rows if set(json.loads(row['detail'])['messages']) == ids), None)
+        judged = ((row['status'], set(json.loads(row['detail'])['messages'])) for row in rows)
+        return next((status for status, read in judged if read == ids or part and read <= ids), None)
 
     def replaced(self, job, item):
         """Whether the item is not to be sent as current: replaced by the last verdict that exists, even when a
@@ -90,11 +83,7 @@ class LaterInstructions:
         found = self.state(job, item)
         if found != UNCHECKED:
             return found == REPLACED
-        ids = {row['id'] for row in self.messages(job, item['at'])}
-        with self.service.store.db() as db:
-            rows = db.execute("SELECT status,detail FROM tool_events WHERE job_id=? AND tool=? AND json_extract(detail,'$.item')=? "
-                              "ORDER BY id DESC", (job['id'], EVENT, item['key'])).fetchall()
-        return next((row['status'] for row in rows if set(json.loads(row['detail'])['messages']) <= ids), None) == REPLACED
+        return self._recorded(job, item['key'], self.messages(job, item['at']), part=True) == REPLACED
 
     def state(self, job, item):
         """``clear``, ``replaced`` or ``unchecked`` from what is recorded; asks no model."""

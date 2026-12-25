@@ -215,7 +215,10 @@ class MemoryProposalTests(TelegramHarness):
         self.proposed()
         forgotten = self.said(NEW)
         self.store.enqueue(NEW, 'preparation:p1:1', owner_typed=False)
-        self.service.store.work_request_forgotten = lambda work_id: work_id == forgotten
+        with self.store.db() as db:
+            message = db.execute("INSERT INTO messages(role,content,channel,created,job_id) VALUES ('user',?,'web',1,?)",
+                                 (NEW, forgotten)).lastrowid
+            db.execute("INSERT INTO forgotten_messages(message_id,receipt_id,created) VALUES (?,'r',1)", (message,))
         self.service.deliver_notification()
         self.assertEqual((len(self.asks()), self.seen), (1, []))
 

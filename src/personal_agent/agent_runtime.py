@@ -2001,8 +2001,8 @@ def claim_owner_steers(store, job_id, record=None, *, ledger=None):
  return steer_note(texts)
 
 
-#: #2117: the owner's newer words, as a scheduled run outside their conversation reads them.
-NEWER_WORDS_LEAD=('The owner typed this in their own conversation, after this scheduled run was set going or while its '
+#: #2117, #2200: the owner's newer words, as a run outside the conversation they were typed in reads them.
+NEWER_WORDS_LEAD=('The owner typed this in their own conversation, after this run was set going or while its '
                   'changes are still being made. Where it conflicts with this run\'s instructions, it comes first. '
                   'Another Work answers the owner and makes the lasting changes: do not reply to it or carry it out here. '
                   'Decide only whether it stops or changes what this run does next. If it does not concern this run, go on. '
@@ -2010,14 +2010,14 @@ NEWER_WORDS_LEAD=('The owner typed this in their own conversation, after this sc
 NEWER_WORDS_UNREADABLE='(a message Still could not show here; end this run without further changes)'
 
 
-def claim_newer_owner_words(store, job_id, *, ledger=None, redact=None, planned_at=None):
- """What the owner typed that this scheduled run's worker has not read yet, as one message, or None (#2117).
+def claim_newer_owner_words(store, job_id, *, ledger=None, redact=None, planned_at=None, hold=False):
+ """What the owner typed that this run's worker has not read yet, as one message, or None (#2117, #2200).
 
  Unlike a steer it is not this run's to answer: the message also runs as its own Work.
  """
  claim=getattr(store,'claim_newer_owner_messages',None)
  if not callable(claim) or not isinstance(job_id,str):return None
- texts=claim(job_id,ledger=ledger,planned_at=planned_at)
+ texts=claim(job_id,ledger=ledger,planned_at=planned_at,hold=hold)
  if not texts:return None
  def shown(text):
   if not callable(redact):return text
@@ -2032,7 +2032,7 @@ def newer_words_before_effect(store, job_id, action, args, *, ledger=None, redac
  ``planned_at``: when the call reached Still; one sent before the words were handed over gets them too.
  """
  if effect_free_call(action,declared_effect(action,args if isinstance(args,dict) else {}),'running'):return None
- return claim_newer_owner_words(store,job_id,ledger=ledger,redact=redact,planned_at=planned_at)
+ return claim_newer_owner_words(store,job_id,ledger=ledger,redact=redact,planned_at=planned_at,hold=True)
 
 
 #: #1801: what a call left unrun because an owner steer arrived before it returns to the worker.
