@@ -5350,12 +5350,12 @@ class AgentService:
             def self_set_write(self,binding,connection,operation,target,names=(),**kwargs):
                 return service.self_set_write(job,binding,connection,operation,target,names,**kwargs)
             def self_set_write_check(self,ticket):return service.self_set_write_check(job,ticket)
-            def self_set_submit_ready(self,binding):
+            def self_set_submit_ready(self,binding,pressed=False):
                 from .self_set_writes import pending_submit
-                # #2200: a read lets an approved submit through by itself; once the owner said anything else, read or
-                # not, only the worker's own next press does.
-                return (pending_submit(service,job,binding,issued=True)
-                        and not service.store.newer_owner_messages(job['id'],since_start=True,relayed=False))
+                # #2200: any step lets an approved submit through by itself; once the owner said anything else, read or
+                # not, only the worker making the same press again does.
+                return pending_submit(service,job,binding,issued=True) and (
+                    pressed or not service.store.newer_owner_messages(job['id'],since_start=True,relayed=False))
             def self_set_browser_hold(self,session):return service._hold_self_set_browser(job,session)
             def self_set_browser_take(self):return service._take_self_set_browser(job)
             def self_set_write_release(self,ticket):return service.self_set_write_release(job,ticket)
@@ -6104,8 +6104,7 @@ class AgentService:
                 from .owner_roots import action_amount
                 payment_scope['amount'] = action_amount(values)
                 autonomy=self._authorize_payment_autonomy(job,binding,label,**payment_scope)
-                pending=self._browser_request(job['id']) or {}
-                allow=bool(autonomy) or pending.get('state')=='issued' and pending.get('digest')==self._browser_step_keys(binding)['digest']
+                allow=bool(autonomy) or self._exact_effect_step_ready(job,binding)
                 if not allow:
                     if self.unattended_work(job):
                         return refused(self.scheduled_payment_refusal(job,binding,**payment_scope) or UNATTENDED_APPROVAL_TEXT)

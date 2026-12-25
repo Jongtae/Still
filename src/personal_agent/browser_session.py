@@ -1264,7 +1264,8 @@ class BrowserSession:
             return self._snapshot(requested_url)
         return self.last
 
-    def _resume_self_set_submit(self):
+    def _resume_self_set_submit(self, pressed=False):
+        """Send the held submit the owner approved, or None.  ``pressed``: the worker made its press again (#2200)."""
         pending = getattr(self, '_self_set_submit', None)
         if pending is None:
             return None
@@ -1272,7 +1273,7 @@ class BrowserSession:
             self._self_set_submit = None
             return None
         ready = getattr(self.approvals, 'self_set_submit_ready', None)
-        if not callable(ready) or not ready(self._submit_binding(pending[0])):
+        if not callable(ready) or not ready(self._submit_binding(pending[0]), pressed):
             return None
         if self._mutation_refusal(pending[0].get('page')) or (self.rehearsal is not None and self.rehearsal()):
             return None
@@ -1280,7 +1281,12 @@ class BrowserSession:
         self._self_set_submit = None
         # #1849 review: resumed for the reason it was held (a self-set run, or a loss cap only), not for whatever holds now.
         caps_only = pending[3]
-        answer = self._cancelled_submit(pending[0], pending[1], resuming=True, caps_only=caps_only)
+        try:
+            answer = self._cancelled_submit(pending[0], pending[1], resuming=True, caps_only=caps_only)
+        except ToolError as exc:
+            if exc.code == 'owner_steer_first':
+                self._self_set_submit = pending   # nothing was sent and the approval stands
+            raise
         self._settle()
         return self._with_dialogs(observe_step(self._page_state(), answer, True), answer)
 
@@ -1360,7 +1366,8 @@ class BrowserSession:
                             **({'effect':'irreversible','request':False} if resuming else {}))
             except ToolError as exc:
                 if exc.code == 'approval_required' and not resuming:
-                    self._self_set_submit = (dict(record), description, time.time() + 600, caps_only)
+                    self._self_set_submit = (dict(record), description, time.time() + 600, caps_only,
+                                             *filter(None, [prior.get('digest')]))
                 raise
             if ticket is None and resuming and caps_only:
                 # #1849 review: the cap that held it no longer holds; the owner's issued approval of exactly this
@@ -1851,6 +1858,15 @@ class BrowserSession:
         self._in_step, self._step_held = True, None
         try:
             return self._run_step(action, args)
+        except ToolError as exc:
+            # #2200: the press whose submit is held never runs twice; made again, it means that submit.
+            pending = getattr(self, '_self_set_submit', None)
+            if not pending or getattr(exc, 'replayed', None) not in pending[4:]:
+                raise
+            resumed = self._resume_self_set_submit(pressed=True)
+            if resumed is None:
+                raise
+            return resumed
         finally:
             self._in_step, self._step_held = False, None
 

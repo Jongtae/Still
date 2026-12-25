@@ -138,7 +138,7 @@ class Releasing(Approvals):
     def payment_autonomy(self, *args, **kwargs):
         return True
 
-    def self_set_submit_ready(self, binding):
+    def self_set_submit_ready(self, binding, pressed=False):
         return True
 
     def self_set_writes_required(self):
