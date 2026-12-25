@@ -475,6 +475,43 @@ class TelegramConfirmTests(TelegramHarness):
         self.assertEqual(self.edits()[-1]['text'], f'기억해 둘게요.\n• {VALUE}\n• 지하철')
         self.assertEqual(self.edits()[-1]['reply_markup'], {'inline_keyboard': []})
 
+    def test_two_attempts_that_word_one_key_differently_ask_once(self):
+        """#2199: a key holds one value, so the newer proposal takes the open one's place and is the one kept."""
+        job_id = self.turn()
+        self.store.save_memory_candidate(job_id, 'profile.routine.commute', '지하철')
+        self.store.save_memory_candidate(job_id, KEY, '카카오뱅크 판교 본사')
+        self.service.deliver_one()
+        self.assertTrue(self.service.deliver_notification())
+        self.assertEqual(self.sends()[-1]['text'], '기억해 둘까요?\n1. 지하철\n2. 카카오뱅크 판교 본사')
+        [row] = self.notification(job_id)
+        self.tap(f"p7m:{row['id']}:a:accept", row['message_id'])
+        self.assertEqual(sorted(m['content'] for m in self.store.memories()), ['지하철', '카카오뱅크 판교 본사'])
+        self.assertEqual({c['content']: c['state'] for c in self.store.memory_candidates(include_decided=True)},
+                         {VALUE: 'retracted', '지하철': 'accepted', '카카오뱅크 판교 본사': 'accepted'})
+
+    def test_an_ask_already_shown_never_keeps_the_replaced_or_an_unshown_value(self):
+        """#2199: until the edit that shows the newer wording is confirmed, a yes keeps neither."""
+        job, _prompt, row = self.offered()
+        self.store.save_memory_candidate(job['id'], KEY, '카카오뱅크 판교 본사')
+        self.tap(f"p7m:{row['id']}:1:accept", row['message_id'])
+        self.assertEqual(self.store.memories(), [])
+        self.assertEqual([c['content'] for c in self.open_candidates(job['id'])], ['카카오뱅크 판교 본사'])
+
+    def test_only_the_same_work_and_key_is_replaced(self):
+        """#2199: another Work, another owner and an import keep their own proposals; an answered one stays answered."""
+        first, other = self.turn(), self.enqueue('다른 요청', channel=False)
+        self.store.save_memory_candidate(other, KEY, '판교')
+        self.store.save_memory_candidate(first, KEY, '서울', owner_id='other-owner')
+        self.assertEqual(sorted(c['content'] for c in self.store.memory_candidates()), sorted([VALUE, '판교', '서울']))
+        for value in ('하나', '둘'):
+            self.store.save_memory_candidate(None, KEY, value, work_id='import-1')
+        self.assertEqual(len(self.store.memory_candidates()), 5)
+        [mine] = self.store.memory_candidates('local-owner', first)
+        self.store.reject_memory_candidate('local-owner', first, mine['id'], mine['content_digest'])
+        self.store.save_memory_candidate(first, KEY, '분당')
+        self.assertEqual(self.store.memory_candidate(mine['id'])['state'], 'rejected')
+        self.assertEqual([c['content'] for c in self.store.memory_candidates('local-owner', first)], ['분당'])
+
     def test_a_confirmed_edit_that_adds_a_candidate_is_a_new_showing(self):
         """#188 (Codex on #200): an owner message dated between the send and the edit cannot answer what it added."""
         job, _prompt, row = self.offered()
