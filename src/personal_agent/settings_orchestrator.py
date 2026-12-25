@@ -242,6 +242,8 @@ UNKNOWN_SETTING_MESSAGE = msg('settings_orchestrator.unknown_setting')
 CREDENTIAL_VALUE_MESSAGE = msg('settings_orchestrator.credential_value')
 UNAVAILABLE_MESSAGE = msg('settings_orchestrator.unavailable')
 MAX_VALUE_CHARS = 200
+#: #2209: how much of a run's brief the owner's AI sees per reservation in the list; the rest is read by id.
+RESERVATION_BRIEF_CHARS = 160
 MAX_REASON_CHARS = 300
 #: #814 review: settings whose setter probes or qualifies an AI (seconds to minutes).
 #: With a follow-up channel they are applied off the caller's thread, one at a time.
@@ -461,7 +463,12 @@ class SettingsOrchestrator:
                          msg('settings_orchestrator.connection_action_summary', service=row['service'],
                              state=row['state_label'], action=row['next_action']) for row in rows)
 
-    def read(self, owner, category=None):
+    def read(self, owner, category=None, *, listed=False, reservation=None):
+        """The settings as the owner's surfaces read them.
+
+        #2209: ``listed`` is the owner's AI reading: each reservation once (``_reservations``), with the whole
+        brief only of the one ``reservation`` names.
+        """
         if not isinstance(owner, str) or not owner:
             raise SettingsError(msg('settings_orchestrator.check_owner'))
         if category is not None and category not in self._CATEGORIES:
@@ -496,8 +503,11 @@ class SettingsOrchestrator:
             return result
         # #814: the owner settings, redacted: values, labels and allowed choices only.
         # #183: connections keep their own rows (and line) below; their disconnect draft needs no snapshot here.
-        settings = {name: self._snapshot(name) for name in SETTINGS if category in (None, name) and name != "connections"}
+        settings = {name: self._snapshot(name) for name in SETTINGS if category in (None, name) and name != "connections"
+                    and not (listed and name == "preparations")}
         lines = [self._category_line(name, row) for name, row in settings.items()]
+        if listed and category in (None, "preparations"):
+            settings["preparations"] = self._reservations(reservation)
         lines += [IN_DOUBT_MESSAGE.format(effect=row["effect"]) for row in self.in_doubt()
                   if category in (None, row.get("category"))]
         if category in (None, "connections"):
@@ -756,7 +766,15 @@ class SettingsOrchestrator:
             label += ' ' + self.service.row_payment_text(row)
         if full and brief and row.get('check_spec'):
             label += ' ' + self._check_status_text(row, home_zone)
-        if full and (row.get('root_id') or row.get('line_id')):
+        if full and (under := self._preparation_under(row)):
+            label += ' ' + under
+        return label
+
+    def _preparation_under(self, row):
+        """The owner's command or line this reservation works under, as text; '' when none is recorded."""
+        from .current_context import redact_known_secrets
+        parts = []
+        if row.get('root_id') or row.get('line_id'):
             from . import owner_roots
             with self.store.db() as db:
                 root_id = self.service.preparations.display_roots([row], db=db).get(row['id'])
@@ -764,14 +782,14 @@ class SettingsOrchestrator:
                 if root:
                     name = owner_roots.label(db, root, redact=lambda value: redact_known_secrets(self.store, value))
                     name = name or msg('preparations.root_unnamed_' + root['kind'])
-                    label += ' ' + msg('owner_roots.display_under', name=name)
+                    parts.append(msg('owner_roots.display_under', name=name))
                     # #1765: a row a later command revised names the earlier command whose work it was.
                     earlier = self.service.preparations.revised_roots([{**row, 'root_id': root_id}], db=db).get(row['id'], ())
                     for earlier_id in earlier:
                         if earlier_root := owner_roots.get(db, earlier_id):
                             earlier_name = owner_roots.label(db, earlier_root, redact=lambda value: redact_known_secrets(self.store, value))
-                            label += ' ' + msg('owner_roots.display_revised', earlier=earlier_name or msg('preparations.root_unnamed_' + earlier_root['kind']))
-        return label
+                            parts.append(msg('owner_roots.display_revised', earlier=earlier_name or msg('preparations.root_unnamed_' + earlier_root['kind'])))
+        return ' '.join(parts)
 
     def _check_status_text(self, row, home_zone):
         """#2130: a condition check's recorded runs, so the owner's AI reads whether it runs instead of asking later."""
@@ -804,30 +822,87 @@ class SettingsOrchestrator:
             raise SettingsError(msg('settings_orchestrator.preparation_name_ambiguous', listed=listed))
         return value
 
-    def _preparations(self):
-        """Active reservations and owner schedule operations (#1455, #575)."""
+    def _preparation_operations(self):
+        """``(rows, {operation: ids})``: the reservations shown now and what each may be asked to do."""
         from . import preparations as prep
+        undoable = prep.Preparations.self_undoable
         states = self._preparation_states()
         rows = [row for row in self.service.preparations.rows() if row.get("state") in states
-                or any(prep.Preparations.self_undoable(row, change) for change in ("edit", "goal", "check"))]
+                or any(undoable(row, change) for change in ("edit", "goal", "check"))]
+        operations = {"cancel": prep.ACTIVE_STATES, "accept": (prep.STATE_PROPOSED,), "pause": (prep.STATE_SCHEDULED,),
+                      "resume": (prep.STATE_PAUSED,), "restore": (prep.STATE_CANCELLED,),
+                      "run_now": (prep.STATE_SCHEDULED, prep.STATE_PAUSED),
+                      "edit": (prep.STATE_PROPOSED, prep.STATE_SCHEDULED, prep.STATE_PAUSED)}
+        return rows, {operation: tuple(
+            row["id"] for row in rows if row["state"] in states_
+            or operation == 'restore' and any(undoable(row, change) for change in prep.SELF_CHANGE_OPERATIONS)
+            or operation == 'resume' and undoable(row, 'pause')) for operation, states_ in operations.items()}
+
+    @staticmethod
+    def _preparation_formats():
+        return {"cancel": msg('settings_orchestrator.cancel_reservation_format'),
+                "accept": msg('settings_orchestrator.accept_reservation_format'),
+                "edit": msg('settings_orchestrator.preparation_edit_format')}
+
+    def _preparations(self):
+        """Active reservations and owner schedule operations (#1455, #575)."""
+        rows, operations = self._preparation_operations()
         home_zone = self.service.home_zone()  # #1389: read once per snapshot, not once per label
         labels = {row["id"]: self._preparation_label(row, full=False, home_zone=home_zone) for row in rows}
         # #904: the complete reservation list belongs only on cancel, not every operation/option.
         listed = "\n".join(self._preparation_label(row, home_zone=home_zone) for row in rows) or msg('label.none')
-        proposed = [row["id"] for row in rows if row["state"] == prep.STATE_PROPOSED]
-        result = {"cancel": self._row("cancel", "", listed, self._options(tuple(row["id"] for row in rows if row["state"] in prep.ACTIVE_STATES), labels), format=msg('settings_orchestrator.cancel_reservation_format')),
-                "accept": self._row("accept", "", ", ".join(labels[item] for item in proposed) or msg('label.none'),
-                                    self._options(tuple(proposed), labels), format=msg('settings_orchestrator.accept_reservation_format'))}
-        for operation, states_ in (("pause", (prep.STATE_SCHEDULED,)), ("resume", (prep.STATE_PAUSED,)), ("restore", (prep.STATE_CANCELLED,)),
-                                   ("run_now", (prep.STATE_SCHEDULED, prep.STATE_PAUSED)),
-                                   ("edit", (prep.STATE_PROPOSED, prep.STATE_SCHEDULED, prep.STATE_PAUSED))):
-            ids = tuple(item["id"] for item in rows if item["state"] in states_
-                        or operation == 'restore' and any(prep.Preparations.self_undoable(item, change)
-                                                         for change in prep.SELF_CHANGE_OPERATIONS)
-                        or operation == 'resume' and prep.Preparations.self_undoable(item, 'pause'))
-            result[operation] = self._row(operation, "", ", ".join(labels[item] for item in ids) or msg('label.none'), self._options(ids, labels),
-                                          format=msg('settings_orchestrator.preparation_edit_format') if operation == 'edit' else None)
+        formats = self._preparation_formats()
+        result = {}
+        for operation, ids in operations.items():
+            shown = listed if operation == "cancel" else ", ".join(labels[item] for item in ids) or msg('label.none')
+            result[operation] = self._row(operation, "", shown, self._options(ids, labels), format=formats.get(operation))
         return result
+
+    def _reservations(self, reservation=None):
+        """#2209: the reservations as the owner's AI reads them: each one once, or one with its whole brief.
+
+        What several reservations share (the operations' formats, the payment texts) is written once.
+        """
+        try:
+            rows, operations = self._preparation_operations()
+            home_zone = self.service.home_zone()
+            if reservation:
+                reservation = self._preparation_named(str(reservation).strip(), [row['id'] for row in rows])
+                rows = [row for row in rows if row['id'] == reservation]
+                if not rows:
+                    raise SettingsError(msg('settings_orchestrator.reservation_unknown'))
+            payments = {}
+            entries = [self._reservation_entry(row, operations, payments, home_zone, whole=bool(reservation)) for row in rows]
+        except SettingsError:
+            raise
+        except Exception:
+            return {"unavailable": UNAVAILABLE_MESSAGE}
+        formats = self._preparation_formats()
+        return {'reservations': entries, 'payment_texts': {key: text for text, key in payments.items()},
+                'operations': {name: {'label': SETTING_LABELS[name], **({'format': formats[name]} if name in formats else {})}
+                               for name in operations if any(name in entry['can'] for entry in entries)},
+                **({} if reservation else {'note': msg('settings_orchestrator.reservations_note')})}
+
+    def _reservation_entry(self, row, operations, payments, home_zone, *, whole):
+        from . import preparations as prep
+        from .current_context import redact_known_secrets
+        def clean(text):
+            return redact_known_secrets(self.store, str(text or ''))
+        # Redacted before the cut, so a cut never leaves half a secret unrecognised.
+        name, brief = clean(prep.owner_title(row)), clean(row.get('goal_text'))
+        if not whole and len(brief) > RESERVATION_BRIEF_CHARS:
+            brief = brief[:RESERVATION_BRIEF_CHARS] + '…'
+        entry = {'id': row['id'], 'name': name, 'kind': row['kind'], 'when': prep.schedule_text(row, home_zone),
+                 'state': self._preparation_state(row), 'can': [op for op, ids in operations.items() if row['id'] in ids]}
+        if not whole and row['state'] not in prep.ACTIVE_STATES:
+            return entry  # An ended one is listed only for what may still be undone; its details are read by id.
+        entry.update(offer=clean(row.get('offer_text')), brief=brief, under=self._preparation_under(row))
+        if row['state'] in prep.ACTIVE_STATES and row['kind'] == prep.KIND_PREPARE:
+            # #1262: whether its runs may pay, by the same rule the payment gate applies.
+            entry['payment'] = payments.setdefault(self.service.row_payment_text(row), f'p{len(payments) + 1}')
+        if row.get('check_spec'):
+            entry['check'] = self._check_status_text(row, home_zone)
+        return {key: value for key, value in entry.items() if value or key == 'can'}
 
     def _connections(self):
         """#183: the Google connections that can be disconnected now, by connector id."""
@@ -2467,7 +2542,10 @@ class SettingsOrchestrator:
                 return self.service.search_capabilities(work_id, args)
             if action == "settings_read":
                 category = args.get("category") or None
-                result = self.read(owner, category)
+                reservation = args.get("reservation") or None
+                if reservation and category != "preparations":
+                    raise SettingsError(msg('settings_orchestrator.reservation_category'))
+                result = self.read(owner, category, listed=True, reservation=reservation)
                 return {key: result[key] for key in ("category", "settings", "connections", "pending_changes", "response") if key in result}
             if args.get("continue_work", "no") not in ("yes", "no"):
                 raise SettingsError(msg('settings_orchestrator.invalid_continue_work_option'))
