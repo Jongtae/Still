@@ -664,6 +664,9 @@ def _commanded_shape(data):
             and isinstance(data.get('until'), str))
 #: SEC-ATTN-02 (#719): does one run of an owner-accepted watch need to reach the owner now?
 WATCH_NOTIFY_PROPOSITION = prompt('watch_notify')
+REST_FOR_TODAY_QUESTION = prompt('rest_for_today')
+#: #2204: the shortest quote that states a fact.
+REST_QUOTE_CHARS = 4
 #: #798: a rule change on an entrusted line that touches a money-marked connection is made only on the
 #: owner's own turn; the owner's AI cannot widen a limit, an end time or a stop condition on its own.
 LINE_CHANGE_PROPOSITION = prompt('line_change')
@@ -1630,6 +1633,29 @@ class ConversationJudgments:
         return Judgment(JUDGMENT_UNAVAILABLE if verdict == 'unknown' else verdict,
                         source=decision.confidence.provider or decision.outcome)
 
+
+    def closed_for_today(self, facts, work_id=None):
+        """Did a repeating run establish that its work cannot be done for the rest of today (#2204)?
+
+        ``facts``: ``{'now', 'row_request', 'owner_rules', 'this_run_records', 'this_run_answer', 'earlier_answers'}``, bounded
+        by the caller.  A yes carries the exact words that say so as its ``value``; words that are in none of the
+        records, the answer or the rules are no evidence, and the answer is then no.  It schedules nothing.
+        """
+        context = self._context('rest-for-today', dict(facts), uncut=tuple(facts), work_id=work_id)
+        schema = {'type': 'object', 'additionalProperties': False, 'required': ['closed_today', 'quote'],
+                  'properties': {'closed_today': {'type': 'string', 'enum': ['yes', 'no']}, 'quote': {'type': 'string'}}}
+        decision = self.engine.structured(context, REST_FOR_TODAY_QUESTION, schema, lambda data: (
+            data.get('closed_today') in ('yes', 'no') and isinstance(data.get('quote'), str)))
+        data = self.policy.structured(decision)
+        source = decision.confidence.provider or decision.outcome
+        if data is None:
+            return Judgment(JUDGMENT_UNAVAILABLE, source=source)
+        quote = ' '.join(data['quote'].split())
+        said = any(quote in ' '.join(str(facts.get(key) or '').split())
+                   for key in ('this_run_records', 'this_run_answer', 'owner_rules'))
+        if data['closed_today'] != 'yes' or len(quote) < REST_QUOTE_CHARS or not said or not self.policy.confident_binary(decision):
+            return Judgment(JUDGMENT_NO, source=source)
+        return Judgment(JUDGMENT_YES, value=quote[:200], source=source)
 
     def explicit_line_change_request(self, utterance, change, owner_rules, conversation='', work_id=None, directed=False):
         """Is ``utterance`` the owner's own request for exactly this rule ``change`` (#798)?

@@ -286,6 +286,8 @@ COLUMN_MIGRATIONS = (('prepared_text', 'TEXT'),
                      ('standing_end', 'REAL'),
                      # #1636: a quiet row's back-off (``backoff_state``): quiet streak, factor, slots left to skip.
                      ('quiet_backoff', 'TEXT'),
+                     # #2204: the rest of one day a window row leaves out (``rest_state``): the day, since when, and the quote.
+                     ('day_rest', 'TEXT'),
                      # #1704: the owner root this row's payment authority comes from (``owner_roots``), or NULL.
                      ('root_id', 'TEXT'),
                      # #1779: the timed cadence a window row keeps after its own run adds a first check.
@@ -1464,6 +1466,116 @@ def backoff_next_check(row, now=None):
         following = None if backoff_promised(row, slot, at) else backoff_following(row, slot, at)
         if following is None:
             break
+        slot = following
+    return slot
+
+
+#: #2204: a rest is worth asking about, and taking, only when it leaves out at least this many runs of the day.
+REST_MIN_SLOTS = 2
+RESTED = 'rested'
+
+
+def local_day(row, moment):
+    return datetime.fromtimestamp(moment, zone(row['timezone'])).date().isoformat()
+
+
+def rest_state(row):
+    """``{'day', 'at', 'quote', 'work_id'}`` of a row resting for the remainder of ``day`` (#2204), or None."""
+    try:
+        state = json.loads(row.get('day_rest') or 'null')
+    except (TypeError, ValueError):
+        return None
+    return state if isinstance(state, dict) and state.get('day') and state.get('at') else None
+
+
+def rest_eligible(row):
+    """Whether a row's runs may leave out the rest of a day (#2204).
+
+    A window row of regular timed runs whose results reach the owner only when needed.  A row with a check between
+    its runs keeps them, and one that sends every result keeps telling the owner.
+    """
+    return (row.get('kind') == KIND_PREPARE and row.get('recurrence') == RECURRENCE_WINDOW and not row.get('check_spec')
+            and row.get('delivery_mode') == DELIVERY_WHEN_NEEDED)
+
+
+def rest_slots(row, now):
+    """The coming slots of today a rest would leave out: not a promised report, nor the window's last run."""
+    found, slot, today = [], row['due_at'], local_day(row, now)
+    while True:
+        following = next_window_slot({**row, 'due_at': slot}, now if not found else slot)
+        if following is None or local_day(row, following) != today:
+            return found
+        slot = following
+        if not backoff_promised(row, slot, slot):
+            found.append(slot)
+
+
+def _has_table(db, name):
+    return db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (name,)).fetchone() is not None
+
+
+def _row_line(db, preparation_id):
+    found = db.execute('SELECT line_id FROM preparations WHERE id=?', (preparation_id,)).fetchone() if preparation_id else None
+    return found['line_id'] if found else None
+
+
+def _works_of(db, row, work_id):
+    """``(own, same)``: whether Work ``work_id`` is a run of ``row``, and whether it works for the row's line or row."""
+    job = db.execute('SELECT request_key FROM jobs WHERE id=?', (work_id,)).fetchone()
+    origin = preparation_of(job['request_key']) if job else None
+    if origin == row['id']:
+        return True, True
+    if not row.get('line_id'):
+        return False, False
+    return False, (_row_line(db, origin) == row['line_id'] or _has_table(db, 'line_work_memberships') and db.execute(
+        "SELECT 1 FROM line_work_memberships WHERE work_id=? AND line_id=? LIMIT 1", (work_id, row['line_id'])).fetchone() is not None)
+
+
+def work_acted_since(db, row, since, *, others_only=False):
+    """Whether the row's line (or the row) placed, or may have placed, an effect since ``since``."""
+    for event in db.execute("SELECT job_id FROM tool_events WHERE tool='api_dispatch' AND created>=? "
+                            "AND status NOT IN ('claimed','cancelled') AND json_extract(detail,'$.evidence.effect') IN (?,?)",
+                            (since, *BACKOFF_DISPATCH_EFFECTS)).fetchall():
+        own, same = _works_of(db, row, event['job_id'])
+        if same and not (own and others_only):
+            return True
+    return False
+
+
+def rest_broken(db, row, rest):
+    """Whether something the resting row works by changed since: its line's rules or terms, or another run's act (#2204)."""
+    line, since = row.get('line_id'), rest['at']
+    if work_acted_since(db, row, since, others_only=True):
+        return True
+    if not line:
+        return False
+    # The table is made with the line's first recorded decision.
+    for found in (db.execute('SELECT work_id FROM line_decisions WHERE line_id=? AND made_at>?', (line, since)).fetchall()
+                  if _has_table(db, 'line_decisions') else ()):
+        if not _works_of(db, row, found['work_id'])[0]:
+            return True
+    for found in db.execute("SELECT work_id FROM procedure_versions WHERE slot IN (?,?) AND saved>?",
+                            ('line:' + line, 'terms:' + line, since)).fetchall():
+        if not found['work_id'] or not _works_of(db, row, found['work_id'])[0]:
+            return True
+    return db.execute("SELECT 1 FROM tool_events WHERE tool='line_day_rule' AND created>? "
+                      "AND json_extract(detail,'$.line_id')=? LIMIT 1", (since, line)).fetchone() is not None
+
+
+def rest_next_check(row, now):
+    """When a row resting for today runs next (#2204), or None when it is not resting."""
+    rest = rest_state(row)
+    if (row.get('state') != STATE_SCHEDULED or not rest or not rest_eligible(row) or rest['day'] != local_day(row, now)
+            or local_day(row, row['due_at']) != rest['day']):
+        return None
+    slot = row['due_at']
+    while not backoff_promised(row, slot, max(slot, now)):
+        following = next_window_slot({**row, 'due_at': slot}, slot)
+        if following is None:
+            advance = next_day_window({**row, 'due_at': slot}, slot)
+            return advance.get('due_at') or slot
+        if local_day(row, following) != rest['day']:
+            return following
         slot = following
     return slot
 
@@ -3517,8 +3629,8 @@ class Preparations:
                 raise PreparationRefusal('invalid_edit')
             updates['updated_at'] = max(now, math.nextafter(row['updated_at'], math.inf))
             updates['self_change_undone'] = int(bool(row['self_change']) or row['self_change_undone'])
-            # #1636: an owner edit resumes the row's own interval.
-            updates['quiet_backoff'] = None
+            # #1636, #2204: an owner edit resumes the row's own interval and ends a rest.
+            updates['quiet_backoff'] = updates['day_rest'] = None
             db.execute(f"UPDATE preparations SET {','.join(k + '=?' for k in updates)} WHERE id=?",
                        (*updates.values(), preparation_id))
         return self.get(preparation_id)
@@ -4201,6 +4313,19 @@ class Preparations:
                 if immediate:
                     raise PreparationRefusal('line_inactive')
                 return None
+            rest = rest_state(current)
+            if (rest and not immediate and not wake and not existing and rest_eligible(current)
+                    and rest['day'] == local_day(current, slot) and not backoff_promised(current, slot, now)
+                    and not rest_broken(db, current, rest)):
+                # #2204: nothing this row does can happen for the rest of today; no Work, no allowance charged.
+                following = backoff_following(current, slot, now)
+                if following is not None:
+                    db.execute('UPDATE preparations SET due_at=? WHERE id=? AND state=?',
+                               (following, current['id'], STATE_SCHEDULED))
+                    db.execute('INSERT INTO tool_events(job_id,tool,status,detail,created) VALUES (?,?,?,?,?)',
+                               (key, 'preparation', RESTED, json.dumps({'preparation_id': current['id'], 'slot': iso(slot),
+                                                                        'next_due': iso(following)}), now))
+                    return None
             backoff = backoff_state(current)
             if (not immediate and not wake and not existing and backoff['left'] > 0 and backoff_eligible(current)
                     and not backoff_promised(current, slot, now) and not row_placed_effect(db, current['id'])):
@@ -4351,7 +4476,7 @@ class Preparations:
                         json.dumps({'preparation_id': preparation_id, 'continues_work': work_id}), now))
         return bool(changed)
 
-    def settle(self, row, now, scrub=None, decide=None, notify_to=None, waiting=None, close=None, judged=False):
+    def settle(self, row, now, scrub=None, decide=None, notify_to=None, waiting=None, close=None, judged=False, rest=None):
         """Record one finished run and schedule the next slot, if any.
 
         A prepared answer is kept as ``scrub(job)`` - the service removes the
@@ -4366,6 +4491,9 @@ class Preparations:
 
         #1688: ``judged`` - a frequent ``send`` run started under the notify judgment - takes the same path; a run
         ``judged_send_forced`` names is told by code, and the window-closing judgment is not asked.
+
+        #2204: ``rest(row, answer)`` is the service's judgment, asked before the transaction, whether the run
+        established that the work cannot be done for the rest of today: the exact words that say so, or None.
         """
         if row.get('last_run_job_id') and waiting is not None and waiting(row['last_run_job_id']):
             return None
@@ -4390,6 +4518,16 @@ class Preparations:
                 closed_early = close(row, answer) is True
             decision = watch_decision(row, answer, decide, stopped=finished['status'] == 'cancelled',
                                       promised=REASON_WINDOW_CLOSED if closed_early else promised)
+        closed_quote = None
+        if (rest is not None and answer and str(answer).strip() and rest_eligible(row) and not closed_early
+                and not row.get('run_return_state') and not ws.is_active_preparation(finished['status'])
+                and len(rest_slots(row, now)) >= REST_MIN_SLOTS):
+            with self.store.db() as db:
+                day_start = datetime.combine(datetime.fromtimestamp(now, zone(row['timezone'])).date(), datetime.min.time(),
+                                             tzinfo=zone(row['timezone'])).timestamp()
+                acted = work_acted_since(db, row, day_start)
+            # What was sent today can still move, whatever the rest of the day looks like.
+            closed_quote = None if acted else rest(row, answer)
         with self.store.db() as db:
             db.execute('BEGIN IMMEDIATE')
             self.store.require_read_checkpoint_writer(db)
@@ -4409,7 +4547,10 @@ class Preparations:
                 # transaction. Retry from its actual answer on the next tick.
                 return None
             outcome = run_outcome(current['kind'], job)
-            updates = {'last_outcome': outcome, 'updated_at': now}
+            updates = {'last_outcome': outcome, 'updated_at': now, 'day_rest': json.dumps(
+                # Since the run began: what changed while it worked may not be in what it read.
+                {'day': local_day(current, now), 'at': job['created'], 'quote': closed_quote, 'work_id': current['last_run_job_id']},
+                ensure_ascii=False) if closed_quote and job else None}
             if outcome == STATE_DELIVERED and job and current.get('delivery_mode') != DELIVERY_WHEN_NEEDED:
                 self._clear_carried_budget_skips(db, current['id'], job['id'])
             if current['kind'] == KIND_PREPARE and job and ws.has_delivered_result(job['status']) and answer is not None:

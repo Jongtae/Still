@@ -42,6 +42,7 @@ INPUTS = {
     'owner_act_answer': ({'act', 'items'}, {'target', 'exchange'}),  # #2120: exchange = what was said just before
     'reply_needs_step': ({'owner_message', 'reply', 'step'}, set()),  # #2110
     'later_words_replace': ({'prepared', 'instruction', 'later'}, set()),  # #2123
+    'closed_for_today': ({'facts'}, set()),  # #2204
     'goal_reached': ({'request', 'observations', 'answer'}, {'failed_steps', 'conversation', 'owner_context', 'plan_reading',
                       # #2107: Still's own records of the schedule and of the state changes, as the Work's judgment reads them.
                       'schedule', 'recorded_changes'}),

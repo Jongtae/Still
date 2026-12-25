@@ -11075,6 +11075,12 @@
   "ja": "変化がないので確認の間隔を広げました。次の確認: {at}",
   "zh": "一直没有变化，已拉长检查间隔。下次检查：{at}"
  },
+ "preparations.resting": {
+  "ko": "오늘은 할 수 없는 일이라 남은 확인을 쉬고 있어요(근거: “{quote}”). 다음 확인: {at}",
+  "en": "It cannot be done today, so the remaining checks are left out (stated: “{quote}”). Next check: {at}",
+  "ja": "今日はできないため、残りの確認を休んでいます（根拠: 「{quote}」）。次の確認: {at}",
+  "zh": "今天无法进行，剩余检查已暂停（依据：“{quote}”）。下次检查：{at}"
+ },
  "preparations.pieces_finished": {
   "ko": "이 일의 끝난 조각 {count}개",
   "en": "{count} finished pieces of this work",

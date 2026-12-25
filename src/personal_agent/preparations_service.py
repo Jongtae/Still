@@ -24,6 +24,7 @@ from . import line_terms as lt
 from . import owner_model as om
 from . import work_status as ws
 from .agent_runtime import WORK_STOP_KEEP, WORK_STOP_KEY, ToolError, WorkLedger, not_run, ran_field
+from .runtime_shared import SKILL_ACTIONS
 from .api_credentials import CredentialError
 from .conversation_handoff import JUDGMENT_NO, JUDGMENT_YES
 from .conversation_projection import earlier_turn_line
@@ -1375,7 +1376,7 @@ class PreparationsService:
                     settled=service.preparations.settle(row,now,scrub=service.scrub_prepared_answer,decide=service.watch_judgment,
                                                      notify_to=(pairing.owner,surface.owner_generation(),surface.name) if paired else None,
                                                      waiting=lambda work:service.work_has_pending_resume(work,now),
-                                                     close=self.watch_window_closed,judged=judged)
+                                                     close=self.watch_window_closed,judged=judged,rest=self.rest_judgment)
                     if settled and when_needed and bundle_to is not None:
                         self.record_held_pairing(row,work_id,bundle_to,'settled',now)
                     if settled:LOG.info('preparation settled id=%s outcome=%s next=%s decision=%s',row['id'],settled['last_outcome'],
@@ -1427,6 +1428,39 @@ class PreparationsService:
         service.current_work_id=work_id
         try:yield
         finally:service.current_work_id=None
+
+    #: #2204: what the rest judgment reads of one run: its latest results, the rules and the answers just before.
+    REST_RECORDS, REST_RECORD_CHARS, REST_RULE_CHARS, REST_EARLIER = 7, 1500, 6000, 3
+
+    def rest_judgment(self, row, answer):
+        """The words by which this run established that its work cannot be done for the rest of today (#2204), or None.
+
+        The run's own tool results come first: an answer that says only "no change" is no evidence.  An unavailable
+        judgment rests nothing.
+        """
+        service=self.service
+        now,work_id=service.preparations.clock(),row.get('last_run_job_id')
+        try:
+            with service.store.db() as db:
+                earlier=db.execute("SELECT created,response FROM jobs WHERE request_key GLOB ? AND id!=? AND response IS NOT NULL "
+                                   "ORDER BY created DESC LIMIT ?",(f"{prep.REQUEST_KEY_PREFIX}{row['id']}:*",work_id,self.REST_EARLIER)).fetchall()
+            brief=service.lines.readable(row['line_id']) if row.get('line_id') else None
+            rules=[rule['text'] for rule in brief['rules']] if brief else []
+            if brief:rules+=service.lines.day_rules(row['line_id'],prep.local_day(row,now))
+            read=[item for item in service.store.read_results(work_id) if item['tool'] not in SKILL_ACTIONS and item['tool']!='settings_read']
+            facts={'now':prep.local_text(now,row['timezone'],service.home_zone()),'row_request':row['goal_text'],
+                   'owner_rules':'\n'.join('- '+str(rule) for rule in rules)[-self.REST_RULE_CHARS:] or 'none',
+                   'this_run_records':'\n---\n'.join(f"{item['tool']}: {str(item['excerpt'] or '')[:self.REST_RECORD_CHARS]}"
+                                                     for item in reversed(read[:self.REST_RECORDS])) or 'none',
+                   'this_run_answer':str(answer)[:service.WATCH_RESULT_CHARS],
+                   'earlier_answers':'\n---\n'.join(f"[{prep.local_text(item['created'],row['timezone'],service.home_zone())}] "
+                                                    f"{str(item['response'])[:500]}" for item in reversed(earlier)) or 'none'}
+            with self._judged_for_run(row):
+                judged=service.decision_judge.closed_for_today(facts,work_id=work_id)
+        except Exception as exc:
+            LOG.warning('rest judgment failed id=%s kind=%s',row['id'],type(exc).__name__)
+            return None
+        return judged.value if judged.outcome==JUDGMENT_YES else None
 
     def watch_window_closed(self, row, answer):
         """A positive judgment ends only the current window, keeping any daily rhythm."""
@@ -2255,7 +2289,13 @@ class PreparationsService:
             if row['state']==prep.STATE_PROPOSED and row.get('origin')==prep.ORIGIN_LINE_RESUME:
                 rows[-1]['resume_offer_fingerprint']=prep.digest([row])
             # #1636: a quiet row checks less often; the owner sees it with the time of the next check.
-            next_check=prep.backoff_next_check(row,service.preparations.clock())
+            now=service.preparations.clock()
+            rested=prep.rest_next_check(row,now)
+            if rested is not None:
+                # #2204: the owner sees that the row rests for today, what said so and when it goes on.
+                at,quote=prep.local_text(rested,row['timezone'],home_zone),service._redact_known_secrets(prep.rest_state(row)['quote'])
+                rows[-1]['backed_off']={lang:msg('preparations.resting',lang,at=at,quote=quote) for lang in LANGUAGES}
+            next_check=prep.backoff_next_check(row,now) if rested is None else None
             if next_check is not None:
                 at=prep.local_text(next_check,row['timezone'],home_zone)
                 rows[-1]['backed_off']={lang:msg('preparations.backed_off',lang,at=at) for lang in LANGUAGES}
@@ -3185,11 +3225,13 @@ class PreparationsService:
         account=[row for row in active if row['state']==prep.STATE_SCHEDULED and row.get('origin')==prep.ORIGIN_LINE_ACCOUNT]
         # #1636: a quiet row checking less often is next at its next real check.
         clock=service.preparations.clock()
-        following=min(work or account,key=lambda row:prep.backoff_next_check(row,clock) or row['due_at'],default=None)
+        upcoming=lambda row:prep.rest_next_check(row,clock) or prep.backoff_next_check(row,clock)
+        following=min(work or account,key=lambda row:upcoming(row) or row['due_at'],default=None)
         if following:
-            next_check=prep.backoff_next_check(following,clock)
+            next_check=upcoming(following)
             entry['next']=prep.local_text(next_check or following['due_at'],following['timezone'],home_zone)
-            if next_check is not None:entry['backed_off']=True
+            if prep.rest_next_check(following,clock) is not None:entry['resting']=service._redact_known_secrets(prep.rest_state(following)['quote'])
+            elif next_check is not None:entry['backed_off']=True
             if not work:entry['next_is_account']=True
         elif any(row['state']==prep.STATE_PAUSED for row in active):
             entry['blocked']=msg('settings_orchestrator.paused')
