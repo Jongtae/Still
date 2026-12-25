@@ -3,12 +3,13 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from personal_agent import preparations as prep
 from personal_agent.agent_runtime import fallback_response
 from personal_agent.quickstart_service import AgentService
 from personal_agent.quickstart_store import QuickStore
-from personal_agent.settings_orchestrator import RESERVATION_BRIEF_CHARS, SettingsError
+from personal_agent.settings_orchestrator import RESERVATION_BRIEF_CHARS, UNAVAILABLE_MESSAGE, SettingsError
 
 TAIL = 'THE-END-OF-THE-BRIEF'
 
@@ -73,6 +74,36 @@ class ReservationListingTests(unittest.TestCase):
         row = self.add('Keyed', 'x' * (RESERVATION_BRIEF_CHARS - 10) + ' ' + secret)
         entry = next(item for item in self.listed()['reservations'] if item['id'] == row['id'])
         self.assertNotIn(secret[:8], entry['brief'])
+
+    def test_a_secret_across_the_cut_of_an_untitled_name_is_redacted(self):
+        secret = 'Zk4pQ9vT2mXw7LrB8nYc3HdJ'
+        self.store.secret('model_key', secret)
+        row = self.add(None, 'x' * 105 + ' ' + secret)
+        for view in (self.listed(), self.listed(reservation=row['id'])):
+            entry = next(item for item in view['reservations'] if item['id'] == row['id'])
+            self.assertNotIn(secret[:6], entry['name'])
+
+    def test_a_secret_in_the_schedule_text_is_redacted(self):
+        secret = 'zk4pq9vt2mxw7lrb8nyc3hdj'
+        self.store.secret('model_key', secret)
+        with patch.object(prep, 'schedule_text', return_value=f'checks {secret}.example.com'):
+            self.assertNotIn(secret, json.dumps(self.listed()))
+
+    def test_the_check_record_and_the_command_it_works_under_are_listed(self):
+        with patch.object(self.settings, '_preparation_under', return_value='under a command'), \
+                patch.object(self.settings, '_check_status_text', return_value='checked'), \
+                patch.object(self.service.preparations, 'rows',
+                             return_value=[{**row, 'check_spec': '{}'} for row in self.rows]), \
+                patch.object(prep, 'schedule_text', return_value='daily'):
+            for entry in self.listed()['reservations']:
+                self.assertEqual((entry['under'], entry['check']), ('under a command', 'checked'))
+
+    def test_a_failed_read_is_never_told_as_no_reservations(self):
+        with patch.object(self.service, 'row_payment_text', side_effect=RuntimeError):
+            result = self.tools('settings_read', {'category': 'preparations'})
+            everything = self.tools('settings_read', {})
+        self.assertIn(UNAVAILABLE_MESSAGE, fallback_response([('settings_read', result)]))
+        self.assertIn(UNAVAILABLE_MESSAGE, everything['response'])
 
     def test_the_read_of_everything_uses_the_same_list(self):
         view = self.tools('settings_read', {})

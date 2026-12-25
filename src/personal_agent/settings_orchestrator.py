@@ -508,6 +508,8 @@ class SettingsOrchestrator:
         lines = [self._category_line(name, row) for name, row in settings.items()]
         if listed and category in (None, "preparations"):
             settings["preparations"] = self._reservations(reservation)
+            if settings["preparations"].get("unavailable"):
+                lines.append(self._category_line("preparations", settings["preparations"]))
         lines += [IN_DOUBT_MESSAGE.format(effect=row["effect"]) for row in self.in_doubt()
                   if category in (None, row.get("category"))]
         if category in (None, "connections"):
@@ -889,10 +891,11 @@ class SettingsOrchestrator:
         def clean(text):
             return redact_known_secrets(self.store, str(text or ''))
         # Redacted before the cut, so a cut never leaves half a secret unrecognised.
-        name, brief = clean(prep.owner_title(row)), clean(row.get('goal_text'))
+        brief = clean(row.get('goal_text'))
+        name = clean(prep.owner_title({**row, 'goal_text': brief}))
         if not whole and len(brief) > RESERVATION_BRIEF_CHARS:
             brief = brief[:RESERVATION_BRIEF_CHARS] + '…'
-        entry = {'id': row['id'], 'name': name, 'kind': row['kind'], 'when': prep.schedule_text(row, home_zone),
+        entry = {'id': row['id'], 'name': name, 'kind': row['kind'], 'when': clean(prep.schedule_text(row, home_zone)),
                  'state': self._preparation_state(row), 'can': [op for op, ids in operations.items() if row['id'] in ids]}
         if not whole and row['state'] not in prep.ACTIVE_STATES:
             return entry  # An ended one is listed only for what may still be undone; its details are read by id.
