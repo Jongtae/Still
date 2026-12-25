@@ -2030,8 +2030,13 @@ def newer_words_before_effect(store, job_id, action, args, *, ledger=None, redac
  """``claim_newer_owner_words`` before a call that may change state, else None (as ``steer_before_effect``).
 
  ``planned_at``: when the call reached Still; one sent before the words were handed over gets them too.
+ An order the owner confirmed to limit a loss does not wait, here or at its dispatch.
  """
- if effect_free_call(action,declared_effect(action,args if isinstance(args,dict) else {}),'running'):return None
+ args=args if isinstance(args,dict) else {}
+ if effect_free_call(action,declared_effect(action,args),'running'):return None
+ if action=='api_request' and 'protective_order' in args:
+  from .protective_orders import confirmed_call
+  if confirmed_call(store,args):return None
  return claim_newer_owner_words(store,job_id,ledger=ledger,redact=redact,planned_at=planned_at)
 
 

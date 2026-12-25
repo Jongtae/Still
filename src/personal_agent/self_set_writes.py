@@ -442,7 +442,7 @@ def authorize(service, job, binding, connection, operation, target, names=(), *,
         if _effect_replayed(db, job['id'], digest):
             raise not_run(ToolError(msg('write_allowances.replayed'), 'effect_replayed'))
     approval = service._browser_request(job['id']) if not covered and not allowed else None
-    if not covered and not allowed and not service._consume_browser_step(job, scoped):
+    if not covered and not allowed and not service._exact_effect_step_ready(job, scoped):
         asks = not service.unattended_work(job) or service.self_set_write_wait(job)
         if require_note and not note and asks:
             # #953 (owner choice 2026-11-17): no approval request without the AI's plain words.
@@ -460,6 +460,8 @@ def authorize(service, job, binding, connection, operation, target, names=(), *,
             raise not_run(ToolError(msg('write_allowances.replayed'), 'work_stopped'))
         if _effect_replayed(db, job['id'], digest):
             raise not_run(ToolError(msg('write_allowances.replayed'), 'effect_replayed'))
+        if not covered and not allowed and not service._consume_browser_step(job, scoped, db):
+            raise not_run(ToolError(msg('write_allowances.wait'), 'approval_required'))
         ticket = {'digest': digest, 'connection': connection, 'operation': operation,
                   'connection_label': service._redact_known_secrets(', '.join(connection_labels)),
                   'target': service._redact_known_secrets(str(target)), 'allowance': allowed,

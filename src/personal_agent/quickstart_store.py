@@ -2188,19 +2188,31 @@ class QuickStore:
         return issued
 
     def consume_browser_step_approval(self, owner_id, work_id, action, page_digest, target_digest, step_digest,
-                                      approval_token, now=None):
+                                      approval_token, now=None, db=None):
         """Spend the approval of exactly this step once; any mismatch is the same refusal."""
+        if db is None:
+            with self.db() as db:
+                db.execute('BEGIN IMMEDIATE')
+                return self.consume_browser_step_approval(owner_id,work_id,action,page_digest,target_digest,step_digest,
+                                                          approval_token,now,db)
         observed=time.time() if now is None else float(now)
         token_hash=self._exact_memory_token_lookup(approval_token)
-        with self.db() as db:
-            db.execute('BEGIN IMMEDIATE')
-            self.require_read_checkpoint_writer(db)
-            approval=self._exact_approval(db,token_hash,owner_id,work_id,self.BROWSER_STEP_ACTION,target_digest,
-                                          action,page_digest,step_digest,observed)
-            if approval['state']=='consumed':raise ValueError('이미 사용한 승인입니다.')
-            db.execute("UPDATE memory_approvals SET state='consumed',result_id=? WHERE token_hash=? AND state='issued'",
-                       (work_id,approval['token_hash']))
+        self.require_read_checkpoint_writer(db)
+        approval=self._exact_approval(db,token_hash,owner_id,work_id,self.BROWSER_STEP_ACTION,target_digest,
+                                      action,page_digest,step_digest,observed)
+        if approval['state']=='consumed':raise ValueError('이미 사용한 승인입니다.')
+        db.execute("UPDATE memory_approvals SET state='consumed',result_id=? WHERE token_hash=? AND state='issued'",
+                   (work_id,approval['token_hash']))
         return {'consumed':True,'action':action}
+
+    def browser_step_approval_stands(self, approval_token, db=None):
+        """Whether a step approval is issued, unspent and unexpired; reads only."""
+        if db is None:
+            with self.db() as db:return self.browser_step_approval_stands(approval_token,db)
+        try:token_hash=self._exact_memory_token_lookup(approval_token)
+        except ValueError:return False
+        return db.execute("SELECT 1 FROM memory_approvals WHERE token_hash=? AND state='issued' AND expires>?",
+                          (token_hash,time.time())).fetchone() is not None
 
     def reject_memory_candidate(self, owner_id, work_id, candidate_id, content_digest, now=None):
         owner_key=self._memory_binding(owner_id);work_key=self._work_binding(work_id)

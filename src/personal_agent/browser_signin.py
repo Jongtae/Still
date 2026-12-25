@@ -284,32 +284,47 @@ class BrowserSignin:
         from .browser_session import keyed_step_binding
         return keyed_step_binding(service.store,binding)
 
-    def _consume_browser_step(self, job, binding):
-        """Spend an approval the owner issued for exactly this step of this Work, once.
+    def _step_approval(self, job, binding, db=None):
+        """The approval the owner issued for exactly this step of this Work while it can still be spent, or None."""
+        service=self.service
+        row=(service.store.config(BROWSER_REQUESTS_KEY,{},db=db) or {}).get(job['id']) or {}
+        if row.get('state')!='issued' or not hmac.compare_digest(str(row.get('digest','')),service._browser_step_keys(binding)['digest']):
+            return None
+        surface=service.surface_claiming(job)
+        if (surface is not None and not surface.owns(job) or row.get('generation')!=service._owner_generation(service.issuer_owner_id(job))
+                or not service.store.browser_step_approval_stands(row.get('token'),db=db)):return None
+        return row
+
+    def _consume_browser_step(self, job, binding, db=None):
+        """Spend an approval the owner issued for exactly this step of this Work, once.  The only way to spend one.
 
         Different typed text, another target or a changed form (price,
         quantity, terms) is a different binding: the issued approval is left
         unspent and the step asks again.
+        #2200: nothing is spent while the owner typed something this Work's worker has not read.  With ``db`` it is
+        spent in the caller's own transaction, the one that reserves the send, so a refusal there spends nothing.
         """
         service=self.service
-        row=service._browser_request(job['id'])
-        if row and row.get('state')=='issued' and service.unattended_work(job) and not (
+        if db is None:
+            with service.store.db() as db:
+                db.execute('BEGIN IMMEDIATE')
+                return self._consume_browser_step(job,binding,db)
+        row=self._step_approval(job,binding,db)
+        if row is None:return False
+        if service.unattended_work(job) and not (
                 row.get('loss_unknown') or
                 binding.get('action')=='self_set_write' and service.self_set_write_wait(job,row)):
             raise not_run(ToolError(UNATTENDED_APPROVAL_TEXT,'unattended_run'))
+        service.require_owner_words_read(job,db)
         keys=service._browser_step_keys(binding)
-        surface=service.surface_claiming(job)
-        if (surface is not None and not surface.owns(job) or
-                row and row.get('generation')!=service._owner_generation(service.issuer_owner_id(job))):return False
-        if not row or row.get('state')!='issued' or not hmac.compare_digest(str(row.get('digest','')),keys['digest']):return False
         try:
             service.store.consume_browser_step_approval(service.issuer_owner_id(job),job['id'],binding['action'],
-                                                     keys['page_digest'],keys['target_digest'],keys['step_digest'],row.get('token'))
+                                                     keys['page_digest'],keys['target_digest'],keys['step_digest'],row.get('token'),db=db)
         except ValueError:
             return False
-        finally:
-            # Spent or unusable, the row is gone: a token never outlives its one use.
-            service._put_browser_request(job['id'],None,expected=row)
+        rows=service.store.config(BROWSER_REQUESTS_KEY,{},db=db)
+        rows.pop(job['id'],None)
+        service.store.put(BROWSER_REQUESTS_KEY,rows,db=db)
         return True
 
     def _request_browser_step(self, job, binding, description, *, loss_unknown=False, declared_effect=None):

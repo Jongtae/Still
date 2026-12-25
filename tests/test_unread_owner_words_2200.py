@@ -14,7 +14,7 @@ from unittest import mock
 
 import pytest
 
-from personal_agent import mcp_bridge, trust_record
+from personal_agent import browser_session as bs, mcp_bridge, preparations as prep, trust_record
 from personal_agent.agent_runtime import (NEWER_WORDS_LEAD, STEER_FIRST_CODE, Capabilities, ToolError,
                                           claim_newer_owner_words, newer_words_before_effect)
 from personal_agent.api_requests import ApiError, ApiRequests, save_slot
@@ -26,6 +26,8 @@ from personal_agent.messages import msg
 from personal_agent.owner_replay import KEY_PREFIX
 from personal_agent.quickstart_store import QuickStore
 import test_connect_effects as effects
+import test_protective_orders_1851 as protective
+from test_browser_session import FakeDriver, ORIGIN
 from test_condition_check_orders_1194 import ARGS_WITH_SET, setup_check, switch
 from test_condition_checks_972 import case  # noqa: F401 - fixture
 from test_later_instructions_2123 import NEW, script
@@ -34,6 +36,7 @@ from test_newer_owner_words_2117 import PAY, STOP, scheduled, status, typed
 from test_payment_autonomy_662 import Mode, _Case
 from test_preparations import call
 from test_refused_effects_1250 import run as code_order
+from test_scheduled_runs_ask_821 import _Runs
 from test_steer_running_work import _SteerCase
 
 HOME, ELSEWHERE = {'channel': 'telegram:g', 'chat_id': 7}, {'channel': 'slack:g', 'chat_id': 7}
@@ -138,6 +141,12 @@ class ConnectorRoute(Mode, effects.EffectBoundary):
                 self.assertEqual((denied['behavior'], denied['message']), ('deny', msg('payment_autonomy.newer_words')))
                 self.assertEqual(self.receipts(self.job['id']), [])
                 self.assertFalse(connector_change_refused(self.store, self.job['id']))
+                if not autonomy:
+                    self.assertEqual(self.service._browser_request(self.job['id'])['state'], 'issued')
+                self.assertIn(STOP, claim_newer_owner_words(self.store, self.job['id']))
+                time.sleep(self.store.NEWER_WORDS_TURN_SECONDS + 0.05)
+                self.assertEqual(self.call()['behavior'], 'allow')
+                self.assertEqual(self.call()['behavior'], 'deny', 'sent once, never again')
 
 
 class DirectRoute(_SteerCase):
@@ -257,6 +266,32 @@ class Payment(Mode, _Case):
         self.approved()
         self.read('weather')
         self.held(self.api._call_slot, self.pay, self.api.slots()['money'], before_send=lambda: typed(self.store, **ELSEWHERE))
+        # Refused in the transaction that would have spent it: the owner is not asked for the same payment again.
+        self.assertEqual(self.service._browser_request(self.job['id'])['state'], 'issued')
+        self.read(STOP)
+        self.api.call(self.pay)
+        with self.assertRaises(ApiError):
+            self.api.call(self.pay)
+        self.assertEqual(len(self.sent), 1)
+
+    def test_a_held_payment_whose_approval_ended_meanwhile_is_not_sent(self):
+        for ended in ('expired', 'replaced', 'withdrawn'):
+            with self.subTest(ended=ended):
+                self.setUp()
+                self.approved()
+                self.held(self.api.call, self.pay)
+                self.read('weather')
+                if ended == 'expired':
+                    with self.store.db() as db:
+                        db.execute('UPDATE memory_approvals SET expires=1')
+                elif ended == 'replaced':
+                    with self.assertRaises(ApiError):
+                        self.api.call({**self.pay, 'body': '{"amount":"99"}'})
+                else:
+                    self.service._put_browser_request(self.job['id'], None)
+                with self.assertRaises(ApiError) as refused:
+                    self.api.call(self.pay)
+                self.assertEqual((refused.exception.code, self.sent), ('approval_required', []))
 
     def test_a_browser_payment_waits_with_autonomy_and_with_an_approval(self):
         pay = {'target': 'Buy now', 'effect': 'payment', 'approval_note': 'Buy the item.'}
@@ -290,6 +325,93 @@ class Payment(Mode, _Case):
         self.assertEqual(len(self.sent), 1)
 
 
+class WriteGate(_Runs):
+    """An approved change that is no payment, in a scheduled run: the write gate spends the approval."""
+
+    def setUp(self):
+        super().setUp()
+        save_slot(self.store, 'notes', ['notes.test'], 'secret-notes-123456789', money=False)
+        judged = mock.patch.object(self.service.decision_judge, 'connector_effect', side_effect=self.effect_of)
+        judged.start()
+        self.addCleanup(judged.stop)
+        self.sent, self.meanwhile = [], None
+        _, self.job = self.started(accepted_by=prep.ACCEPTED_DREAM)
+
+    def effect_of(self, *_args, **_kwargs):
+        if self.meanwhile:
+            self.meanwhile()
+        return 'irreversible'
+
+    def approve(self):
+        self.ended_waiting(self.job)
+        offered = self.service._browser_request(self.job['id'])
+        self.assertTrue(self.service._decide_browser_step(self.job['id'], True, offered['offer_digest'])['resumed'])
+        status(self.store, self.job['id'], 'running')
+
+    def test_a_stop_typed_while_the_change_is_judged_keeps_it_unsent_and_the_approval_unspent(self):
+        write = {'slot': 'notes', 'url': 'https://notes.test/items', 'method': 'POST', 'body': '{}', 'effect': 'mutate',
+                 'approval_note': 'Leave one line'}
+        api = ApiRequests(self.store, self.job['id'], approvals=self.service.browser_approvals_for(self.job),
+                          transport=lambda *a, **k: self.sent.append(a) or (200, {}, b'{}'))
+        with self.assertRaises(ApiError):
+            api.call(write)
+        self.approve()
+        self.meanwhile = lambda: typed(self.store, **ELSEWHERE)
+        with self.assertRaises(ApiError) as refused:
+            api.call(write)
+        self.assertEqual((str(refused.exception), self.sent), (msg('payment_autonomy.newer_words'), []))
+        self.assertEqual(self.service._browser_request(self.job['id'])['state'], 'issued')
+        self.assertIn(STOP, claim_newer_owner_words(self.store, self.job['id']))
+        self.meanwhile = None
+        api.call(write)
+        self.assertEqual(len(self.sent), 1)
+
+    def test_a_read_lets_an_approved_submit_through_only_while_the_owner_said_nothing_else(self):
+        record = {'page': ORIGIN + '/form', 'action': ORIGIN + '/submit', 'method': 'POST', 'dom': 0,
+                  'state': 'exact-state', 'payment': False, 'fieldNames': ['note']}
+        for said in (False, True):
+            with self.subTest(said=said):
+                self.setUp()
+                driver = FakeDriver()
+                driver.release_submit = mock.Mock(return_value={})
+                browser = bs.BrowserSession(lambda: driver, work_id=self.job['id'],
+                                            approvals=self.service.browser_approvals_for(self.job))
+                browser.open({'url': ORIGIN + '/one-press', 'effect': 'navigate'})
+                with self.assertRaises(ToolError):
+                    browser._cancelled_submit(record, 'submit')
+                self.approve()
+                if said:
+                    typed(self.store, **ELSEWHERE)
+                    browser.read({})
+                    self.assertIn(STOP, claim_newer_owner_words(self.store, self.job['id']))
+                    time.sleep(self.store.NEWER_WORDS_TURN_SECONDS + 0.05)
+                browser.read({})
+                self.assertEqual(driver.release_submit.call_count, 0 if said else 1)
+                if said:  # the worker read the words and sends it itself
+                    browser._cancelled_submit(record, 'submit')
+                    driver.release_submit.assert_called_once()
+
+
+def test_a_confirmed_protective_order_waits_nowhere_and_nothing_else_that_names_one_passes(case):
+    line, _root, order, run = protective.setup(case)
+    call = {**protective.REQUEST, 'protective_order': order, 'protective_observation': protective.OBSERVATION}
+
+    def waits(args):
+        return newer_words_before_effect(case.store, run['id'], 'api_request', args) is not None
+    typed(case.store)
+    assert waits(call), 'drafted, not confirmed'
+    protective.words(case, line, order)
+    typed(case.store, STOP, 'again')
+    assert not waits(call)
+    sent = []
+    protective.send(case.service, run, order, sent)
+    assert len(sent) == 1
+    for changed in ({**call, 'body': '{"amount":10}'}, {**call, 'protective_order': 'x'},
+                    {key: value for key, value in call.items() if key != 'protective_order'}, call):  # the last: sent already
+        typed(case.store, STOP, f'more-{len(str(changed))}-{changed is call}')
+        assert waits(changed)
+
+
 def test_a_payment_from_code_waits_with_autonomy_and_with_an_approval(case):
     c = case
     setup_check(c)
@@ -309,8 +431,11 @@ def test_a_payment_from_code_waits_with_autonomy_and_with_an_approval(case):
         typed(c.store, STOP, f'stop-{autonomy}', **ELSEWHERE)
         refused = order()
         assert not refused['allow'] and refused['reason'] == msg('payment_autonomy.newer_words') and not sent
+        if not autonomy:
+            assert c.service._browser_request(work['id'])['state'] == 'issued'
         assert STOP in claim_newer_owner_words(c.store, work['id'])
         assert order()['allow'] and len(sent) == 1
+        assert not order()['allow'] and len(sent) == 1
 
 
 # --- something a Work prepared ------------------------------------------------------------------------------------

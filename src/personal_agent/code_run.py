@@ -2054,13 +2054,9 @@ class CodeRunner:
                 _verify_approval_markers(body)
             except ValueError:
                 return False, msg('code_run.approval_preview_unrepresentable')
-            try:spent = self.approvals.consume(cap_binding)
-            except ToolError as exc:  # #2200: the owner typed something its worker has not read
-                return _request_error(exc)
-            if not spent:
-                return _refuse_request('approval_required', APPROVAL_REQUESTED_TEXT)
             return self._claim_state_change(api, slot, identity, replay_keys, method, effect, host, path,
-                                            approved_next=True, check_request=check_request, binding=cap_binding)
+                                            approved_next=True, check_request=check_request, binding=cap_binding,
+                                            spend=cap_binding)
         if effect == 'payment':
             # #1470: the AI's description comes first for the owner to read; the exact request below is
             # what is approved, so the description can never widen it.  Live 2026-10-14 (owner): plain
@@ -2090,14 +2086,15 @@ class CodeRunner:
                 scope['check_request'] = check_request
             try:
                 ticket = mode(binding, label, **scope) if callable(mode) else None
-                exact = not ticket and self.approvals.consume(binding)
+                exact = not ticket and api._exact_step_ready(binding, effect)
             except (ToolError, ApiError) as exc:
                 # A check whose row changed since the preflight is refused here, not raised through the run.
                 return _request_error(exc)
             api._payment_ticket = (binding, label, ticket, scope) if ticket else None
             if ticket or exact:
                 return self._claim_state_change(api, slot, identity, replay_keys, method, effect, host, path,
-                                                approved_next=bool(exact), check_request=check_request)
+                                                approved_next=bool(exact), check_request=check_request,
+                                                spend=binding if exact else None)
             unattended = getattr(self.approvals, 'unattended', None)
             if callable(unattended) and unattended():
                 from .quickstart_service import UNATTENDED_APPROVAL_TEXT
@@ -2186,14 +2183,14 @@ class CodeRunner:
         return exact + (f"\n{APPROVAL_CONTENT_LABEL} {shown}" if shown else '')
 
     def _claim_state_change(self, api, slot, identity, replay_keys, method, effect, host, path, *,
-                            approved_next=False, write_ticket=None, check_request=None, binding=None):
+                            approved_next=False, write_ticket=None, check_request=None, binding=None, spend=None):
         from .api_requests import ApiError
         from .current_context import redact_known_secrets
         try:
             claim = api._effect_guard(slot, identity, replay_keys, method=method, effect=effect, destination=host,
                                       approved_next=approved_next or bool(
                                           write_ticket and write_ticket.get('authorized_by') == 'owner-step'),
-                                      check_request=check_request, binding=binding)
+                                      check_request=check_request, binding=binding, spend=spend)
             if getattr(api, '_payment_ticket', None):
                 binding, label, ticket, scope = api._payment_ticket
                 try:
