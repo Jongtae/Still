@@ -249,3 +249,33 @@ class ConnectorPayment(Mode, EffectBoundary):
                 self.assertTrue(self.approve()['approved'])
                 self.assertEqual(self.call()['behavior'], 'allow')
                 self.assertEqual(self.call()['behavior'], 'deny', 'once')
+
+    def test_an_expired_approval_of_a_network_write_or_an_unmeasured_order_is_asked_for_again(self):
+        # Codex on #2202: these two looked at the request's state only, so an expired yes blocked the step for the whole run.
+        for kind in ('network write', 'unmeasured loss'):
+            with self.subTest(kind=kind):
+                self.setUp()
+                approvals = self.service.browser_approvals_for(self.job)
+                binding = bs.step_binding(self.job['id'], 'browser_network_write', ORIGIN, 'POST ' + ORIGIN + '/save', 'body', 'state')
+
+                def ask():
+                    if kind == 'network write':
+                        return approvals.network_cap_offer(binding, 'Send this write')
+                    return approvals.request_unknown_loss(binding, 'Send this order') or True
+                self.assertTrue(ask())
+                self.assertTrue(self.approve()['approved'])
+                with self.store.db() as db:
+                    db.execute("UPDATE jobs SET status='running' WHERE id=?", (self.job['id'],))
+                first = self.service._browser_request(self.job['id'])
+                self.assertTrue(approvals.exact_step_ready(binding))
+                self.assertEqual(bool(approvals.unknown_loss_replay()), kind != 'network write')
+                if kind == 'network write':
+                    self.assertFalse(ask(), 'a yes that stands is not asked for twice')
+                with self.store.db() as db:
+                    db.execute('UPDATE memory_approvals SET expires=1')
+                self.assertFalse(approvals.unknown_loss_replay())
+                self.assertFalse(approvals.consume(binding))
+                self.assertTrue(ask())
+                again = self.service._browser_request(self.job['id'])
+                self.assertEqual(again['state'], 'requested')
+                self.assertNotEqual(again['offer_digest'], first['offer_digest'])

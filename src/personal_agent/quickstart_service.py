@@ -5341,7 +5341,7 @@ class AgentService:
                     digest = service._browser_step_keys(binding)['digest']
                     if current and current.get('digest') != digest:
                         return False
-                    if not current:
+                    if not current or current.get('state') == 'issued' and not service._exact_effect_step_ready(job, binding):
                         service._request_browser_step(job, binding, description)
                     row = service._browser_request(job['id']) or {}
                     return row.get('digest') == digest and row.get('state') == 'requested'
@@ -5402,7 +5402,8 @@ class AgentService:
                 return service.browser_signin._request_browser_step(job,binding,description,loss_unknown=True)
             def unknown_loss_replay(self):
                 row = service._browser_request(job['id']) or {}
-                return row.get('loss_unknown') and row.get('state') == 'issued'
+                return (row.get('loss_unknown') and row.get('state') == 'issued'
+                        and service.store.browser_step_approval_stands(row.get('token')))
             def unknown_loss_ready(self,binding):
                 row = service._browser_request(job['id']) or {}
                 return row.get('loss_unknown') and service._exact_effect_step_ready(job,binding)
