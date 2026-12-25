@@ -19,6 +19,7 @@ from personal_agent.agent_runtime import (NEWER_WORDS_LEAD, STEER_FIRST_CODE, Ca
                                           claim_newer_owner_words, newer_words_before_effect)
 from personal_agent.api_requests import ApiError, ApiRequests, save_slot
 from personal_agent.bounded_execution import AgentOSMcpTools
+from personal_agent.code_run import CodeRunner
 from personal_agent.decision import FixtureDecisionEngine
 from personal_agent.effect_ledger import connector_change_refused
 from personal_agent.later_instructions import CLEAR, UNCHECKED, memory_item
@@ -146,6 +147,7 @@ class ConnectorRoute(Mode, effects.EffectBoundary):
                 self.assertIn(STOP, claim_newer_owner_words(self.store, self.job['id']))
                 time.sleep(self.store.NEWER_WORDS_TURN_SECONDS + 0.05)
                 self.assertEqual(self.call()['behavior'], 'allow')
+                self.assertIsNone(self.service._browser_request(self.job['id']), 'spent')
                 self.assertEqual(self.call()['behavior'], 'deny', 'sent once, never again')
 
 
@@ -270,6 +272,7 @@ class Payment(Mode, _Case):
         self.assertEqual(self.service._browser_request(self.job['id'])['state'], 'issued')
         self.read(STOP)
         self.api.call(self.pay)
+        self.assertIsNone(self.service._browser_request(self.job['id']), 'spent')
         with self.assertRaises(ApiError):
             self.api.call(self.pay)
         self.assertEqual(len(self.sent), 1)
@@ -292,6 +295,7 @@ class Payment(Mode, _Case):
                 with self.assertRaises(ApiError) as refused:
                     self.api.call(self.pay)
                 self.assertEqual((refused.exception.code, self.sent), ('approval_required', []))
+                self.assertEqual(self.service._browser_request(self.job['id'])['state'], 'requested', 'asked anew')
 
     def test_a_browser_payment_waits_with_autonomy_and_with_an_approval(self):
         pay = {'target': 'Buy now', 'effect': 'payment', 'approval_note': 'Buy the item.'}
@@ -364,6 +368,7 @@ class WriteGate(_Runs):
         self.assertIn(STOP, claim_newer_owner_words(self.store, self.job['id']))
         self.meanwhile = None
         api.call(write)
+        self.assertIsNone(self.service._browser_request(self.job['id']), 'spent')
         self.assertEqual(len(self.sent), 1)
 
     def test_a_read_lets_an_approved_submit_through_only_while_the_owner_said_nothing_else(self):
@@ -401,15 +406,17 @@ def test_a_confirmed_protective_order_waits_nowhere_and_nothing_else_that_names_
     typed(case.store)
     assert waits(call), 'drafted, not confirmed'
     protective.words(case, line, order)
-    typed(case.store, STOP, 'again')
-    assert not waits(call)
+    others = ({**call, 'body': '{"amount":10}'}, {**call, 'url': call['url'] + '&more=1'}, {**call, 'protective_order': 'x'},
+              {key: value for key, value in call.items() if key != 'protective_order'})
+    for index, other in enumerate(others):
+        typed(case.store, STOP, f'other-{index}')
+        assert not waits(call)
+        assert waits(other)
+    typed(case.store, STOP, 'last')
     sent = []
     protective.send(case.service, run, order, sent)
     assert len(sent) == 1
-    for changed in ({**call, 'body': '{"amount":10}'}, {**call, 'protective_order': 'x'},
-                    {key: value for key, value in call.items() if key != 'protective_order'}, call):  # the last: sent already
-        typed(case.store, STOP, f'more-{len(str(changed))}-{changed is call}')
-        assert waits(changed)
+    assert waits(call), 'an order already sent is no reason to pass again'
 
 
 def test_a_payment_from_code_waits_with_autonomy_and_with_an_approval(case):
@@ -428,13 +435,19 @@ def test_a_payment_from_code_waits_with_autonomy_and_with_an_approval(case):
             status(c.store, work['id'], 'partial')
             pending = c.service._browser_request(work['id'])
             assert c.service._decide_browser_step(work['id'], True, pending['offer_digest'])['approved']
-        typed(c.store, STOP, f'stop-{autonomy}', **ELSEWHERE)
-        refused = order()
+        reserve = CodeRunner._claim_state_change
+
+        def typed_first(runner, *args, **kwargs):  # the stop arrives once the approval was found, before the reservation
+            typed(c.store, STOP, f'stop-{autonomy}', **ELSEWHERE)
+            return reserve(runner, *args, **kwargs)
+        with mock.patch.object(CodeRunner, '_claim_state_change', typed_first):
+            refused = order()
         assert not refused['allow'] and refused['reason'] == msg('payment_autonomy.newer_words') and not sent
         if not autonomy:
             assert c.service._browser_request(work['id'])['state'] == 'issued'
         assert STOP in claim_newer_owner_words(c.store, work['id'])
         assert order()['allow'] and len(sent) == 1
+        assert c.service._browser_request(work['id']) is None
         assert not order()['allow'] and len(sent) == 1
 
 
