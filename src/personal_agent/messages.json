@@ -12295,6 +12295,12 @@
   "ja": "次の実行: {at}",
   "zh": "下次运行：{at}"
  },
+ "lines.list_resting": {
+  "ko": "오늘은 할 수 없는 일이라 쉬는 중. 다음 확인: {at}",
+  "en": "resting, since it cannot be done today. Next check: {at}",
+  "ja": "今日はできないため休止中。次の確認: {at}",
+  "zh": "今天无法进行，暂停中。下次检查：{at}"
+ },
  "lines.list_next_account": {
   "ko": "다음 정기 보고: {at}",
   "en": "next account: {at}",

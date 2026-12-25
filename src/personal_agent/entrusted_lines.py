@@ -752,7 +752,7 @@ def entry_text(entry, lang='ko'):
     elif entry.get('blocked'):
         following = msg('lines.list_blocked', lang, reason=entry['blocked'])
     elif entry.get('resting'):
-        following = msg('preparations.resting', lang, at=entry['next'], quote=entry['resting'])
+        following = msg('lines.list_resting', lang, at=entry['next'])
     elif entry.get('backed_off'):
         # #1636: a quiet row checks less often until something changes.
         following = msg('preparations.backed_off', lang, at=entry['next'])

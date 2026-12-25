@@ -52,7 +52,8 @@ class Day:
             return None
         self.runs.append(due)
         with case.store.db() as db:
-            db.execute("UPDATE jobs SET status='succeeded',response='nothing changed',delivery='none' WHERE id=?", (work,))
+            db.execute("UPDATE jobs SET status='succeeded',response='nothing changed',delivery='none',created=? WHERE id=?",
+                       (case.clock[0], work))   # as in production, where both follow one clock
             if acted:
                 effect(db, work, case.clock[0])
         case.clock[0] += 30
@@ -86,6 +87,11 @@ def effect(db, work, moment, kind='payment'):
 @pytest.fixture
 def day(case):
     return Day(case)
+
+
+def next_check(day):
+    with day.case.store.db() as db:
+        return prep.rest_next_check(day.get(), day.case.clock[0], db)
 
 
 def test_a_closed_day_is_checked_once_and_the_next_day_runs_again(day):
@@ -159,7 +165,6 @@ def test_what_changed_while_the_run_worked_wakes_the_row(day):
     LineDecisions(day.case.store, lambda: day.case.clock[0])
     work, job = day.slot(QUOTE), owner(day.case, 'Meanwhile', 'meanwhile')
     with day.case.store.db() as db:
-        db.execute('UPDATE jobs SET created=? WHERE id=?', (day.case.clock[0] - 30, work))
         began = db.execute('SELECT created FROM jobs WHERE id=?', (work,)).fetchone()[0]
         db.execute("INSERT INTO line_decisions(id,line_id,work_id,made_at,subject,claim,expectation,settle_after,check_plan,"
                    "lessons_applied,state) VALUES ('d',?,?,?,'s','c','e',0,'','[]','pending')", (day.line, job['id'], began + 10))
@@ -202,11 +207,77 @@ def test_a_restart_keeps_the_rest_and_the_owner_reads_it(day):
     day.slot(QUOTE)
     again = prep.Preparations(day.case.store, clock=lambda: day.case.clock[0])
     row = again.get(day.row['id'])
-    assert clock(prep.rest_next_check(row, day.case.clock[0])) == 'Wed 20:00'
+    assert clock(next_check(day)) == 'Wed 20:00'
     assert again.start(row, channel='web', chat_id=None, now=row['due_at']) is None
     status = day.service.preparations_service.preparations_status()
     listed = next(item for item in (status['preparations'] if isinstance(status, dict) else status) if item['id'] == day.row['id'])
     assert QUOTE in listed['backed_off']['en'] and '20:00' in listed['backed_off']['ko']
+
+
+def test_an_ordinary_day_is_asked_a_few_times_and_again_after_a_change(day):
+    for _ in range(3):
+        day.slot()
+    assert day.asked == 2, 'the first and the second run'
+    owner(day.case, 'New rule', 'news')
+    with day.case.store.db() as db:
+        db.execute("INSERT INTO tool_events(job_id,tool,status,detail,created) VALUES ('w','line_day_rule','succeeded',?,?)",
+                   (json.dumps({'line_id': day.line}), day.case.clock[0] + 1))
+    day.slot()
+    assert day.asked == 3
+    day.finish_day()
+    assert day.asked < 12
+
+
+@pytest.mark.parametrize('job_id,tool,status,evidence', [
+    ('check:other-row', 'api_dispatch', 'observed', {'effect': 'payment'}),
+    ('typed-in-chat', 'api_dispatch', 'dispatching', {'effect': 'payment'}),
+    ('w', 'connector_permission', 'allowed', {'effect': 'mutate'})])
+def test_an_order_from_a_check_a_message_or_a_connector_counts_too(day, job_id, tool, status, evidence):
+    """The stop-loss check records its orders under its own id, and a deleted row leaves no line to look up."""
+    def send():
+        with day.case.store.db() as db:
+            db.execute('INSERT INTO tool_events(job_id,tool,status,detail,created) VALUES (?,?,?,?,?)',
+                       (job_id, tool, status, json.dumps({'evidence': evidence}), day.case.clock[0]))
+    day.slot(QUOTE)
+    assert day.slot() is None
+    day.case.clock[0] += 5
+    send()
+    assert next_check(day) is None, 'the owner is not told it rests when its next slot will run'
+    assert day.slot(QUOTE), 'woken'
+    assert day.slot(QUOTE), 'and not rested again that day'
+
+
+def test_a_refused_order_changes_nothing(day):
+    day.slot(QUOTE)
+    with day.case.store.db() as db:
+        db.execute("INSERT INTO tool_events(job_id,tool,status,detail,created) VALUES ('w','api_dispatch','rejected',?,?)",
+                   (json.dumps({'evidence': {'effect': 'payment'}}), day.case.clock[0]))
+    assert day.slot() is None
+
+
+def test_the_owners_pause_and_resume_or_cancel_and_restore_end_the_rest(day):
+    for stop, go in ((day.preps.pause, day.preps.resume), (day.preps.cancel, day.preps.restore)):
+        day.slot(QUOTE)
+        assert day.slot() is None
+        stop(day.row['id'])
+        go(day.row['id'])
+        assert prep.rest_state(day.get()) is None and day.slot()
+
+
+def test_a_run_that_ends_after_midnight_rests_neither_day(case):
+    day = Day(case)
+    with case.store.db() as db:   # one window over several days, so slots are left after midnight
+        db.execute('UPDATE preparations SET window_terms=NULL,due_at=?,until_at=?,window_end=?,max_runs=288 WHERE id=?',
+                   (day.start + 15.9 * 3600, day.start + 47 * 3600, day.start + 48 * 3600, day.row['id']))
+    case.clock[0] = day.get()['due_at']
+    work = day.preps.start(day.get(), channel='web', chat_id=None, now=case.clock[0])
+    with case.store.db() as db:
+        db.execute("UPDATE jobs SET status='succeeded',response='x',delivery='none',created=? WHERE id=?", (case.clock[0], work))
+    case.clock[0] += 720
+    asked = []
+    day.preps.settle(next(r for r in day.preps.due(case.clock[0], limit=200) if r['id'] == day.row['id']), case.clock[0],
+                     decide=lambda *_: 'no', rest=lambda *_: asked.append(1) or QUOTE)
+    assert not asked and prep.rest_state(day.get()) is None
 
 
 # -- the judgment and its evidence ------------------------------------------------------------------------------
@@ -227,7 +298,7 @@ def test_a_yes_needs_words_this_run_or_the_owner_really_said(answer, quote, outc
             assert shape(data)
             return SimpleNamespace(data=data, outcome='decided', confidence=SimpleNamespace(provider='fixture', engine='fixture'))
     judgments = ConversationJudgments(Engine())
-    judgments.policy = SimpleNamespace(structured=lambda decision: decision.data, confident_binary=lambda _decision: True)
+    judgments.policy = SimpleNamespace(structured=lambda decision: decision.data)
     judged = judgments.closed_for_today(FACTS)
     assert judged.outcome == outcome and (judged.value is not None) == (outcome == JUDGMENT_YES)
 
@@ -272,5 +343,5 @@ def test_the_replay_knows_only_what_was_sent_before_each_run(tmp_path):
     db.execute("INSERT INTO tool_events(job_id,tool,status,detail,created) VALUES ('w2','api_dispatch','observed',?,?)",
                (json.dumps({'evidence': {'effect': 'payment'}}), effect_at))
     assert rest_replay.replay(db, 'row1', lambda facts: None)['asked'] == 2, 'the two runs before the order'
-    out = rest_replay.replay(db, 'row1', lambda facts: 'closed')
-    assert out['left_out'] == 3 and [item['effect'] for item in out['lost']] == [1], 'a wrong yes is counted as a loss'
+    out = rest_replay.replay(db, 'row1', lambda facts: 'closed', judgment_alone=True)
+    assert out['lost'] and out['lost'][0]['effect'] == 1, 'a wrong yes is counted as a loss'

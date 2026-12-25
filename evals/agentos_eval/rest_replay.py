@@ -15,6 +15,10 @@ from pathlib import Path
 import sqlite3
 
 RECORDS, RECORD_CHARS, RULE_CHARS, EARLIER = 7, 1500, 6000, 3   # as ``PreparationsService.rest_judgment``
+#: What the shipped rule counts as sent (``preparations.sent_since``).
+SENT = ("(tool='api_dispatch' AND status NOT IN ('rejected','cancelled') OR tool='connector_permission' AND status IN "
+        "('claiming','allowed')) AND json_extract(detail,'$.evidence.effect') IN ('payment','mutate')")
+ASK_CEILING = 16   # ``preparations.REST_ASK_CEILING``
 SKIPPED = ('skill_load', 'skill_resource', 'method_gap', 'skill_save', 'settings_read')
 
 
@@ -44,8 +48,7 @@ def wakes(db, row):
 
 def happened(db, work):
     one = lambda sql: db.execute(sql, (work,)).fetchone()[0]
-    return {'effect': one("SELECT count(*) FROM tool_events WHERE job_id=? AND tool='api_dispatch' "
-                          "AND json_extract(detail,'$.evidence.effect') IN ('payment','mutate')"),
+    return {'effect': one('SELECT count(*) FROM tool_events WHERE job_id=? AND ' + SENT),
             'told': one("SELECT count(*) FROM telegram_notifications WHERE job_id=? AND kind='preparation_notify' AND state='sent'"),
             'signal': one("SELECT count(*) FROM line_decisions WHERE work_id=? AND (claim LIKE '%signal: yes%' OR claim LIKE '%신호: 있음%')")}
 
@@ -69,12 +72,14 @@ def facts_of(db, row, runs, index):
 
 
 def replay(db, row_id, ask, first=None, last=None, judgment_alone=False):
-    """``ask(facts)`` returns the quote of a yes, or None.  ``judgment_alone`` asks on days with an effect too."""
+    """``ask(facts)`` returns the quote of a yes, or None.  ``judgment_alone`` asks every run,
+    on days with an effect too: how far the answer itself can be trusted."""
     row = dict(db.execute('SELECT * FROM preparations WHERE id GLOB ?', (row_id + '*',)).fetchone())
     runs, woken = runs_of(db, row['id'], first, last), wakes(db, row)
-    effects = [item[0] for item in db.execute(
-        "SELECT created FROM tool_events WHERE tool='api_dispatch' AND json_extract(detail,'$.evidence.effect') IN ('payment','mutate')")]
-    until, out = 0, {'row': row['id'][:6], 'runs': len(runs), 'asked': 0, 'rests': [], 'left_out': 0, 'lost': []}
+    effects = [item[0] for item in db.execute('SELECT created FROM tool_events WHERE ' + SENT)]
+    woken = sorted(woken + effects)
+    until, gap, left, last, asked_day = 0, 1, 0, 0, None
+    out = {'row': row['id'][:6], 'runs': len(runs), 'asked': 0, 'rests': [], 'left_out': 0, 'lost': []}
     for index, run in enumerate(runs):
         day = local(run['created'], '%Y-%m-%d')
         if run['created'] < until:
@@ -86,11 +91,19 @@ def replay(db, row_id, ask, first=None, last=None, judgment_alone=False):
         settled = run['created'] + 60
         if not judgment_alone and any(sent <= settled and local(sent, '%Y-%m-%d') == day for sent in effects):
             continue   # a day with an effect so far never rests; what is sent later is not known yet
+        at = bisect.bisect_right(woken, last)
+        if day != asked_day or at < len(woken) and woken[at] <= settled:
+            gap, left = 0, 0   # a new day, or something changed since the last question
+        if left and not judgment_alone:
+            left -= 1
+            continue
         out['asked'] += 1
+        gap = min(gap * 2, ASK_CEILING) or 1
+        left, last, asked_day = gap - 1, run['created'], day
         quote = ask(facts_of(db, row, runs, index))
         if quote:
             end = datetime.fromtimestamp(run['created']).replace(hour=23, minute=59, second=59).timestamp()
-            at = bisect.bisect_right(woken, run['created'] + 60)
+            at = bisect.bisect_right(woken, run['created'])
             until = min(end, woken[at] if at < len(woken) else end)
             out['rests'].append({'at': local(run['created']), 'until': local(until), 'quote': quote})
     return out
@@ -120,7 +133,7 @@ def configure(sub):
     parser.add_argument('--row', required=True, action='append', help='preparation id or its start (repeatable)')
     parser.add_argument('--from', dest='first')
     parser.add_argument('--to', dest='last')
-    parser.add_argument('--judgment-alone', action='store_true', help='also ask on days with an effect, which the shipped rule never does')
+    parser.add_argument('--judgment-alone', action='store_true', help='ask every run, on days with an effect too, which the shipped rule never does')
     parser.add_argument('--seed', required=True)
     parser.add_argument('--judge', default='subscription-cli:codex')
     parser.add_argument('--max-judge-calls', type=int, default=300)

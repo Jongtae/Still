@@ -1639,7 +1639,8 @@ class ConversationJudgments:
 
         ``facts``: ``{'now', 'row_request', 'owner_rules', 'this_run_records', 'this_run_answer', 'earlier_answers'}``, bounded
         by the caller.  A yes carries the exact words that say so as its ``value``; words that are in none of the
-        records, the answer or the rules are no evidence, and the answer is then no.  It schedules nothing.
+        records, the answer or the rules are no evidence, and the answer is then no.  Those words, not the model's
+        stated confidence, are the gate.  It schedules nothing.
         """
         context = self._context('rest-for-today', dict(facts), uncut=tuple(facts), work_id=work_id)
         schema = {'type': 'object', 'additionalProperties': False, 'required': ['closed_today', 'quote'],
@@ -1653,7 +1654,7 @@ class ConversationJudgments:
         quote = ' '.join(data['quote'].split())
         said = any(quote in ' '.join(str(facts.get(key) or '').split())
                    for key in ('this_run_records', 'this_run_answer', 'owner_rules'))
-        if data['closed_today'] != 'yes' or len(quote) < REST_QUOTE_CHARS or not said or not self.policy.confident_binary(decision):
+        if data['closed_today'] != 'yes' or len(quote) < REST_QUOTE_CHARS or not said:
             return Judgment(JUDGMENT_NO, source=source)
         return Judgment(JUDGMENT_YES, value=quote[:200], source=source)
 

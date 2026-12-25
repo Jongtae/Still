@@ -2290,7 +2290,7 @@ class PreparationsService:
                 rows[-1]['resume_offer_fingerprint']=prep.digest([row])
             # #1636: a quiet row checks less often; the owner sees it with the time of the next check.
             now=service.preparations.clock()
-            rested=prep.rest_next_check(row,now)
+            with service.store.db() as db:rested=prep.rest_next_check(row,now,db)
             if rested is not None:
                 # #2204: the owner sees that the row rests for today, what said so and when it goes on.
                 at,quote=prep.local_text(rested,row['timezone'],home_zone),service._redact_known_secrets(prep.rest_state(row)['quote'])
@@ -3225,12 +3225,13 @@ class PreparationsService:
         account=[row for row in active if row['state']==prep.STATE_SCHEDULED and row.get('origin')==prep.ORIGIN_LINE_ACCOUNT]
         # #1636: a quiet row checking less often is next at its next real check.
         clock=service.preparations.clock()
-        upcoming=lambda row:prep.rest_next_check(row,clock) or prep.backoff_next_check(row,clock)
+        with service.store.db() as db:rests={row['id']:prep.rest_next_check(row,clock,db) for row in [*work,*account]}
+        upcoming=lambda row:rests[row['id']] or prep.backoff_next_check(row,clock)
         following=min(work or account,key=lambda row:upcoming(row) or row['due_at'],default=None)
         if following:
             next_check=upcoming(following)
             entry['next']=prep.local_text(next_check or following['due_at'],following['timezone'],home_zone)
-            if prep.rest_next_check(following,clock) is not None:entry['resting']=service._redact_known_secrets(prep.rest_state(following)['quote'])
+            if rests[following['id']] is not None:entry['resting']=True
             elif next_check is not None:entry['backed_off']=True
             if not work:entry['next_is_account']=True
         elif any(row['state']==prep.STATE_PAUSED for row in active):
