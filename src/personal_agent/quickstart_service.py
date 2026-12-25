@@ -275,6 +275,39 @@ def _number_value(text):
     return (head.lstrip('0') or '0')+sep+tail
 
 
+#: #2215: where one quoted word ends: spaces, brackets and list marks, but not a separator inside a number.
+_WORD_BREAK=re.compile(r'(?:[^\w,.:%+\-$€£¥₩]|(?<!\d)[,.:]|[,.:](?!\d))+')
+_MAX_QUOTED_WORD=20
+
+
+def _numbers_in_words(summary, missing):
+    """The ``missing`` numbers as ``summary`` wrote them, each with its unit ("1,222원", "500 shares") (#2215).
+
+    A word that also holds a number the request carries, or a long run of text without spaces, is not
+    quoted: the number stands alone, so a matching value is never shown as missing.
+    """
+    words,start=[],0
+    for gap in [*_WORD_BREAK.finditer(summary),None]:
+        end=gap.start() if gap else len(summary)
+        if end>start:words.append((summary[start:end],gap.group() if gap else ''))
+        start=gap.end() if gap else end
+    quoted=[]
+    for index,(word,gap) in enumerate(words):
+        numbers=_REQUEST_NUMBER.findall(word)
+        absent=[item for item in numbers if item in missing]
+        if not absent:continue
+        if len(absent)<len(numbers) or len(word)>_MAX_QUOTED_WORD:
+            quoted+=absent
+            continue
+        # A bare number takes the next word as its unit; a time or a number with its own mark needs none.
+        after=words[index+1][0] if gap==' ' and index+1<len(words) else ''
+        if (_REQUEST_NUMBER.fullmatch(word) and ':' not in word and after
+                and len(after)<=_MAX_QUOTED_WORD and not any(char.isdigit() for char in after)):
+            word+=' '+after
+        quoted.append(word)
+    return ' · '.join(dict.fromkeys(quoted))
+
+
 def request_prompt_parts(label, *, numbers_checked=True):
     """``(title, summary, rest, check, exact)`` of one request-approval label (owner choice 2026-10-14, mockup C).
 
@@ -305,7 +338,8 @@ def request_prompt_parts(label, *, numbers_checked=True):
     # #1504: one number stays one number (a time, a decimal), and each is matched as a whole value of
     # the request, not as a substring of its digits.  As in the labelled check above (owner feedback
     # 2026-10-14), a number the request does not carry is said plainly when others match; the warning
-    # is for a summary none of whose numbers the request carries.
+    # is for a summary none of whose numbers the request carries.  #2215: matching numbers are not listed
+    # again (the summary above shows them in context); the others are quoted with their unit.
     numbers=list(dict.fromkeys(_REQUEST_NUMBER.findall(summary))) if numbers_checked else []
     exact_numbers=_REQUEST_NUMBER.findall(exact)
     carried={_number_value(item) for item in exact_numbers}
@@ -321,10 +355,11 @@ def request_prompt_parts(label, *, numbers_checked=True):
     if numbers:
         found=[item for item in numbers if _number_value(item) in carried]
         missing=[item for item in numbers if item not in found]
-        if not found:check=msg('notice.request_check_warn',numbers=' · '.join(missing))
+        if not missing:check=msg('notice.request_check_ok')
+        elif not found:check=msg('notice.request_check_warn',numbers=_numbers_in_words(summary,missing))
         else:
-            check=msg('notice.request_check_ok',numbers=' · '.join(found))
-            if missing:check+='\n'+msg('notice.request_check_context',numbers=' · '.join(missing))
+            check=(msg('notice.request_check_partial')+'\n'
+                   +msg('notice.request_check_context',numbers=_numbers_in_words(summary,missing)))
     title=msg('notice.request_title_money') if money else msg('notice.request_title')
     # #945: callers head the exact request with notice.request_raw; it is not labelled twice.
     return title,summary,rest,check,exact
