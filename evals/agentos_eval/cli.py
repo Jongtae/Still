@@ -1066,8 +1066,9 @@ def main(argv=None):
     coverage = sub.add_parser('coverage', help='validate or render the task coverage map (no live runs)')
     coverage.add_argument('--check', action='store_true')
     coverage.add_argument('--write', type=Path)
-    from . import method_following
+    from . import method_following, rest_replay
     method_following.configure(sub)
+    rest_replay.configure(sub)
     sub.add_parser('budget', help="show today's judge spend")
     recall = sub.add_parser('recall', help='run R1 paired recall arms and write split-local reports')
     recall.add_argument('--arm', action='append', help='built-in name or module:factory (repeatable)')
@@ -1250,7 +1251,7 @@ def main(argv=None):
     c2labels.add_argument('report')
     c2labels.add_argument('ids', nargs='*', help='additional scenario ids already in the report')
     args = parser.parse_args(argv)
-    if args.command=='method-following':
+    if args.command in ('method-following', 'rest-replay'):
         return args.func(args)
     if args.command=='recall-record':
         from .recall_record import record
