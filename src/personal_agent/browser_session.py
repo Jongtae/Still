@@ -1096,8 +1096,6 @@ class BrowserSession:
         # owner reads it with a payment-form submit cancelled after it answered
         # (#698).  Cleared by browser_open and a navigation (#700).
         self._last_input = None
-        #: #2200: the digest and form of each click/type sent to the current page, for ``_press_of``.
-        self._presses = []
         self._refused_pending = False   # a between-steps refused form post not yet told (#758)
         #: #636: this Work's re-sign-in through the provider the owner used for a site (``_provider_hint``):
         #: the site, the provider host, the login reference and window address, the driver's authorization
@@ -1266,8 +1264,7 @@ class BrowserSession:
             return self._snapshot(requested_url)
         return self.last
 
-    def _resume_self_set_submit(self, pressed=False):
-        """Send the held submit the owner approved, or None.  ``pressed``: the worker made its press again (#2200)."""
+    def _resume_self_set_submit(self):
         pending = getattr(self, '_self_set_submit', None)
         if pending is None:
             return None
@@ -1275,7 +1272,7 @@ class BrowserSession:
             self._self_set_submit = None
             return None
         ready = getattr(self.approvals, 'self_set_submit_ready', None)
-        if not callable(ready) or not ready(self._submit_binding(pending[0]), pressed):
+        if not callable(ready) or not ready(self._submit_binding(pending[0])):
             return None
         if self._mutation_refusal(pending[0].get('page')) or (self.rehearsal is not None and self.rehearsal()):
             return None
@@ -1286,10 +1283,11 @@ class BrowserSession:
         try:
             answer = self._cancelled_submit(pending[0], pending[1], resuming=True, caps_only=caps_only)
         except ToolError as exc:
-            if exc.code == 'owner_steer_first':
-                self._self_set_submit = pending   # nothing was sent and the approval stands
-            raise
-        self._presses = []   # what the page submits after this one is no press's
+            if exc.code != 'owner_steer_first':
+                raise
+            # #2200: the owner typed something meanwhile.  Nothing was sent and the approval stands for a later step.
+            self._self_set_submit = pending
+            return None
         self._settle()
         return self._with_dialogs(observe_step(self._page_state(), answer, True), answer)
 
@@ -1312,18 +1310,6 @@ class BrowserSession:
         answer = release(record, timeout)
         self._submit_observation = {'posted': bool(step_posted(answer).get('posted')), 'approved': True}
         return answer
-
-    def _press_of(self, record):
-        """#2200: the digest of the press that set off this held submit, also when it showed only on a later look.
-
-        Only the last click or type on the page counts, and only when no earlier one could have set it off too, or it
-        was made in the very form submitted.  Otherwise None: no press then means the submit, and it stays held.
-        """
-        if not self._last_input or not self._presses:
-            return None
-        *earlier, (digest, form) = self._presses
-        own = form is not None and form_identity(form) == form_identity(record)
-        return digest if own or not any(row[0] for row in earlier) else None
 
     def _submit_binding(self, record):
         """What the approval of a cancelled payment-form submit is bound to (#700).
@@ -1381,8 +1367,7 @@ class BrowserSession:
                             **({'effect':'irreversible','request':False} if resuming else {}))
             except ToolError as exc:
                 if exc.code == 'approval_required' and not resuming:
-                    self._self_set_submit = (dict(record), description, time.time() + 600, caps_only,
-                                             *filter(None, [self._press_of(record)]))
+                    self._self_set_submit = (dict(record), description, time.time() + 600, caps_only)
                 raise
             if ticket is None and resuming and caps_only:
                 # #1849 review: the cap that held it no longer holds; the owner's issued approval of exactly this
@@ -1849,7 +1834,6 @@ class BrowserSession:
         An approved step lets a submit of its target's payment form through;
         any other one is cancelled and handled by ``_cancelled_submit`` (#700).
         """
-        self._presses = [*(self._presses if self._last_input else ()), ((write_ticket or {}).get('digest'), form)]
         self._last_input = description
         # #233: the driver first (as for a navigation); the step's input goes to the page from the mark on.
         self._driver()
@@ -1874,15 +1858,6 @@ class BrowserSession:
         self._in_step, self._step_held = True, None
         try:
             return self._run_step(action, args)
-        except ToolError as exc:
-            # #2200: the press whose submit is held never runs twice; made again, it means that submit.
-            pending = getattr(self, '_self_set_submit', None)
-            if not pending or getattr(exc, 'replayed', None) not in pending[4:]:
-                raise
-            resumed = self._resume_self_set_submit(pressed=True)
-            if resumed is None:
-                raise
-            return resumed
         finally:
             self._in_step, self._step_held = False, None
 

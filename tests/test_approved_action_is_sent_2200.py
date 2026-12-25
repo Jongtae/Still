@@ -246,154 +246,37 @@ def test_an_approved_action_is_sent_exactly_once(worker, action, how, said):
     assert worker.sent == 1, 'never twice'
 
 
+@pytest.mark.parametrize('said', ['nothing', 'unrelated'])
 @pytest.mark.parametrize('how', WAYS)
 @pytest.mark.parametrize('action', FORMS)
-@pytest.mark.parametrize('here', [False, True])
-def test_a_worker_that_follows_the_stop_and_closes_the_page_sends_nothing(worker, here, action, how):
-    """Another press on the page is not the press the owner approved, wherever the stop was typed (#2203)."""
-    worker.start(action).once()
-    worker.approves(how)
-    if here:
-        worker.says_here(STOP)
-        worker.browser.run('browser_read', {})
-        assert worker.handed() and not worker.sent
-    else:
-        worker.says(STOP, 'stop')
-        assert worker.once('Close') == 'words'
-    for _ in range(2):
-        worker.once('Close')
-    worker.browser.run('browser_find', {'text': 'Memo'})
-    assert 'Close' in worker.page.pressed and not worker.sent
-
-
-def test_a_late_submit_is_not_sent_by_a_press_that_may_not_have_caused_it(worker):
-    """Save, then Close, and only then a submit: Close did not submit that form as far as anyone can tell, so making
-    Close again never sends it, and neither does Save, which another press followed."""
-    for during in (False, True):   # the submit shows on a look after Close, or while Close itself runs
-        worker.start('late submit')
-        click = worker.page.click
-
-        def press(index, timeout, during=during, click=click, **kwargs):
-            answer = click(index, timeout, **kwargs)
-            if worker.page.pressed[-1] == 'Save':
-                worker.page.looks = 0
-            elif during and worker.page.pressed.count('Close') == 1:
-                refusal = ToolError(bs.APPROVAL_TEXT, 'approval_required', requires='browser-step-approval')
-                refusal.cancelled_form = dict(RECORD)
-                raise refusal
-            elif worker.page.pressed.count('Close') == 1:
-                worker.page.looks = 2
-            return answer
-        with mock.patch.object(worker.page, 'click', press):
-            assert worker.once('Save') == 'sent' and not worker.sent, 'answered; its submit has not shown yet'
-            assert worker.once('Close') == 'approval_required'
-            worker.approves('button')
-            worker.says(STOP, 'stop')
-            assert worker.once('Close') == 'words'
-            for target in ('Close', 'Save', 'Close'):
-                assert worker.once(target) == 'effect_replayed'
-            assert not worker.sent
-            assert worker.service._browser_request(worker.job['id'])['state'] == 'issued', 'the approval is not spent'
-
-
-@pytest.mark.parametrize('action', FORMS)
-def test_a_press_in_the_submitted_form_means_it_whatever_was_pressed_before(worker, action):
+def test_an_approved_submit_is_sent_once_whatever_was_pressed_before_it(worker, action, how, said):
     worker.start(action)
     assert worker.once('Close') == 'sent' and worker.once() == 'approval_required'
-    worker.approves('button')
-    worker.says(STOP, 'stop')
-    worker.browser.run('browser_read', {})
-    assert worker.handed() and worker.once('Close') == 'effect_replayed' and not worker.sent
-    assert worker.once() == 'sent' and worker.sent == 1
-
-
-def test_an_unchanging_step_after_the_press_is_not_taken_for_it(worker):
-    """Typing that submits nothing is the last thing done before the submit shows: neither it nor Save is counted."""
-    worker.start('late submit')
-    worker.browser.run('browser_click', {'target': 'Save', 'effect': 'mutate', 'approval_note': NOTE})
-    worker.page.looks = 0
-    worker.browser.run('browser_type', {'target': 'Memo', 'text': 'hello', 'effect': 'read'})
-    worker.page.looks = 1
-    with pytest.raises(ToolError):
-        worker.browser.run('browser_read', {})
-    assert worker.browser._self_set_submit[4:] == ()
-
-
-def test_a_submit_the_page_makes_after_the_approved_one_is_no_press_s(worker):
-    worker.start('late submit').once()
-    worker.approves('button')
-    worker.browser.run('browser_read', {})   # sent on the look
+    if said == 'unrelated':
+        worker.says(OTHER, 'other')
+    worker.approves(how)
+    assert worker.go_on() == 1, worker.log
+    worker.once()
     assert worker.sent == 1
-    worker.page.looks = 1
-    with mock.patch.dict(RECORD, {'state': 'the page changed it'}), pytest.raises(ToolError):
-        worker.browser.run('browser_read', {})
-    assert worker.browser._self_set_submit[4:] == () and worker.sent == 1
-
-
-def test_a_submit_by_the_page_a_press_opened_is_no_press_s_and_goes_out_when_that_page_is_opened_again(worker):
-    """That page has nothing to press again.  Its submit stays held, its approval unspent, until it submits once more."""
-    following = '<title>Going on</title><form action="/save" method="post"><input name="memo" aria-label="Memo"></form>'
-    with mock.patch.dict(PAGES, {'/next': following}), mock.patch.dict(RECORD, {'page': ORIGIN + '/next'}):
-        worker.start('late submit')
-        goto = worker.page.goto
-
-        def opens(url, timeout):
-            goto(url, timeout)
-            worker.page.looks = 1
-
-        def press(index, timeout, **_kwargs):
-            opens(ORIGIN + '/next', timeout)
-            return {'navigated': True}
-        with mock.patch.object(worker.page, 'click', press), mock.patch.object(worker.page, 'goto', opens):
-            assert worker.once() == 'approval_required' and worker.browser._self_set_submit[4:] == ()
-            worker.approves('button')
-            worker.says(STOP, 'stop')
-            worker.browser.run('browser_read', {})
-            assert worker.handed() and worker.once() == 'target_not_found' and not worker.sent
-            assert worker.service._browser_request(worker.job['id'])['state'] == 'issued'
-            worker.browser.run('browser_open', {'url': ORIGIN + '/next', 'effect': 'navigate'})
-            assert worker.sent == 1
-
-
-def test_typing_that_submits_later_is_made_again_to_send_it(worker):
-    worker.start('late submit')
-    typing = {'target': 'Memo', 'text': 'hello', 'submit': True, 'effect': 'mutate', 'approval_note': NOTE}
-
-    def typed(index, text, timeout, **_kwargs):
-        worker.page.pressed.append('Memo')
-        worker.page.looks = 2
-        return {'navigated': False}
-    with mock.patch.object(worker.page, 'type', typed), \
-            mock.patch.object(worker.service.decision_judge, 'connector_effect', side_effect=lambda what, *a, **k: (
-                'reversible' if str(what).startswith('browser_type') else 'irreversible')):
-        worker.browser.run('browser_type', typing)
-        with pytest.raises(ToolError):
-            worker.browser.run('browser_read', {})
-        worker.approves('button')
-        worker.says(STOP, 'stop')
-        assert claim_newer_owner_words(worker.store, worker.job['id'])
-        worker.browser.run('browser_read', {})
-        assert not worker.sent
-        worker.browser.run('browser_type', typing)
-    assert worker.sent == 1 and worker.page.pressed == ['Memo']
-
-
-def test_a_submit_that_shows_after_the_page_was_opened_again_belongs_to_no_press(worker):
-    worker.start('late submit')
-    worker.browser.run('browser_click', {'target': 'Save', 'effect': 'mutate', 'approval_note': NOTE})
-    worker.page.looks = 0
-    worker.browser.run('browser_open', {'url': ORIGIN + '/form', 'effect': 'navigate'})
-    worker.page.looks = 1
-    with pytest.raises(ToolError):
-        worker.browser.run('browser_read', {})
-    worker.approves('button')
-    worker.says(STOP, 'stop')
-    assert claim_newer_owner_words(worker.store, worker.job['id'])
-    assert worker.once() == 'effect_replayed' and not worker.sent
 
 
 @pytest.mark.parametrize('action', FORMS)
-def test_a_resumed_run_takes_the_same_page_and_its_press_still_means_the_held_submit(worker, action):
+@pytest.mark.parametrize('here', [False, True])
+def test_an_approved_submit_waits_until_the_stop_was_handed_over_and_a_read_never_does(worker, here, action):
+    """Each look at the page succeeds.  Once the worker has the words, the next step of any kind sends it (#2203)."""
+    worker.start(action).once()
+    worker.approves('button')
+    worker.says_here(STOP) if here else worker.says(STOP, 'stop')
+    for _ in range(2):
+        assert worker.browser.run('browser_read', {})['state'] == 'page' and not worker.sent
+    assert worker.service._browser_request(worker.job['id'])['state'] == 'issued'
+    assert worker.handed()
+    worker.browser.run('browser_read', {})
+    assert worker.sent == 1
+
+
+@pytest.mark.parametrize('action', FORMS)
+def test_a_resumed_run_takes_the_same_page_and_its_submit(worker, action):
     worker.start(action).once()
     browser = worker.browser
     browser.close()
@@ -469,19 +352,18 @@ def test_a_declined_submit_held_for_a_cap_is_not_sent_once_the_cap_is_lifted(cas
     assert refused.value.code == 'effect_replayed' and caps.releases(driver) == []
 
 
-def test_a_held_submit_waits_for_words_typed_between_the_press_and_the_send(worker):
+def test_words_typed_while_a_look_sends_the_submit_keep_it_unsent_and_the_look_goes_on(worker):
     worker.start('submit').once()
     worker.approves('button')
-    worker.says(OTHER, 'other')
-    assert worker.once() == 'words'
     real = worker.service._exact_effect_step_ready
 
     def typed_late(*args, **kwargs):
         worker.says(STOP, 'stop')
         return real(*args, **kwargs)
     with mock.patch.object(worker.service, '_exact_effect_step_ready', typed_late):
-        assert worker.once() == 'owner_steer_first' and not worker.sent
-    assert worker.go_on() == 1
+        assert worker.browser.run('browser_read', {})['state'] == 'page' and not worker.sent
+    assert worker.service._browser_request(worker.job['id'])['state'] == 'issued'
+    assert worker.go_on() == 1 and worker.log[0] == 'words'
 
 
 class ConnectorPayment(Mode, EffectBoundary):

@@ -5350,13 +5350,11 @@ class AgentService:
             def self_set_write(self,binding,connection,operation,target,names=(),**kwargs):
                 return service.self_set_write(job,binding,connection,operation,target,names,**kwargs)
             def self_set_write_check(self,ticket):return service.self_set_write_check(job,ticket)
-            def self_set_submit_ready(self,binding,pressed=False):
+            def self_set_submit_ready(self,binding):
                 from .self_set_writes import pending_submit
-                # #2200, #2203: any step lets an approved submit through by itself; once the owner said anything else, in
-                # any chat and read or not, only the worker making the same press again does.
-                return pending_submit(service,job,binding,issued=True) and (
-                    pressed or not (service.store.work_steer_texts(job['id'])
-                                    or service.store.newer_owner_messages(job['id'],since_start=True,relayed=False)))
+                # #2200: not while the owner's words wait for the run's worker; the step goes on without it.
+                return pending_submit(service,job,binding,issued=True) and not (
+                    service.store.unanswered_steers(job['id'],0) or service.store.newer_owner_messages(job['id']))
             def self_set_browser_hold(self,session):return service._hold_self_set_browser(job,session)
             def self_set_browser_take(self):return service._take_self_set_browser(job)
             def self_set_write_release(self,ticket):return service.self_set_write_release(job,ticket)

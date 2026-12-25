@@ -440,9 +440,7 @@ def authorize(service, job, binding, connection, operation, target, names=(), *,
         label += '\n\n' + authority.refusal_text(cap_code)
     with service.store.db() as db:
         if _effect_replayed(db, job['id'], digest):
-            error = not_run(ToolError(msg('write_allowances.replayed'), 'effect_replayed'))
-            error.replayed = digest
-            raise error
+            raise not_run(ToolError(msg('write_allowances.replayed'), 'effect_replayed'))
     approval = service._browser_request(job['id']) if not covered and not allowed else None
     if not covered and not allowed and not service._exact_effect_step_ready(job, scoped):
         asks = not service.unattended_work(job) or service.self_set_write_wait(job)

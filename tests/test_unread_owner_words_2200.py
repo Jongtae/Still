@@ -14,7 +14,7 @@ from unittest import mock
 
 import pytest
 
-from personal_agent import browser_session as bs, mcp_bridge, preparations as prep, trust_record
+from personal_agent import mcp_bridge, preparations as prep, trust_record
 from personal_agent.agent_runtime import (NEWER_WORDS_LEAD, STEER_FIRST_CODE, Capabilities, ToolError,
                                           claim_newer_owner_words, newer_words_before_effect)
 from personal_agent.api_requests import ApiError, ApiRequests, save_slot
@@ -28,7 +28,6 @@ from personal_agent.owner_replay import KEY_PREFIX
 from personal_agent.quickstart_store import QuickStore
 import test_connect_effects as effects
 import test_protective_orders_1851 as protective
-from test_browser_session import FakeDriver, ORIGIN
 from test_condition_check_orders_1194 import ARGS_WITH_SET, setup_check, switch
 from test_condition_checks_972 import case  # noqa: F401 - fixture
 from test_later_instructions_2123 import NEW, script
@@ -370,31 +369,6 @@ class WriteGate(_Runs):
         api.call(write)
         self.assertIsNone(self.service._browser_request(self.job['id']), 'spent')
         self.assertEqual(len(self.sent), 1)
-
-    def test_a_read_lets_an_approved_submit_through_only_while_the_owner_said_nothing_else(self):
-        record = {'page': ORIGIN + '/form', 'action': ORIGIN + '/submit', 'method': 'POST', 'dom': 0,
-                  'state': 'exact-state', 'payment': False, 'fieldNames': ['note']}
-        for said in (False, True):
-            with self.subTest(said=said):
-                self.setUp()
-                driver = FakeDriver()
-                driver.release_submit = mock.Mock(return_value={})
-                browser = bs.BrowserSession(lambda: driver, work_id=self.job['id'],
-                                            approvals=self.service.browser_approvals_for(self.job))
-                browser.open({'url': ORIGIN + '/one-press', 'effect': 'navigate'})
-                with self.assertRaises(ToolError):
-                    browser._cancelled_submit(record, 'submit')
-                self.approve()
-                if said:
-                    typed(self.store, **ELSEWHERE)
-                    browser.read({})
-                    self.assertIn(STOP, claim_newer_owner_words(self.store, self.job['id']))
-                    time.sleep(self.store.NEWER_WORDS_TURN_SECONDS + 0.05)
-                browser.read({})
-                self.assertEqual(driver.release_submit.call_count, 0 if said else 1)
-                if said:  # the worker read the words and sends it itself
-                    browser._cancelled_submit(record, 'submit')
-                    driver.release_submit.assert_called_once()
 
 
 def test_a_confirmed_protective_order_waits_nowhere_and_nothing_else_that_names_one_passes(case):
