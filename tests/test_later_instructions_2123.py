@@ -215,7 +215,10 @@ class MemoryProposalTests(TelegramHarness):
         self.proposed()
         forgotten = self.said(NEW)
         self.store.enqueue(NEW, 'preparation:p1:1', owner_typed=False)
-        self.service.store.work_request_forgotten = lambda work_id: work_id == forgotten
+        with self.store.db() as db:
+            message = db.execute("INSERT INTO messages(role,content,channel,created,job_id) VALUES ('user',?,'web',1,?)",
+                                 (NEW, forgotten)).lastrowid
+            db.execute("INSERT INTO forgotten_messages(message_id,receipt_id,created) VALUES (?,'r',1)", (message,))
         self.service.deliver_notification()
         self.assertEqual((len(self.asks()), self.seen), (1, []))
 
@@ -371,8 +374,8 @@ def test_a_message_the_work_already_read_is_not_later(tmp_path):
         db.execute('INSERT INTO work_steers(source_job_id,job_id,content,created,delivered_at) VALUES (?,?,?,?,?)', (steer, work, NEW, 100.0, 100.0))
     later = service.later_instructions
     job = store.job(work)
-    assert [row['id'] for row in later.messages(job, 200.0)] == []
-    assert [row['id'] for row in later.messages(job, 50.0)] == [steer]
+    assert [row['id'] for row in later.messages(job, {'at': 200.0})] == []
+    assert [row['id'] for row in later.messages(job, {'at': 50.0})] == [steer]
     with later.answering(steer):
-        assert later.messages(job, 50.0) == []
-    assert [row['id'] for row in later.messages(job, 50.0)] == [steer]
+        assert later.messages(job, {'at': 50.0}) == []
+    assert [row['id'] for row in later.messages(job, {'at': 50.0})] == [steer]

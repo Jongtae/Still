@@ -1519,7 +1519,7 @@ class ApiRequests:
 
     def _approve(self, slot, method, url, body, effect, named, path, binding, note='', compensates=None,
                  check_request=None, protective=None):
-        """Consume the owner's approval of exactly this call, or request it and refuse."""
+        """Find the owner's approval of exactly this call, or request it and refuse; the reservation spends it."""
         from .browser_session import binding_digest, action_input_safe
         if not action_input_safe(self.store, {'connection': slot['name'], 'url': url, 'body': body or ''}):
             raise ApiError('실행 내용을 비밀값 없이 온전히 확인할 수 없어 승인을 요청하지 않았습니다.',
@@ -1548,7 +1548,7 @@ class ApiRequests:
             from .messages import msg
             raise ApiError(msg('lines.refused_protective_payment'), 'payment_autonomy_changed', ran=False)
         self._payment_ticket = (binding, label, ticket, scope) if ticket else None
-        exact = not ticket and approvals is not None and approvals.consume(binding)
+        exact = not ticket and self._exact_step_ready(binding, 'payment')
         if ticket or exact:
             return binding_digest(binding)[:32], bool(exact)
         unattended = getattr(approvals, 'unattended', None)
@@ -1736,12 +1736,13 @@ class ApiRequests:
 
     def _guard_and_reserve(self, slot, identity, replay_keys, *, method=None, effect=None, destination=None,
                            request_ref=None, approved_next=False, check_request=None, binding=None, amount=None,
-                           compensation=None, protective_request=None):
+                           compensation=None, protective_request=None, spend=None):
         """Recheck current authority and atomically reserve an exact dispatch.
 
         The preflight (no method) also refuses replay before requesting payment
         approval. Reservation is after credentials/currentness and immediately
         before transport. A crash after reservation is conservatively unknown.
+        ``spend`` is the binding of the owner's exact approval: spent in this transaction, so a refusal spends nothing.
         """
         from .agent_runtime import (EFFECT_REHEARSAL, EFFECT_ROUTE_TEXT, TARGET_API, current_effect_call_ref,
                                     effect_mutation_refusal, effect_target, external_effect_events, line_rehearsal, not_run)
@@ -1811,6 +1812,13 @@ class ApiRequests:
                                                               dispatch=not protective, db=db, **scope)
                 except ValueError as exc:
                     raise ApiError(str(exc), 'payment_autonomy_changed', ran=False) from None
+            elif spend is not None:
+                try:
+                    spent = self.approvals.consume(spend, db)
+                except ValueError as exc:
+                    raise ApiError(str(exc), exc.code, ran=False) from None
+                if not spent:
+                    raise ApiError(APPROVAL_TEXT, 'approval_required', ran=False)
             # #1793: every claim records the authority it was sent under (design §1): the payment gate's root,
             # a per-action approval, the owner's own typed Work, or the run's own standing root.
             from .browser_session import keyed_step_binding
@@ -2576,8 +2584,6 @@ class ApiRequests:
                     self._offer_unknown_loss(cap_binding, slot, method, url, body)
                 raise
             if exact_cap:
-                if not self.approvals.consume(cap_binding):
-                    raise ApiError(APPROVAL_TEXT, 'approval_required', ran=False)
                 binding = cap_binding
         from .code_run import approval_note_text
         note = approval_note_text(args.get('approval_note'))
@@ -2657,7 +2663,8 @@ class ApiRequests:
                                                destination=named, request_ref=idempotency, approved_next=(
                                                    exact_cap or exact_payment or bool(write_ticket and write_ticket.get('authorized_by') == 'owner-step')),
                                                binding=binding, amount=amount, compensation=compensation,
-                                               protective_request=protective_request)
+                                               protective_request=protective_request,
+                                               spend=binding if exact_cap or exact_payment else None)
                     self._local.dispatch_event = claim
                 except Exception as exc:
                     if write_ticket:self.approvals.self_set_write_release(write_ticket)

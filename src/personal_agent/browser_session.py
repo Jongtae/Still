@@ -1280,7 +1280,14 @@ class BrowserSession:
         self._self_set_submit = None
         # #1849 review: resumed for the reason it was held (a self-set run, or a loss cap only), not for whatever holds now.
         caps_only = pending[3]
-        answer = self._cancelled_submit(pending[0], pending[1], resuming=True, caps_only=caps_only)
+        try:
+            answer = self._cancelled_submit(pending[0], pending[1], resuming=True, caps_only=caps_only)
+        except ToolError as exc:
+            if exc.code != 'owner_steer_first':
+                raise
+            # #2200: the owner typed something meanwhile.  Nothing was sent and the approval stands for a later step.
+            self._self_set_submit = pending
+            return None
         self._settle()
         return self._with_dialogs(observe_step(self._page_state(), answer, True), answer)
 

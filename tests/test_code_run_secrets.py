@@ -578,7 +578,10 @@ class FakeApprovals:
     def __init__(self):
         self.granted, self.requested = [], []
 
-    def consume(self, binding):
+    def exact_step_ready(self, binding):
+        return binding in self.granted
+
+    def consume(self, binding, db=None):
         if binding in self.granted:
             self.granted.remove(binding)
             return True

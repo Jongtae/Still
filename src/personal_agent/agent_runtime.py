@@ -2001,8 +2001,8 @@ def claim_owner_steers(store, job_id, record=None, *, ledger=None):
  return steer_note(texts)
 
 
-#: #2117: the owner's newer words, as a scheduled run outside their conversation reads them.
-NEWER_WORDS_LEAD=('The owner typed this in their own conversation, after this scheduled run was set going or while its '
+#: #2117, #2200: the owner's newer words, as a run outside the conversation they were typed in reads them.
+NEWER_WORDS_LEAD=('The owner typed this in their own conversation, after this run was set going or while its '
                   'changes are still being made. Where it conflicts with this run\'s instructions, it comes first. '
                   'Another Work answers the owner and makes the lasting changes: do not reply to it or carry it out here. '
                   'Decide only whether it stops or changes what this run does next. If it does not concern this run, go on. '
@@ -2011,7 +2011,7 @@ NEWER_WORDS_UNREADABLE='(a message Still could not show here; end this run witho
 
 
 def claim_newer_owner_words(store, job_id, *, ledger=None, redact=None, planned_at=None):
- """What the owner typed that this scheduled run's worker has not read yet, as one message, or None (#2117).
+ """What the owner typed that this run's worker has not read yet, as one message, or None (#2117, #2200).
 
  Unlike a steer it is not this run's to answer: the message also runs as its own Work.
  """
@@ -2030,8 +2030,13 @@ def newer_words_before_effect(store, job_id, action, args, *, ledger=None, redac
  """``claim_newer_owner_words`` before a call that may change state, else None (as ``steer_before_effect``).
 
  ``planned_at``: when the call reached Still; one sent before the words were handed over gets them too.
+ An order the owner confirmed to limit a loss does not wait, here or at its dispatch.
  """
- if effect_free_call(action,declared_effect(action,args if isinstance(args,dict) else {}),'running'):return None
+ args=args if isinstance(args,dict) else {}
+ if effect_free_call(action,declared_effect(action,args),'running'):return None
+ if action=='api_request' and 'protective_order' in args:
+  from .protective_orders import confirmed_call
+  if confirmed_call(store,args):return None
  return claim_newer_owner_words(store,job_id,ledger=ledger,redact=redact,planned_at=planned_at)
 
 

@@ -60,7 +60,10 @@ class Approvals:
     def __init__(self):
         self.issued, self.requested = set(), []
 
-    def consume(self, binding):
+    def exact_step_ready(self, binding):
+        return binding_digest(binding) in self.issued
+
+    def consume(self, binding, db=None):
         digest = binding_digest(binding)
         if digest in self.issued:
             self.issued.discard(digest)

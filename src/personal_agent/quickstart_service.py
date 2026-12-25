@@ -5341,7 +5341,7 @@ class AgentService:
                     digest = service._browser_step_keys(binding)['digest']
                     if current and current.get('digest') != digest:
                         return False
-                    if not current:
+                    if not current or current.get('state') == 'issued' and not service._exact_effect_step_ready(job, binding):
                         service._request_browser_step(job, binding, description)
                     row = service._browser_request(job['id']) or {}
                     return row.get('digest') == digest and row.get('state') == 'requested'
@@ -5352,12 +5352,14 @@ class AgentService:
             def self_set_write_check(self,ticket):return service.self_set_write_check(job,ticket)
             def self_set_submit_ready(self,binding):
                 from .self_set_writes import pending_submit
-                return pending_submit(service,job,binding,issued=True)
+                # #2200: not while the owner's words wait for the run's worker; the step goes on without it.
+                return pending_submit(service,job,binding,issued=True) and not (
+                    service.store.unanswered_steers(job['id'],0) or service.store.newer_owner_messages(job['id']))
             def self_set_browser_hold(self,session):return service._hold_self_set_browser(job,session)
             def self_set_browser_take(self):return service._take_self_set_browser(job)
             def self_set_write_release(self,ticket):return service.self_set_write_release(job,ticket)
             def self_set_write_finished(self,ticket,**kwargs):return service.self_set_write_finished(job,ticket,**kwargs)
-            def consume(self,binding):return service._consume_browser_step(job,binding)
+            def consume(self,binding,db=None):return service._consume_browser_step(job,binding,db)
             def payment_autonomy(self,binding,description,*,capability=None,amount=None,also=(),**kwargs):
                 authority=service.payment_authority
                 also=tuple(other for other in dict.fromkeys(also) if other!=capability)
@@ -5369,12 +5371,8 @@ class AgentService:
                         if code:raise authority.refusal_error(code, 'unattended_run')
                     if code:return None
                 if kwargs.get('dispatch') and not kwargs.get('protective_observation'):
-                    # #2117: a call begun before the owner's newer words sends no payment until its worker read
-                    # them.  Earlier words were there when the run began, so its worker read them before its first
-                    # change.  A protective order only limits a loss, so it never waits.
-                    if service.store.newer_owner_messages(job['id'],db=kwargs.get('db'),since_start=True):
-                        from .agent_runtime import STEER_FIRST_CODE
-                        raise not_run(ToolError(msg('payment_autonomy.newer_words'),STEER_FIRST_CODE))
+                    # A protective order only limits a loss, so it never waits.
+                    service.require_owner_words_read(job,kwargs.get('db'))
                 authorization=service._authorize_payment_autonomy(job,binding,description,capability=capability,
                                                                   amount=amount,also=also,**kwargs)
                 if binding is not None and not authorization and not kwargs.get('dispatch') and not kwargs.get('cap_exception'):
@@ -5403,7 +5401,8 @@ class AgentService:
                 return service.browser_signin._request_browser_step(job,binding,description,loss_unknown=True)
             def unknown_loss_replay(self):
                 row = service._browser_request(job['id']) or {}
-                return row.get('loss_unknown') and row.get('state') == 'issued'
+                return (row.get('loss_unknown') and row.get('state') == 'issued'
+                        and service.store.browser_step_approval_stands(row.get('token')))
             def unknown_loss_ready(self,binding):
                 row = service._browser_request(job['id']) or {}
                 return row.get('loss_unknown') and service._exact_effect_step_ready(job,binding)
@@ -5438,16 +5437,24 @@ class AgentService:
             def provider_hosts(self):return service.browser_provider_hosts()
         return Approvals()
 
+    def require_owner_words_read(self, job, db=None):
+        """Spend no approval and send no payment of ``job`` while the owner typed something since it was set going that
+        its worker has not read (#2117, #2200): asked where an approval is spent and where each route hands over a payment
+        under autonomy, for a call begun before the words.  Earlier words were there when a run began, so its worker
+        read them before its first change."""
+        if self.store.newer_owner_messages(job['id'],db=db,since_start=True):
+            from .agent_runtime import STEER_FIRST_CODE
+            raise not_run(ToolError(msg('payment_autonomy.newer_words'),STEER_FIRST_CODE))
+
     def _exact_effect_step_ready(self, job, binding):
         """A preflight hint only. Dispatch still needs the one-use approval."""
-        row = self._browser_request(job['id']) or {}
-        return row.get('state') == 'issued' and row.get('digest') == self._browser_step_keys(binding)['digest']
+        return self.browser_signin._step_approval(job, binding) is not None
 
     def _browser_step_keys(self, binding):
         return self.browser_signin._browser_step_keys(binding)
 
-    def _consume_browser_step(self, job, binding):
-        return self.browser_signin._consume_browser_step(job, binding)
+    def _consume_browser_step(self, job, binding, db=None):
+        return self.browser_signin._consume_browser_step(job, binding, db)
 
     def _request_browser_step(self, job, binding, description, *, declared_effect=None):
         return self.browser_signin._request_browser_step(job, binding, description, declared_effect=declared_effect)
@@ -6061,22 +6068,22 @@ class AgentService:
             # #2137: what the owner typed into this running Work reaches its worker before a change, as on the
             # direct route and the bridge (#1801).  Like theirs, the call was not run and owes nothing: the
             # worker decides again with the owner's words, so no refused change is recorded.
-            if self.store.unanswered_steers(job['id'],0):
-                def handed(tool,status,detail):
-                    with self.store.db() as db:
-                        self.store.require_read_checkpoint_writer(db)
-                        db.execute('INSERT INTO tool_events(job_id,tool,status,detail,created) VALUES (?,?,?,?,?)',
-                                   (job['id'],tool,status,detail,time.time()))
-                steer=claim_owner_steers(self.store,job['id'],handed)
-                if steer:
-                    handed(STEER_EVENT,'call_not_run',json.dumps({'scope':'connector_permission'}))
-                    # Stored secrets never go back to the worker's model; unreadable words are not shown (#2117).
-                    try:steer=str(self._redact_known_secrets(steer))
-                    except Exception:steer=NEWER_WORDS_UNREADABLE
-                    return {'behavior':'deny','message':f'{STEER_FIRST_TEXT}\n{steer}'}
-            # #2117: a scheduled run reads what the owner typed since before it changes anything.
-            newer=claim_newer_owner_words(self.store,job['id'],redact=self._redact_known_secrets,planned_at=asked_at)
-            if newer:return refused(f'{STEER_FIRST_TEXT}\n{newer}')
+            # #2117, #2200: so does what they typed in another conversation.
+            def handed(tool,status,detail):
+                with self.store.db() as db:
+                    self.store.require_read_checkpoint_writer(db)
+                    db.execute('INSERT INTO tool_events(job_id,tool,status,detail,created) VALUES (?,?,?,?,?)',
+                               (job['id'],tool,status,detail,time.time()))
+            words=claim_owner_steers(self.store,job['id'],handed) if self.store.unanswered_steers(job['id'],0) else None
+            if words:
+                # Stored secrets never go back to the worker's model; unreadable words are not shown (#2117).
+                try:words=str(self._redact_known_secrets(words))
+                except Exception:words=NEWER_WORDS_UNREADABLE
+            else:
+                words=claim_newer_owner_words(self.store,job['id'],redact=self._redact_known_secrets,planned_at=asked_at)
+            if words:
+                handed(STEER_EVENT,'call_not_run',json.dumps({'scope':'connector_permission'}))
+                return {'behavior':'deny','message':f'{STEER_FIRST_TEXT}\n{words}'}
             from .code_run import APPROVAL_EXACT_LABEL, APPROVAL_NOTE_REQUIRED, CONNECTOR_APPROVAL_NOTE_SUFFIX
             note=self._connector_approval_note(job['id'],input_digest)
             note_required=f'approval_note_required: {APPROVAL_NOTE_REQUIRED}{CONNECTOR_APPROVAL_NOTE_SUFFIX}'
@@ -6097,8 +6104,7 @@ class AgentService:
                 from .owner_roots import action_amount
                 payment_scope['amount'] = action_amount(values)
                 autonomy=self._authorize_payment_autonomy(job,binding,label,**payment_scope)
-                pending=self._browser_request(job['id']) or {}
-                allow=bool(autonomy) or pending.get('state')=='issued' and pending.get('digest')==self._browser_step_keys(binding)['digest']
+                allow=bool(autonomy) or self._exact_effect_step_ready(job,binding)
                 if not allow:
                     if self.unattended_work(job):
                         return refused(self.scheduled_payment_refusal(job,binding,**payment_scope) or UNATTENDED_APPROVAL_TEXT)
@@ -6127,9 +6133,6 @@ class AgentService:
             if event_id is None:
                 self.self_set_write_release(job,write_ticket)
                 return refused('현재 권한이나 기존 실행 기록이 달라져 실행하지 않았습니다. 권한과 기존 결과를 확인하고 남은 일만 진행하세요.')
-            if effect=='payment' and not autonomy and not self._consume_browser_step(job,binding):
-                allow=False
-                detail['evidence'].update(decision='deny',effect='none',refused=effect)
             with self.store.db() as db:
                 db.execute('BEGIN IMMEDIATE')
                 self.store.require_read_checkpoint_writer(db)
@@ -6137,18 +6140,25 @@ class AgentService:
                 if allow and not (effect=='payment' and not autonomy or exact_write):
                     # #1849 (D11): a loss cap on the connection's account, judged in the dispatch's own transaction
                     # (a ledger read since the write gate may have reached it).  The owner's exact per-action approval,
-                    # consumed above, passes; the owner's own typed Work is not held (``account_caps_refusal``).
+                    # spent below, passes; the owner's own typed Work is not held (``account_caps_refusal``).
                     cap=self.payment_authority.account_caps_refusal(job,payment_scope['capability'],db)
                     if cap:
                         allow=False
                         detail['evidence']['cap']=cap
+                unread=None
+                if allow and effect=='payment':
+                    try:
+                        if autonomy:self.require_owner_words_read(job,db)
+                        else:allow=self._consume_browser_step(job,binding,db)
+                    except ToolError as exc:allow,unread=False,str(exc)
                 if allow and autonomy:
                     try:allow=bool(self._authorize_payment_autonomy(job,binding,label,ticket=autonomy,dispatch=True,db=db,**payment_scope))
                     except ToolError:allow=False
-                if not allow:detail['evidence'].update(decision='deny',effect='none',refused=effect)
+                if not allow:detail['evidence'].update(decision='deny',effect='none',**({} if unread else {'refused':effect}))
                 db.execute('UPDATE tool_events SET status=?,detail=? WHERE id=?',
                            ('allowed' if allow else 'denied',json.dumps(detail,ensure_ascii=False),event_id))
             self.payment_authority.flush_cap_trips()  # #1849: a cap reached at the dispatch is latched and told
+            if unread:return {'behavior':'deny','message':unread}
             if detail['evidence'].get('cap'):
                 self.self_set_write_release(job,write_ticket)
                 return {'behavior':'deny','message':self.payment_authority.refusal_text(detail['evidence']['cap'])}
