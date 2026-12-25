@@ -275,6 +275,19 @@ def test_an_approved_submit_waits_until_the_stop_was_handed_over_and_a_read_neve
     assert worker.sent == 1
 
 
+def test_an_approved_submit_waits_for_an_earlier_message_still_being_handled(worker):
+    """The run's own instructions may not carry its change yet, so it is unread too (#2117)."""
+    worker.start('submit').once()
+    worker.approves('button')
+    earlier = worker.store.enqueue(STOP, 'earlier', channel='slack:g', chat_id=1, owner_typed=True, owner_words=True)
+    with worker.store.db() as db:
+        db.execute("UPDATE jobs SET status='running',created=? WHERE id=?", (worker.job['created'] - 1, earlier))
+    worker.browser.run('browser_read', {})
+    assert not worker.sent and worker.handed()
+    worker.browser.run('browser_read', {})
+    assert worker.sent == 1
+
+
 @pytest.mark.parametrize('action', FORMS)
 def test_a_resumed_run_takes_the_same_page_and_its_submit(worker, action):
     worker.start(action).once()
