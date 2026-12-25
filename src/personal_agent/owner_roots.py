@@ -296,7 +296,9 @@ def _limit_state(root, losses, window, key):
     share = key in LOSS_PCTS
     limit = share_amount(root, losses, window) if share else root[key]
     measurements = _cap_measurements(losses, window)
-    known = [item['loss'] for item in measurements if not item['unknown'] and item['loss'] is not None]
+    # #2196: a share is judged by the loss on what is still invested, an amount by all that was lost.
+    lost = [item.get('share_loss', item['loss']) if share else item['loss'] for item in measurements if not item['unknown']]
+    known = [loss for loss in lost if loss is not None]
     unknown = limit is None or not measurements or len(known) < len(measurements)
     # A known subtotal is a lower bound because one source's gain never offsets a loss.
     return (sum(known, Decimal(0)) if known else None), limit, unknown

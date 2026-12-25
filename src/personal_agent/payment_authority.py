@@ -493,6 +493,10 @@ class PaymentAuthority:
         if not lines:return ''
         # The gate decides, the AI does not judge the caps again (#2018): one statement of that, and what moves the figure.
         flows=[msg('lines.ledger_caps_flows')] if unadjusted else []
+        if unadjusted:
+            ledger=self.service.preparations_service.ledger_service
+            flows+=[msg('lines.ledger_open_step',step=ledger.step_text(step,'owner_roots.flow_question'))
+                    for step in ledger.open_steps(db) if any(ref['line']==line_id for ref in step['refs'])][:1]
         return '\n'.join([*dict.fromkeys(lines),msg('lines.ledger_caps_note'),*flows])
 
     def cap_hold(self, db, *, line_id=None):
@@ -741,7 +745,11 @@ class PaymentAuthority:
                     now=service.preparations.clock()
                     if owner_roots.record_trip(db,now,trip['root'],trip['code'],trip['window'],trip['line'],
                                                trip['loss'],trip['limit'],trip.get('limits') or ()):
-                        self._tell_cap_trip(db,trip,now)
+                        # #2196: a refusal measured before the owner's answer can be written after it.
+                        service.preparations_service.ledger_service.release_latches(db,trip['line'])
+                        if db.execute('SELECT 1 FROM owner_root_cap_trips WHERE root_id=? AND cap=? AND win=?',
+                                      (trip['root'],trip['code'],trip['window'])).fetchone():
+                            self._tell_cap_trip(db,trip,now)
                 written(trip)
             except Exception as exc:  # noqa: BLE001 - the refusal stands; the latch and its notice are retried later
                 LOG.warning('delegation cap notice not recorded root=%s kind=%s',trip['root'],type(exc).__name__)
@@ -778,7 +786,7 @@ class PaymentAuthority:
                 configured=self._limit_text(root,window,shares.get(window))
                 limit=msg('owner_roots.loss_reached_limit', settings=configured, limit=amount(limit))
             text=msg('owner_roots.cap_notice_reached',account=account,delegation=delegation,limit=limit,
-                     loss=trip['loss'],which=msg('owner_roots.cap_which_'+trip['code']))
+                     loss=amount(Decimal(trip['loss'])) if trip['loss'] is not None else trip['loss'],which=msg('owner_roots.cap_which_'+trip['code']))
         notice=f"cap:{trip['root']}:{trip['code']}:{trip['window']}"
         db.execute('INSERT INTO messages(role,content,channel,created,job_id) VALUES (?,?,?,?,?)',
                    ('assistant',text,prep.CHANNEL_WEB,now,notice))

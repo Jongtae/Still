@@ -19,6 +19,11 @@ and day and written with ``INSERT OR IGNORE``, so a restart or rerun settles the
 that an action had its intended effect.  The ledger reads through an already-granted connection only, and adds no
 Grant, secret, destination or approval semantics.
 
+**Money the owner moved (#2196).** A map with no realised P&L or flow figure cannot tell a withdrawal from a loss.
+``money_steps`` finds the steps that look like money moved: value and cash changed by one same amount that open P&L
+does not explain.  Only the owner's own answer makes one a flow (``line_ledger_owner_flows``), with the amount the
+ledger observed; ``_measure`` then leaves it out of the loss.
+
 ``losses`` is the read MANDATE (#1832) uses for loss caps; nothing here enforces a cap.
 """
 import json
@@ -34,6 +39,12 @@ NET_EXTERNAL_FLOW = 'net_external_flow'
 FIGURES = (VALUE, CASH, REALISED, OPEN_PNL, EXECUTIONS, NET_EXTERNAL_FLOW)
 #: C6: what a ledger row is evidence of.
 EVIDENCE_CLASS = 'connection-check'
+#: #2196: a step smaller than this share of the value before it is not asked about (interest, a fee).
+MIN_STEP_SHARE = Decimal('0.01')
+#: More digits than this come from a division, not from a destination.
+REPORTED_DIGITS = 20
+#: #2196: what the owner said of a step: they moved the money, or they did not.
+FLOW_OWNER, FLOW_NOT_OWNER = 'owner', 'not_owner'
 #: A bound on the windows one settlement call writes (a long gap leaves the rest to the next call).
 MAX_SETTLE_WINDOWS = 400
 
@@ -46,6 +57,11 @@ CREATE INDEX IF NOT EXISTS line_ledger_reads_line ON line_ledger_reads(line_id, 
 CREATE TABLE IF NOT EXISTS line_ledger_owner_baselines(
   root_id TEXT NOT NULL, window_start REAL NOT NULL, work_id TEXT NOT NULL, value TEXT NOT NULL,
   PRIMARY KEY(root_id, window_start));
+CREATE TABLE IF NOT EXISTS line_ledger_owner_flows(
+  line_id TEXT NOT NULL, source TEXT NOT NULL, before_read INTEGER NOT NULL, after_read INTEGER NOT NULL,
+  amount TEXT NOT NULL, state TEXT NOT NULL, work_id TEXT NOT NULL, created REAL NOT NULL,
+  released TEXT NOT NULL DEFAULT '[]',
+  PRIMARY KEY(line_id, after_read));
 CREATE TABLE IF NOT EXISTS line_ledger_days(
   line_id TEXT NOT NULL, source TEXT NOT NULL, day TEXT NOT NULL,
   window_start REAL NOT NULL, window_end REAL NOT NULL, reads INTEGER NOT NULL,
@@ -132,6 +148,11 @@ def _decimal(text):
         return None
 
 
+def moved_any(rows, flows):
+    """Whether one of ``flows`` falls between the first and the last of ``rows``."""
+    return bool({row['id'] for row in rows[1:]} & {flow['after_read'] for flow in flows})
+
+
 class LineLedger:
     """The ledger rows of one owner store.  No model and no network: reads come in already observed."""
 
@@ -182,6 +203,83 @@ class LineLedger:
             sql, args = sql + ' AND source=?', [*args, source]
         rows = db.execute(sql + ' ORDER BY window_end DESC LIMIT ?', [*args, limit]).fetchall()
         return [{**dict(row), 'unknown': json.loads(row['unknown'])} for row in rows]
+
+    # -- money the owner moved (#2196) ---------------------------------------------------------------------------
+
+    @staticmethod
+    def money_steps(rows):
+        """``(before, after, amount)`` of each pair of neighbouring reads that looks like money moved in or out.
+
+        Value and cash changed by the same amount, once a change in open P&L is taken out of the value.  A loss on
+        something held moves value and not cash; a purchase or sale moves cash and not value.  A map with no cash
+        figure, or with its own flow figures, has none.
+        """
+        found = []
+        rows = [row for row in rows if _decimal(row['figures'].get(VALUE)) is not None]
+        for before, after in zip(rows, rows[1:]):
+            first, last = before['figures'], after['figures']
+            if before['spec_digest'] != after['spec_digest'] or REALISED in last or NET_EXTERNAL_FLOW in last:
+                continue
+            cash = LineLedger._delta(first, last, (CASH,))
+            open_pnl = LineLedger._delta(first, last, (OPEN_PNL,)) if OPEN_PNL in last else Decimal(0)
+            if not cash or open_pnl is None:
+                continue
+            opening, closing = _decimal(first[VALUE]), _decimal(last[VALUE])
+            if closing - opening - open_pnl == cash and abs(cash) >= max(opening, closing) * MIN_STEP_SHARE:
+                found.append((before, after, cash))
+        return found
+
+    @staticmethod
+    def owner_flows(line_id, db, *, state=None):
+        """What the owner said of the line's money steps, oldest first."""
+        if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='line_ledger_owner_flows'").fetchone() is None:
+            return []
+        rows = db.execute('SELECT * FROM line_ledger_owner_flows WHERE line_id=? ORDER BY after_read', (line_id,)).fetchall()
+        return [dict(row) for row in rows if state is None or row['state'] == state]
+
+    @staticmethod
+    def _capital(rows, flows):
+        """``[(basis, moved)]`` at each of ``rows``: what is still invested, and the money the owner moved so far.
+
+        Average cost, as for a holding: a deposit adds itself, a withdrawal takes out its share of the capital and so
+        of the gain or loss.  Neither changes the loss as a share of the capital, and taking out gains never leaves
+        a line without a basis.
+        """
+        amounts = {flow['after_read']: _decimal(flow['amount']) for flow in flows}
+        basis, moved, out = _decimal(rows[0]['figures'][VALUE]), Decimal(0), []
+        for index, row in enumerate(rows):
+            amount = amounts.get(row['id'], Decimal(0)) if index else Decimal(0)
+            if amount > 0:
+                basis += amount
+            elif amount < 0:
+                value = _decimal(row['figures'][VALUE])
+                basis = basis * value / (value - amount)
+            moved += amount
+            out.append((basis, moved))
+        return out
+
+    @classmethod
+    def ever_reached(cls, rows, flows, *, day, fixed, pct):
+        """Whether a limit was reached at any of ``rows``, a window's reads, with the owner's flows left out.
+
+        True as well when this cannot tell: the window holds no owner flow, so none explains the breach, or
+        ``_measure`` would judge some of its reads by reported results or not at all, and not by value as here.
+        """
+        if (not moved_any(rows, flows) or len({row['spec_digest'] for row in rows}) != 1
+                or any(name in row['figures'] for row in rows for name in (REALISED, NET_EXTERNAL_FLOW))):
+            return True
+        rows = [row for row in rows if _decimal(row['figures'].get(VALUE)) is not None]
+        opening = _decimal(rows[0]['figures'][VALUE])
+        for row, (basis, moved) in zip(rows, cls._capital(rows, flows)):
+            value = _decimal(row['figures'][VALUE])
+            loss = opening + moved - value
+            if fixed is not None and loss >= Decimal(str(fixed)):
+                return True
+            if pct is not None:
+                capital, part = (opening, loss) if day else (basis, basis - value)
+                if part > 0 and part >= capital * Decimal(str(pct)) / 100:
+                    return True
+        return False
 
     # -- settlement ----------------------------------------------------------------------------------------------
 
@@ -258,6 +356,7 @@ class LineLedger:
         out = {}
         # #2138: every read is kept, so each window is measured from complete data; only the windows' reads load.
         lower = None if since is None else min(since, window)
+        flows = self.owner_flows(line_id, db, state=FLOW_OWNER)
         for source in sources:
             rows = self.reads(line_id, db, source=source, since=lower)
 
@@ -267,8 +366,8 @@ class LineLedger:
                     # A single owner value cannot be attributed to several ledger sources.
                     if len(sources) != 1:
                         return self._measure([], day=True, start=start)
-                    return self._measure(selected, day=True, start=start, supplied_opening=day_opening)
-                return self._measure(selected, day=day, start=start)
+                    return self._measure(selected, day=True, start=start, supplied_opening=day_opening, flows=flows)
+                return self._measure(selected, day=day, start=start, flows=flows)
 
             out[source] = {'day': measure(window, day=True), 'cumulative': measure(since)}
         return out
@@ -281,7 +380,7 @@ class LineLedger:
         return sum(closing) - sum(opening) if None not in opening and None not in closing else None
 
     @classmethod
-    def _measure(cls, rows, *, day, start, supplied_opening=None):
+    def _measure(cls, rows, *, day, start, supplied_opening=None, flows=()):
         has_reads = bool(rows)
         names = (VALUE, REALISED, OPEN_PNL, NET_EXTERNAL_FLOW)
         rows = [row for row in rows if any(name in row['figures'] for name in names)]
@@ -295,7 +394,7 @@ class LineLedger:
             rows = []
         opening = basis = supplied_opening
         latest = change = None
-        flows_unadjusted = False
+        flows_unadjusted, share_loss = False, None
         if supplied_opening is not None and not has_reads:
             latest, change = supplied_opening, Decimal(0)
         comparable = rows and all(row['spec_digest'] == rows[0]['spec_digest'] for row in rows)
@@ -324,12 +423,18 @@ class LineLedger:
                 opening = basis = (supplied_opening if supplied_opening is not None
                                    else _decimal(rows[0]['figures'][VALUE]))
                 latest = _decimal(rows[-1]['figures'][VALUE])
-                change = latest - opening
+                # #2196: money the owner said they moved is no gain or loss; another flow may still be in the change.
+                capital, moved = cls._capital(rows, flows)[-1]
+                change = latest - opening - moved
+                if not day and moved_any(rows, flows):
+                    basis, share_loss = capital, max(Decimal(0), capital - latest)
                 flows_unadjusted = True
         return {'since': rows[0]['read_at'] if rows and not day else start,
                 ('opening' if day else 'baseline'): opening, 'latest': latest, 'basis': basis,
                 'change': change, 'loss': max(Decimal(0), -change) if change is not None else None,
-                'unknown': change is None, 'flows_unadjusted': flows_unadjusted}
+                'unknown': change is None, 'flows_unadjusted': flows_unadjusted,
+                # The loss on what is still invested, which a share of it is judged by; an amount limit keeps ``loss``.
+                **({'share_loss': share_loss} if share_loss is not None else {})}
 
 
 # -- progress against the terms ------------------------------------------------------------------------------
@@ -372,7 +477,12 @@ def progress(terms, cumulative):
 
 
 def amount(value):
-    """A figure as text: the reported number unchanged, or None."""
+    """A figure as text: the reported number unchanged, or None.
+
+    A share of the capital left after a withdrawal rarely ends; only its text is rounded, never what a limit is judged by.
+    """
+    if isinstance(value, Decimal) and len(value.as_tuple().digits) > REPORTED_DIGITS:
+        value = value.quantize(Decimal('0.01')) if abs(value) >= 1 else Decimal(f'{value:.6g}')
     return None if value is None else format(value, 'f') if isinstance(value, Decimal) else str(value)
 
 

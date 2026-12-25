@@ -55,6 +55,8 @@ KIND_STEP = 'action-approval'
 KIND_BUDGET = 'budget-continue'
 KIND_MEMORY_PROPOSAL = 'memory-proposal'
 KIND_BASELINE = 'opening-value'
+KIND_FLOW = 'money-moved'
+KIND_FLOW_SAVED = 'money-moved-saved'
 #: #2120: how long the plan is still told that an approval asked in this conversation lapsed.
 LAPSED_SHOWN_SECONDS = 86400
 KIND_PREPARATION = 'preparation-proposal'
@@ -68,6 +70,11 @@ LONG_LIVED = frozenset({KIND_MEMORY_PROPOSAL, KIND_PREPARATION})
 #: What an answer does to an item of each kind, told to the judgment in generic words.
 ANSWERS = {
     KIND_BASELINE: 'provide records an explicitly stated positive opening value for this notice',
+    KIND_FLOW: ('approve records that the owner themselves put in or took out exactly this money, so it no longer counts as '
+                'a gain or loss; decline records that they did not. The owner may say it unasked, in a message that says they '
+                'took out, moved out or put in money: that is approve. A plan to move money later or a question is unrelated'),
+    KIND_FLOW_SAVED: ('this was recorded as the owner said and already applies; decline takes it back (they say it was wrong or '
+                      'ask to undo it). Anything else, a thank-you included, is unrelated'),
     KIND_BUDGET: 'approve continues the same Work with its recorded progress and a fresh budget; decline leaves it stopped',
     KIND_SETTINGS: 'approve applies the settings change as shown; decline keeps the current setting',
     KIND_STEP: 'approve lets the waiting action run once, exactly as shown; decline stops it',
@@ -176,6 +183,7 @@ class OwnerActs:
         if act is not None:
             ledger = service.preparations_service.ledger_service
             items.extend({**item, 'kind': KIND_BASELINE} for item in ledger.baseline_items(job, act, target))
+            items.extend(self._flow_items(job, target, items))
         if before is not None:
             # Telegram dates an owner message in whole seconds, so an item shown later within that same
             # second is not treated as unseen; one shown in a later second is.
@@ -183,11 +191,45 @@ class OwnerActs:
                      and (item['kind'] != KIND_BASELINE or float(before) < item['expires_at'])]
         if target is not None:
             items = [item for item in items if item['message_id'] == target]
-        items.sort(key=lambda item: item['shown_at'] or 0, reverse=True)
+        # #2196: a step in a balance was never put to the owner as a question, so it takes only the room others leave.
+        items.sort(key=lambda item: (item['kind'] != KIND_FLOW, item['shown_at'] or 0), reverse=True)
         items = items[:ITEM_LIMIT]
         for index, item in enumerate(items, 1):
             item['id'] = f'item-{index}'
         return items
+
+    def _flow_items(self, job, target, items):
+        """#2196: an unexplained step in a balance, or one the owner just recorded, for a typed message.
+
+        No message of Still's own shows a step, so a reply-to is judged with the text it replies to, and only when
+        that message showed nothing else that waits.
+        """
+        ledger = self.service.preparations_service.ledger_service
+        quoted, saved = None, None
+        if target is not None:
+            if any(item['message_id'] == target for item in items):
+                return []
+            turn = self._reply_turn(job, target)
+            reply = self.service.store.last_reply(turn['job_id']) if turn else None
+            if not reply:
+                return []
+            quoted, saved = reply['content'], turn['job_id']
+        else:
+            with self.service.store.db() as db:
+                row = db.execute('SELECT id FROM jobs WHERE channel=? AND chat_id IS ? AND owner_typed=1 AND id IS NOT ? AND created<? '
+                                 'ORDER BY created DESC LIMIT 1', (job.get('channel'), job.get('chat_id'), job.get('id'),
+                                                                   float(job.get('created') or time.time()))).fetchone()
+            saved = row['id'] if row else None
+        from .telegram_locale import owner_language
+        extra = {'message_id': target, 'quoted': quoted}
+        found = [{**item, **extra, 'kind': KIND_FLOW}
+                 for item in ledger.flow_items(job, owner_language(self.service.store, job.get('id')))]
+        flows = ledger.saved_flows(saved)
+        if flows:
+            reply = self.service.store.last_reply(saved)
+            found.append({**extra, 'kind': KIND_FLOW_SAVED, 'shown_text': reply['content'] if reply else '',
+                          'shown_at': flows[0]['created'], 'expires_at': None, 'ref': {'work_id': saved}})
+        return found
 
     def _reply_turn(self, job, target):
         """The Work whose reply is message ``target`` in this conversation and pairing, or None."""
@@ -398,6 +440,10 @@ class OwnerActs:
                   'answers': ANSWERS[item['kind']]} for item in items]
         how = 'a reaction on' if reaction else 'a reply to'
         described = f'{how} the message that showed {", ".join(item["id"] for item in items)}' if target is not None else ''
+        quoted = next((item['quoted'] for item in items if item.get('quoted')), None)
+        if quoted is not None:
+            # #2196: the message replied to showed no item; its words say whether the act is about one.
+            described = 'a reply to this earlier message, which is not itself an item: ' + _bounded(quoted)
         # #2120: what the words answer.  An approval that lapsed is no longer an item, so an old open one looked
         # like the only thing a yes could mean.  A reply-to or a reaction already names its message.
         exchange = service.preparation_conversation(job, own_channel=True) if target is None and not reaction else ''
@@ -415,6 +461,8 @@ class OwnerActs:
                          answer['answer'], item['kind'] if item else None)
         if item is None:
             return None
+        if item['kind'] == KIND_FLOW and answer['answer'] == 'approve' and not self._same_money(item, answer):
+            return None
         typed_value = item['kind'] == KIND_BASELINE
         allowed = ('provide',) if typed_value else ('approve', 'decline')
         if answer['answer'] not in allowed:
@@ -428,6 +476,24 @@ class OwnerActs:
         if typed_value:
             result['value'] = answer['value']
         return result
+
+    @staticmethod
+    def _same_money(item, answer):
+        """#2196: whether the direction and amount the owner stated, if any, are the step's own.
+
+        An amount that does not read as one plain number agrees with nothing.
+        """
+        from decimal import Decimal, InvalidOperation
+        amount = item['ref']['amount']
+        if answer.get('moved') not in ('unstated', 'out' if amount < 0 else 'in'):
+            return False
+        stated = answer.get('moved_amount')
+        if stated == '':
+            return True
+        try:
+            return Decimal(stated) == abs(amount)
+        except (InvalidOperation, TypeError):
+            return False
 
     # -- settle --------------------------------------------------------------------
     def settle(self, answer, job, *, by='answer'):
@@ -444,6 +510,13 @@ class OwnerActs:
         if kind == KIND_BASELINE:
             ledger = service.preparations_service.ledger_service
             result['text'] = ledger.record_owner_baseline(job, ref, answer['value'])
+        elif kind in (KIND_FLOW, KIND_FLOW_SAVED):
+            from .telegram_locale import owner_language
+            ledger, language = service.preparations_service.ledger_service, owner_language(service.store, job.get('id'))
+            if kind == KIND_FLOW:
+                result['text'] = ledger.record_owner_flow(job, ref, approve, language)
+            elif not approve:
+                result['text'] = ledger.undo_owner_flow(job, ref['work_id'], language)
         elif kind == KIND_SETTINGS:
             notify_job = job if job.get('id') else (service.store.job(ref['work_id']) if ref['work_id'] else None)
             outcome = service.settings_orchestrator.settle_pending(

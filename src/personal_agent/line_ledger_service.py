@@ -31,6 +31,12 @@ from .quickstart_store import HOST_LEDGER_RESULT_CHARS, owner_words_work
 
 LOG = logging.getLogger(__name__)
 
+#: #2196: how long after a step in the balance the owner's words can still say it was money they moved.  A step of a line
+#: whose loss limit holds stays open: there the answer decides whether its orders go.
+FLOW_ASK_SECONDS = 7 * 86400
+#: The newest steps one message is read against.
+FLOW_ITEMS = 3
+
 def draft_slot(row):
     """The connection an API-connection draft changes, or None."""
     if row.get('category') != 'api_connections':
@@ -350,6 +356,187 @@ class LedgerService:
             db.execute('INSERT INTO line_ledger_owner_baselines VALUES (?,?,?,?)',
                        (root['id'], window, job['id'], str(value)))
         return msg('owner_roots.baseline_saved', value=ll.amount(value))
+
+    # -- money the owner moved (#2196) ---------------------------------------------------------------------------
+
+    @staticmethod
+    def _sent_between(db, source, start, end):
+        """Whether Still sent a state change through ``source`` between two reads: that step may be a trade's."""
+        return db.execute("SELECT 1 FROM tool_events WHERE tool='api_dispatch' AND created>=? AND created<=? "
+                          "AND json_extract(detail,'$.evidence.identity')=? "
+                          "AND status NOT IN ('cancelled','rejected') "
+                          "AND COALESCE(json_extract(detail,'$.evidence.resolution'),'')!='not-applied' AND COALESCE(json_extract(detail,'$.evidence.effect'),'')!='read' LIMIT 1",
+                          (start, end, source)).fetchone() is not None
+
+    def open_steps(self, db):
+        """The steps in the capped lines' balances the owner has said nothing of, newest first.
+
+        One account's step is recorded once per line whose caps read it; those are one item, answered together.
+        """
+        if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='line_ledger_reads'").fetchone() is None:
+            return []
+        now = self.service.preparations.clock()
+        ledger = ll.LineLedger(self.service.store, self.service.preparations.clock, ensure=False)
+        found = []
+        for line in dict.fromkeys(root['line_id'] for root in owner_roots.capped_delegations(db, now) if root['line_id']):
+            holds = bool(self.service.payment_authority.cap_hold(db, line_id=line)[0])
+            # A "no" closes the question while nothing hangs on it; the owner may have been wrong, or misread.
+            answered = {flow['after_read'] for flow in ledger.owner_flows(line, db)
+                        if flow['state'] == ll.FLOW_OWNER or not holds}
+            since = self.since(line, db)[0] if holds else now - FLOW_ASK_SECONDS
+            for source in ledger.sources(line, db):
+                for before, after, moved in ll.LineLedger.money_steps(
+                        ledger.reads(line, db, source=source, since=since)):
+                    if after['id'] in answered or self._sent_between(db, source, before['read_at'], after['read_at']):
+                        continue
+                    ref = {'line': line, 'before': before['id'], 'after': after['id']}
+                    # The same movement read twice: the same amount and values on both sides, over intervals that share time.
+                    same = next((step for step in found if step['source'] == source and step['amount'] == moved
+                                 and (step['before'], step['after']) == (before['figures'][ll.VALUE], after['figures'][ll.VALUE])
+                                 and step['since'] < after['read_at'] and before['read_at'] < step['until']
+                                 and all(item['line'] != line for item in step['refs'])), None)
+                    if same:
+                        same['refs'].append(ref)
+                    else:
+                        found.append({'source': source, 'amount': moved, 'since': before['read_at'], 'until': after['read_at'],
+                                      'before': before['figures'][ll.VALUE], 'after': after['figures'][ll.VALUE], 'refs': [ref]})
+        return sorted(found, key=lambda step: step['until'], reverse=True)
+
+    def step_text(self, step, key, lang='ko'):
+        """One step in the owner's words: ``key`` is the message for it."""
+        def when(moment):
+            home = self.service.home_zone()
+            return prep.local_text(moment, home, home) if home else (
+                datetime.fromtimestamp(moment, self.service.preparations._owner_zone()).strftime('%Y-%m-%d %H:%M'))
+
+        def shown(value):
+            return f'{Decimal(value):,f}'
+        return msg(f"{key}_{'out' if step['amount'] < 0 else 'in'}", lang, source=self.service._redact_known_secrets(step['source']),
+                   amount=shown(abs(step['amount'])), before=shown(step['before']), after=shown(step['after']),
+                   since=when(step['since']), until=when(step['until']))
+
+    def flow_items(self, job, lang='ko'):
+        """What the owner's typed message can say of an unexplained step: that they moved the money, or did not."""
+        if not self._baseline_owner(job):
+            return []
+        with self.service.store.db() as db:
+            steps = self.open_steps(db)
+        return [{'shown_text': self.step_text(step, 'owner_roots.flow_question', lang), 'message_id': None,
+                 'shown_at': step['until'], 'expires_at': None, 'ref': {'refs': step['refs'], 'amount': step['amount']}}
+                for step in steps[:FLOW_ITEMS]]
+
+    def record_owner_flow(self, job, ref, moved, lang='ko'):
+        """Record the owner's answer to one step; the amount is the ledger's, never the message's or the AI's.
+
+        Returns what the owner is told.  A latch that would not have been set without the moved money ends with it.
+        """
+        service = self.service
+        if not self._baseline_owner(job):
+            return None
+        self.ledger   # Ensure the ledger tables before taking the write lock.
+        service.payment_authority.flush_cap_trips()
+        with service.store.db() as db:
+            db.execute('BEGIN IMMEDIATE')
+            step = next((step for step in self.open_steps(db) if step['refs'] == ref['refs']), None)
+            if step is None:
+                return msg('owner_roots.flow_stale', lang)
+            for item in step['refs']:
+                db.execute('INSERT OR REPLACE INTO line_ledger_owner_flows(line_id,source,before_read,after_read,amount,state,work_id,created) '
+                           'VALUES (?,?,?,?,?,?,?,?)',
+                           (item['line'], step['source'], item['before'], item['after'], str(step['amount']),
+                            ll.FLOW_OWNER if moved else ll.FLOW_NOT_OWNER, job['id'], service.preparations.clock()))
+                if moved:
+                    self.release_latches(db, item['line'])
+            if not moved:
+                return msg('owner_roots.flow_not_owner', lang)
+            return self.step_text(step, 'owner_roots.flow_saved', lang) + ' ' + self._caps_now(
+                db, step['source'], [item['line'] for item in step['refs']], lang)
+
+    def _caps_now(self, db, source, lines, lang):
+        """Whether a cap on the account still refuses: one of any line's is enough to hold its orders."""
+        roots = owner_roots.account_delegations(db, self.service.preparations.clock(), source)
+        codes = {code for line in dict.fromkeys([*lines, *(root['line_id'] for root in roots)])
+                 for _root, code, _text in self.service.payment_authority.cap_hold(db, line_id=line)[0]}
+        if codes == {owner_roots.LOSS_UNKNOWN}:
+            return msg('owner_roots.flow_caps_unknown', lang)
+        held = bool(codes)
+        return msg('owner_roots.flow_caps_held' if held else 'owner_roots.flow_caps_free', lang)
+
+    def release_latches(self, db, line):
+        """End each latch of ``line``'s delegations that no read of its window would set, with the owner's flows left out.
+
+        A latch outlives a recovery on purpose (#1832), so every read of the window is judged, not only the last; when
+        the latch was written says nothing certain about the read that set it.  Several sources, or an opening the owner supplied, keep the latch.  An ended latch is kept with
+        the newest flow, so taking a flow back can set it again (``_restore_latches``).
+        """
+        ledger = ll.LineLedger(self.service.store, self.service.preparations.clock, ensure=False)
+        flows = ledger.owner_flows(line, db, state=ll.FLOW_OWNER)
+        if not flows:   # A latch is also written before any ledger exists; nothing here may stop that.
+            return
+        sources = ledger.sources(line, db)
+        if len(sources) != 1:
+            return
+        ended = []
+        since, _running = self.since(line, db)
+        window = ll.cut_at_or_before(self.service.preparations.clock(), self.cut(line))
+        for root in owner_roots.capped_delegations(db, self.service.preparations.clock()):
+            if root['line_id'] != line:
+                continue
+            ids = owner_roots.lineage(db, root['id'])
+            for win, start in (('day', window), ('cumulative', since)):
+                key = owner_roots.CUMULATIVE_WINDOW if win == 'cumulative' else f'day:{window:.0f}'
+                code = next(code for code, name in owner_roots.CAP_WINDOWS.items() if name == win)
+                trips = db.execute(f"SELECT rowid,* FROM owner_root_cap_trips WHERE cap=? AND win=? AND root_id IN "
+                                   f"({','.join('?' * len(ids))})", (code, key, *ids)).fetchall()
+                if not trips or (win == 'day' and db.execute(
+                        f"SELECT 1 FROM line_ledger_owner_baselines WHERE window_start=? AND root_id IN ({','.join('?' * len(ids))})",
+                        (window, *ids)).fetchone()):
+                    continue
+                rows = ledger.reads(line, db, source=sources[0], since=start)
+                for trip in trips:
+                    if not ll.LineLedger.ever_reached(rows, flows, day=win == 'day',
+                                                      fixed=root.get(f'{win}_loss_limit'), pct=root.get(f'{win}_loss_pct')):
+                        db.execute('DELETE FROM owner_root_cap_trips WHERE rowid=?', (trip['rowid'],))
+                        ended.append({name: value for name, value in dict(trip).items() if name != 'rowid'})
+                        LOG.info('loss cap latch ended by an owner flow root=%s cap=%s', root['id'], code)
+        if ended:
+            newest = flows[-1]
+            db.execute('UPDATE line_ledger_owner_flows SET released=? WHERE line_id=? AND after_read=?',
+                       (json.dumps(json.loads(newest['released']) + ended), line, newest['after_read']))
+
+    def _restore_latches(self, db, line, flows):
+        """Set every latch ``flows`` had ended again, as it was; the caller then ends those the rest still explain."""
+        for trip in (trip for flow in flows for trip in json.loads(flow['released'])):
+            db.execute(f"INSERT OR IGNORE INTO owner_root_cap_trips({','.join(trip)}) VALUES ({','.join('?' * len(trip))})",
+                       tuple(trip.values()))
+        db.execute("UPDATE line_ledger_owner_flows SET released='[]' WHERE line_id=?", (line,))
+
+    def saved_flows(self, work_id):
+        """The flows the owner's message ``work_id`` recorded that still count."""
+        if not work_id:
+            return []
+        with self.service.store.db() as db:
+            if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='line_ledger_owner_flows'").fetchone() is None:
+                return []
+            return [dict(row) for row in db.execute('SELECT * FROM line_ledger_owner_flows WHERE work_id=? AND state=?',
+                                                    (work_id, ll.FLOW_OWNER))]
+
+    def undo_owner_flow(self, job, work_id, lang='ko'):
+        """The owner takes back what they said: the step counts as before, and can be answered again."""
+        if not self._baseline_owner(job):
+            return None
+        with self.service.store.db() as db:
+            db.execute('BEGIN IMMEDIATE')
+            lines = [row[0] for row in db.execute('SELECT DISTINCT line_id FROM line_ledger_owner_flows WHERE work_id=? AND state=?',
+                                                  (work_id, ll.FLOW_OWNER))]
+            for line in lines:
+                # A latch two flows ended together is kept with one of them, so all of the line's come back first.
+                flows = ll.LineLedger.owner_flows(line, db)
+                db.execute('DELETE FROM line_ledger_owner_flows WHERE line_id=? AND work_id=? AND state=?',
+                           (line, work_id, ll.FLOW_OWNER))
+                self._restore_latches(db, line, flows)
+                self.release_latches(db, line)
+        return msg('owner_roots.flow_undone' if lines else 'owner_roots.flow_stale', lang)
 
     def losses_in(self, line_id, db, *, root_id=None):
         """#1832: ``(losses, day_window)`` measured on ``db`` (a dispatch's transaction), without settling.

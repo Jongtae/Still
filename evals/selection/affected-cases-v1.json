@@ -39,7 +39,7 @@
     },
     {
       "id": "role-owner_act_answer",
-      "match": {"propositions": ["owner_act_answer", "OWNER_ACT_QUESTION"], "prompt_fragments": ["owner_act_answer"], "paths": ["src/personal_agent/prompts/owner_act_answer.md"]},
+      "match": {"propositions": ["owner_act_answer", "OWNER_ACT_QUESTION"], "prompt_fragments": ["owner_act_answer", "owner_act_money"], "paths": ["src/personal_agent/prompts/owner_act_answer.md", "src/personal_agent/prompts/owner_act_money.md"]},
       "select": [{"set": "judgments", "roles": ["owner_act_answer"]}],
       "reason": "This instruction or proposition is exercised by the owner_act_answer judgment cases."
     },
