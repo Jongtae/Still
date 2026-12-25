@@ -5352,10 +5352,11 @@ class AgentService:
             def self_set_write_check(self,ticket):return service.self_set_write_check(job,ticket)
             def self_set_submit_ready(self,binding,pressed=False):
                 from .self_set_writes import pending_submit
-                # #2200: any step lets an approved submit through by itself; once the owner said anything else, read or
-                # not, only the worker making the same press again does.
+                # #2200, #2203: any step lets an approved submit through by itself; once the owner said anything else, in
+                # any chat and read or not, only the worker making the same press again does.
                 return pending_submit(service,job,binding,issued=True) and (
-                    pressed or not service.store.newer_owner_messages(job['id'],since_start=True,relayed=False))
+                    pressed or not (service.store.work_steer_texts(job['id'])
+                                    or service.store.newer_owner_messages(job['id'],since_start=True,relayed=False)))
             def self_set_browser_hold(self,session):return service._hold_self_set_browser(job,session)
             def self_set_browser_take(self):return service._take_self_set_browser(job)
             def self_set_write_release(self,ticket):return service.self_set_write_release(job,ticket)
