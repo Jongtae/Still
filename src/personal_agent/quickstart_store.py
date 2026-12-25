@@ -1737,12 +1737,24 @@ class QuickStore:
                                    (*self.delivered_owner_steers(work_id), *self.owner_fact_words(work_id)))
 
     def save_memory_candidate(self, job_id, memory_key, content, owner_id='local-owner', work_id=None, *, source=None):
+        """Propose one value for the owner to confirm; a Work's newer proposal takes the place of its open one (#2199).
+
+        A key holds one value, so two attempts of one Work that word the same key differently are one question.
+        An import (no ``job_id``) keeps every value of its bundle.
+        """
         memory_key,content=self._memory_value(memory_key,content)
         work_id=job_id if work_id is None else work_id
         owner_key,work_key=self._memory_binding(owner_id),self._work_binding(work_id)
         candidate_id=str(uuid.uuid4());digest=self.memory_digest(memory_key,content)
         with self.db() as db:
+            db.execute('BEGIN IMMEDIATE')
             self.require_read_checkpoint_writer(db)
+            if job_id is not None:
+                earlier=(owner_key,work_key,memory_key)
+                db.execute("DELETE FROM memory_approvals WHERE subject_id IN (SELECT id FROM memory_candidates "
+                           "WHERE owner_key=? AND work_key=? AND memory_key=? AND state='pending')",earlier)
+                db.execute("UPDATE memory_candidates SET state='retracted',decided=? "
+                           "WHERE owner_key=? AND work_key=? AND memory_key=? AND state='pending'",(time.time(),*earlier))
             db.execute('INSERT INTO memory_candidates(id,job_id,memory_key,content,created,state,owner_key,work_key,content_digest,source) VALUES (?,?,?,?,?,?,?,?,?,?)',
                        (candidate_id,None,memory_key,content,time.time(),'pending',owner_key,work_key,digest,json.dumps(source) if source else None))
         return {'id':candidate_id,'memory_key':memory_key,'content':content,'content_digest':digest,'state':'pending','saved':False}
