@@ -6061,23 +6061,22 @@ class AgentService:
             # #2137: what the owner typed into this running Work reaches its worker before a change, as on the
             # direct route and the bridge (#1801).  Like theirs, the call was not run and owes nothing: the
             # worker decides again with the owner's words, so no refused change is recorded.
-            if self.store.unanswered_steers(job['id'],0):
-                def handed(tool,status,detail):
-                    with self.store.db() as db:
-                        self.store.require_read_checkpoint_writer(db)
-                        db.execute('INSERT INTO tool_events(job_id,tool,status,detail,created) VALUES (?,?,?,?,?)',
-                                   (job['id'],tool,status,detail,time.time()))
-                steer=claim_owner_steers(self.store,job['id'],handed)
-                if steer:
-                    handed(STEER_EVENT,'call_not_run',json.dumps({'scope':'connector_permission'}))
-                    # Stored secrets never go back to the worker's model; unreadable words are not shown (#2117).
-                    try:steer=str(self._redact_known_secrets(steer))
-                    except Exception:steer=NEWER_WORDS_UNREADABLE
-                    return {'behavior':'deny','message':f'{STEER_FIRST_TEXT}\n{steer}'}
-            # #2117, #2200: a run reads what the owner typed elsewhere since before it changes anything.
-            newer=claim_newer_owner_words(self.store,job['id'],redact=self._redact_known_secrets,planned_at=asked_at,
-                                          hold=True)
-            if newer:return refused(f'{STEER_FIRST_TEXT}\n{newer}')
+            # #2117, #2200: so does what they typed in another conversation.
+            def handed(tool,status,detail):
+                with self.store.db() as db:
+                    self.store.require_read_checkpoint_writer(db)
+                    db.execute('INSERT INTO tool_events(job_id,tool,status,detail,created) VALUES (?,?,?,?,?)',
+                               (job['id'],tool,status,detail,time.time()))
+            words=claim_owner_steers(self.store,job['id'],handed) if self.store.unanswered_steers(job['id'],0) else None
+            if words:
+                # Stored secrets never go back to the worker's model; unreadable words are not shown (#2117).
+                try:words=str(self._redact_known_secrets(words))
+                except Exception:words=NEWER_WORDS_UNREADABLE
+            else:
+                words=claim_newer_owner_words(self.store,job['id'],redact=self._redact_known_secrets,planned_at=asked_at,hold=True)
+            if words:
+                handed(STEER_EVENT,'call_not_run',json.dumps({'scope':'connector_permission'}))
+                return {'behavior':'deny','message':f'{STEER_FIRST_TEXT}\n{words}'}
             from .code_run import APPROVAL_EXACT_LABEL, APPROVAL_NOTE_REQUIRED, CONNECTOR_APPROVAL_NOTE_SUFFIX
             note=self._connector_approval_note(job['id'],input_digest)
             note_required=f'approval_note_required: {APPROVAL_NOTE_REQUIRED}{CONNECTOR_APPROVAL_NOTE_SUFFIX}'

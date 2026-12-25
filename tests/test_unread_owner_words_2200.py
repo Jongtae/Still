@@ -14,15 +14,17 @@ from unittest import mock
 
 import pytest
 
-from personal_agent import mcp_bridge
+from personal_agent import mcp_bridge, trust_record
 from personal_agent.agent_runtime import (NEWER_WORDS_LEAD, STEER_FIRST_CODE, Capabilities, claim_newer_owner_words,
                                           newer_words_before_effect)
 from personal_agent.api_requests import ApiError, ApiRequests, save_slot
 from personal_agent.bounded_execution import AgentOSMcpTools
 from personal_agent.decision import FixtureDecisionEngine
+from personal_agent.effect_ledger import connector_change_refused
 from personal_agent.later_instructions import CLEAR, UNCHECKED
 from personal_agent.owner_replay import KEY_PREFIX
 from personal_agent.quickstart_store import QuickStore
+import test_connect_effects as effects
 from test_later_instructions_2123 import NEW, script
 from test_memory_candidate_confirm import TelegramHarness
 from test_newer_owner_words_2117 import PAY, STOP, scheduled, status, typed
@@ -108,6 +110,21 @@ def test_a_continuation_that_is_no_exact_approval_hides_nothing(store):
     assert STOP in newer_words_before_effect(store, work, *CHANGE)
 
 
+class ConnectorRoute(Mode, effects.EffectBoundary):
+    def test_a_connector_change_answers_with_words_typed_elsewhere_and_owes_nothing(self):
+        self.switch(True)
+        trust_record.set_money(self.store, self.target, True)
+        self.job = self.store.job(owner_work(self.store))
+        typed(self.store, **ELSEWHERE)
+        denied = self.call()
+        self.assertEqual(denied['behavior'], 'deny')
+        self.assertIn(STOP, denied['message'])
+        # A worker that follows the owner's words has not fallen short.
+        self.assertFalse(connector_change_refused(self.store, self.job['id']))
+        time.sleep(self.store.NEWER_WORDS_TURN_SECONDS + 0.05)
+        self.assertEqual(self.call()['behavior'], 'allow')
+
+
 class DirectRoute(_SteerCase):
     def test_the_next_change_returns_the_words_and_does_not_run(self):
         executed, original = [], Capabilities.execute
@@ -170,6 +187,16 @@ class Payment(Mode, _Case):
         self.assertIn(STOP, claim_newer_owner_words(self.store, job['id']))
         api.call(PAY)  # read, and the Work's AI still judged it right
         self.assertEqual(len(sent), 1)
+
+    def test_only_an_exact_approval_records_when_the_owner_gave_it(self):
+        job = self.store.job(owner_work(self.store))
+        for row, approved in (({'digest': 'a', 'offer_digest': 'a', 'state': 'issued', 'issued_at': 5.0}, 5.0),
+                              ({'digest': 'b', 'offer_digest': 'b', 'action': 'browser_sign_in'}, None)):
+            status(self.store, job['id'], 'partial')
+            with self.store.db() as db:
+                self.assertTrue(self.service._queue_action_continuation(db, job, row))
+                detail = db.execute("SELECT detail FROM tool_events WHERE tool='action_continuation' ORDER BY id DESC").fetchone()[0]
+            self.assertEqual(json.loads(detail).get('approved_at'), approved)
 
 
 # --- something a Work prepared ------------------------------------------------------------------------------------
