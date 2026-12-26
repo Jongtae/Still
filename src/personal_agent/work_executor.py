@@ -707,8 +707,8 @@ class WorkExecutor:
                     cancelled,run.response=service.cancel_focused_work(previous,run.connector_owner)
                 service.record_continuity(job['id'],previous['id'],relation,
                                        executed=cancelled,
-                                       reason=run.response if cancelled is False else None)
-                if cancelled is not False:   # #2219: None - the owner is asked which Work to stop
+                                       reason=None if cancelled else run.response)
+                if cancelled:
                     # The turn ends here: its unused plan is settled first, so its charge is in the record.
                     service.settle_early_judgment(run.early_plan)
                     run.early_plan=None
