@@ -22,7 +22,7 @@ def test_owner_value_answers_current_notice_and_opens_only_that_day(case):
     line = open_line(case, 'Account')
     root = delegate(case, line, day_loss_pct=2)
     switch(case, True)
-    job = run_of(case, still_row(case))
+    job = run_of(case, still_row(case, line=line))
     assert gate(case, job) is None
     ledger = case.service.preparations_service.ledger_service
     window = ll.cut_at_or_before(case.clock[0], ledger.cut(line))
@@ -101,7 +101,7 @@ def test_narrowed_cap_uses_the_owner_opening_for_the_same_settlement_day(case):
     line = open_line(case, 'Account')
     root = delegate(case, line, day_loss_pct=2)
     switch(case, True)
-    job = run_of(case, still_row(case))
+    job = run_of(case, still_row(case, line=line))
     assert gate(case, job) is None
 
     ledger = case.service.preparations_service.ledger_service
@@ -129,7 +129,7 @@ def test_owner_can_answer_the_predecessor_notice_after_narrowing(case):
     line = open_line(case, 'Account')
     root = delegate(case, line, day_loss_pct=2)
     switch(case, True)
-    assert gate(case, run_of(case, still_row(case))) is None
+    assert gate(case, run_of(case, still_row(case, line=line))) is None
     ledger = case.service.preparations_service.ledger_service
     window = ll.cut_at_or_before(case.clock[0], ledger.cut(line))
     words = f'For {root}-{window:.0f}, the balance is 1000.'
@@ -165,7 +165,7 @@ def test_paired_owner_can_reply_to_the_sent_cap_notice(case):
     line = open_line(case, 'Account')
     root = delegate(case, line, day_loss_pct=2)
     switch(case, True)
-    assert gate(case, run_of(case, still_row(case))) is None
+    assert gate(case, run_of(case, still_row(case, line=line))) is None
     ledger = case.service.preparations_service.ledger_service
     window = ll.cut_at_or_before(case.clock[0], ledger.cut(line))
     notice_id = f'cap:{root}:{owner_roots.LOSS_UNKNOWN}:day:{window:.0f}@telegram'
@@ -212,7 +212,7 @@ def test_loss_unknown_holds_exact_order_until_owner_approves(case):
               code={'fields': ['TOKEN']})
     delegate(case, line, capabilities=['fixture'], day_loss_pct=2)
     switch(case, True)
-    job = run_of(case, still_row(case))
+    job = run_of(case, still_row(case, line=line))
     request = dict(POST, bodyText='{"quantity":2}')
     sent = []
     assert not run_work(case, job, sent, request=request)['allow']
@@ -494,7 +494,7 @@ def test_api_order_with_unknown_loss_uses_a_single_exact_approval(case):
     save_slot(case.store, 'fixture', [HOST], SECRET, money=True)
     delegate(case, line, capabilities=['fixture'], day_loss_pct=2)
     switch(case, True)
-    job = run_of(case, still_row(case))
+    job = run_of(case, still_row(case, line=line))
     sent = []
 
     def transport(method, url, headers, body, timeout):
@@ -719,7 +719,7 @@ def test_loss_unknown_preview_aliases_protected_fields_but_binds_original_bytes(
                                {'name': 'TOKEN', 'use': 'header_or_body'}]})
     delegate(case, line, capabilities=['fixture'], day_loss_pct=2)
     switch(case, True)
-    job = run_of(case, still_row(case))
+    job = run_of(case, still_row(case, line=line))
     with case.store.db() as db:
         db.execute("UPDATE jobs SET status='running' WHERE id=?", (job['id'],))
     sent = []
@@ -801,7 +801,7 @@ def test_loss_unknown_refuses_protected_numeric_forms_and_unsafe_labels(case, ac
               code={'fields': [{'name': 'ACCOUNT', 'use': 'in_code'}]})
     delegate(case, line, capabilities=['fixture'], day_loss_pct=2)
     switch(case, True)
-    job = run_of(case, still_row(case))
+    job = run_of(case, still_row(case, line=line))
     with case.store.db() as db:
         db.execute("UPDATE jobs SET status='running' WHERE id=?", (job['id'],))
     sent = []
@@ -846,7 +846,7 @@ def test_a_confirmed_map_measures_the_caps_from_a_balance_read_with_another_view
     row = settings._drafts()[draft['draft_id']]
     assert settings.confirm(row['owner'], row['channel'], row['id'], row['digest'])['state'] == 'applied'
 
-    order = run_of(case, still_row(case))
+    order = run_of(case, still_row(case, line=line))
     assert gate(case, order, capability='fixture') is None  # confirmed, but nothing is measured yet
     if reader == 'typed':
         job = case.store.job(case.store.enqueue('Read my balance', 'typed-read', owner_typed=True))

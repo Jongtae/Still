@@ -41,7 +41,7 @@ def both_limits_run(c):
         observe(c, line, total)
     root = delegate(c, line, day_loss_limit=100, day_loss_pct=50)
     switch(c, True)
-    return line, root, run_of(c, still_row(c))
+    return line, root, run_of(c, still_row(c, line=line))
 
 
 def test_lifting_an_unmeasurable_loss_cap_lets_the_next_order_go(case):
@@ -49,7 +49,7 @@ def test_lifting_an_unmeasurable_loss_cap_lets_the_next_order_go(case):
     line = open_line(c, 'Account')
     delegate(c, line, day_loss_pct=2, capabilities=['broker'])
     switch(c, True)
-    run = run_of(c, still_row(c))
+    run = run_of(c, still_row(c, line=line))
     assert gate(c, run, capability='broker') is None  # no balance read: the loss cannot be measured
     item = change(c, standing(c)['id'], day_loss_pct=None)
     assert (item['day_loss_pct'], item['capabilities'], item['line_id']) == (None, ['broker'], line)
@@ -117,7 +117,7 @@ def test_a_cumulative_amount_and_share_each_keep_their_own_latch(case, raised, s
     observe(c, line, 1450)
     observe(c, line, 850)
     switch(c, True)
-    run = run_of(c, still_row(c))
+    run = run_of(c, still_row(c, line=line))
     assert gate(c, run) is None
     with c.store.db() as db:
         [trip] = db.execute('SELECT loss,limits FROM owner_root_cap_trips').fetchall()
@@ -159,7 +159,7 @@ def test_only_the_owners_own_typed_words_change_one(case, monkeypatch, asked):
     line = open_line(c, 'Account')
     delegate(c, line, day_loss_limit=100)
     root = standing(c)['id']
-    run = run_of(c, still_row(c))
+    run = run_of(c, still_row(c, line=line))
     with pytest.raises(SettingsError):  # a run Still set up itself
         change(c, root, work=run, day_loss_limit=None)
     work = owner(c, 'Stop applying the day loss limit', 'typed')

@@ -192,7 +192,8 @@ class PaymentAuthority:
 
         A run whose row stands (``refusal`` None) acts under its row's root; the action must be inside its
         scope, else ``{'refused': code}``.  Any other run (Still's own work, a row with no root or an ended one)
-        acts only under the first owner standing delegation that covers the action; a replay never does.
+        acts only under the first owner standing delegation that covers the action; a replay never does.  #2224: a
+        delegation that names a line is there only for that line's runs (``owner_roots.line_allows``).
         Owner-typed Works are not preparations and keep the owner's own standing (None here).
 
         #1849 (D11): first, whatever Work sends it, the loss caps of every standing delegation whose account takes in
@@ -228,7 +229,9 @@ class PaymentAuthority:
             # #1832: a delegation bound to a line covers nothing while that line is stopped or its loss cap is
             # reached (or unmeasurable); another delegation the owner set may still cover the action.
             bounded=None
+            line=owner_roots.work_line(db,job)
             for root in owner_roots.standing(db,now):
+                if not owner_roots.line_allows(root,line):continue
                 if cap_exception and root['id'] != cap_exception[1]:continue
                 if owner_roots.refusal(root,now,kind,capability,amount) is not None:continue
                 code=self.bounds_refusal(root, current, db, cap_exception=cap_exception)
@@ -863,7 +866,7 @@ class PaymentAuthority:
 
         The payment gate's own rules (``_payment_root``), read without an action: autonomy off asks per action; a
         stopped row acts under nothing; a row whose own root stands acts under it, else under any owner standing
-        delegation.  Where a stopped line or a loss cap refuses, the accounts and the reason are named beside what is
+        delegation that is there for its runs (#2224).  Where a stopped line or a loss cap refuses, the accounts and the reason are named beside what is
         open, so a run is never told it cannot order where the gate would let it, nor told it may where a cap refuses.
         ``{'key': message key, 'open': [(root, accounts)], 'refusals': [(code, accounts)]}`` (accounts None: any).
         """
@@ -890,7 +893,8 @@ class PaymentAuthority:
                 key,roots='payment_autonomy.run_allowed',[root]
             else:
                 key,roots='payment_autonomy.run_delegated',[root for root in owner_roots.standing(db,now)
-                                                            if owner_roots.stands(root,now)]
+                                                            if owner_roots.stands(root,now)
+                                                            and owner_roots.line_allows(root,row.get('line_id'))]
                 if not roots:return {'key':legacy,'open':[],'refusals':[]}
             opened,refusals=self._open_scopes(roots,db,now)
             return {'key':key if opened else 'payment_autonomy.run_capped','open':opened,'refusals':refusals}

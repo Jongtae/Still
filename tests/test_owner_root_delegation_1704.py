@@ -46,10 +46,11 @@ def authorize(c, job, bound, **kwargs):
     return c.service._authorize_payment_autonomy(job, bound, 'sell the held position', dispatch=True, **kwargs)
 
 
-def still_row(c, origin=prep.ORIGIN_DREAM, accepted_by=prep.ACCEPTED_DREAM):
+def still_row(c, origin=prep.ORIGIN_DREAM, accepted_by=prep.ACCEPTED_DREAM, line=None):
+    """Still's own row with no owner root of its own; #2224: ``line`` is the line it belongs to, if any."""
     return c.preps.create(kind=prep.KIND_PREPARE, goal='Look over the day', due_at=c.clock[0] + 120, timezone='UTC',
                           recurrence=None, channel='web', created_from=c.owner, state=prep.STATE_SCHEDULED,
-                          accepted_by=accepted_by, origin=origin)
+                          accepted_by=accepted_by, origin=origin, line_id=line)
 
 
 def delegate(c, **scope):

@@ -28,7 +28,8 @@ PNL = {**TOTAL, 'realised_pnl': '$.closed', 'open_pnl': '$.unrealized'}
 
 def run(case):
     switch(case, True)
-    return run_of(case, still_row(case))
+    line = case.service.standing_delegations()['delegations'][-1]['line_id']
+    return run_of(case, still_row(case, line=line))
 
 
 def test_withdrawal_does_not_reach_an_amount_cap(case):
