@@ -11,7 +11,7 @@ import time
 from .quickstart_service import (ALREADY_RETRIED_REFUSAL, EFFECT_RETRY_REFUSAL, ENGINE_UNMEDIATED,
                                  FAILED_NEXT_RETRY, FAILED_NEXT_REVIEW, FAILED_NEXT_SETUP, FOLLOWUP_CANCEL,
                                  FOLLOWUP_CORRECTION, FOLLOWUP_RECENT_WORKS, FOLLOWUP_REFERENCE, FOLLOWUP_RETRY,
-                                 JUDGMENT_YES, LOG, ORCHESTRATION_EVENT, OWNER_CONVERSATION, OWNER_LOCAL_ACTIONS,
+                                 JUDGMENT_UNAVAILABLE, JUDGMENT_YES, LOG, ORCHESTRATION_EVENT, OWNER_CONVERSATION, OWNER_LOCAL_ACTIONS,
                                  PREVIEW_PROJECTION, RETRY_EFFECT_NOTE_HEAD, RETRY_EFFECT_NOTE_TAIL,
                                  RETRY_REFUSED_RAN_CURRENT, UNKNOWN_EFFECT_RETRY_REFUSAL, UPDATE_PROJECTION,
                                  ai_text, answerable_work, ConversationFocus, eligible_for_followup_judgment,
@@ -26,6 +26,8 @@ class Continuity:
 
     def __init__(self, service):
         self.service = service
+        #: #2219: message id -> the follow-up judgment already asked beside the steer judgment, with what it read.
+        self.asked = {}
 
     def classify_intent(self, prompt, model_suggestion=None):
         """Decide where one owner utterance goes, before anything is invoked.
@@ -47,7 +49,7 @@ class Continuity:
         return service.intent_classifier.classify(prompt, model_suggestion=model_suggestion,
                                                focus=service.conversation_focus.current())
 
-    def continuity_relation(self, prompt, connector_owner=None, current_work_id=None):
+    def continuity_relation(self, prompt, connector_owner=None, current_work_id=None, *, keep=False):
         """Resolve a short follow-up against the recent Works of this chat, if any (#1087).
 
         RULES-OUT-01 (#173 slice B): no lexical skip decides whether a message
@@ -58,6 +60,7 @@ class Continuity:
         and the relation together, so a message about a topic two turns back
         in an interleaved chat can link to it (this replaces the #1519
         open-question special case).  Explicit commands keep their own state machines.
+        ``keep`` (#2219): the message's own turn uses this answer while the facts it was asked over are the same.
         """
         service=self.service
         if not eligible_for_followup_judgment(prompt):
@@ -68,7 +71,12 @@ class Continuity:
         if not candidates:
             return None
         works,awaiting=service.followup_context(candidates,current_work_id)
-        judged=service.decision_judge.followup_relation(prompt,works,awaiting_owner=awaiting)
+        facts=(prompt.strip(),awaiting,[(work['id'],{key:value for key,value in entry.items() if not key.endswith('_at')})
+                                        for work,entry in zip(candidates,works)])
+        kept,judged=self.asked.pop(current_work_id,(None,None))
+        if kept!=facts:judged=service.decision_judge.followup_relation(prompt,works,awaiting_owner=awaiting)
+        if keep and judged.outcome!=JUDGMENT_UNAVAILABLE:
+            self.asked={**dict(list(self.asked.items())[-20:]),current_work_id:(facts,judged)}
         if judged.outcome!=JUDGMENT_YES or judged.value not in {
             FOLLOWUP_RETRY,FOLLOWUP_REFERENCE,FOLLOWUP_CANCEL,FOLLOWUP_CORRECTION,
         } or not isinstance(judged.work,int) or not 0<=judged.work<len(candidates):
@@ -477,16 +485,19 @@ class Continuity:
         stopping=self._stop_owner_work(work_id)
         return (True,stopping) if stopping else (False,msg('service.the_previous_request_is_already_running'))
 
-    def _stop_owner_work(self, work_id):
+    def _stop_owner_work(self, work_id, message=None):
         """#2214: end a Work the owner started that is running, or that waits for an approval; what the owner is told, or None.
 
         One transaction reads the Work's state and settles it, so a Work that ended meanwhile is left as it ended.  A
         running one gets the durable Stop its next step, its CLI and its finish read; one waiting for an approval is
         cancelled, which voids that request.  Nothing is approved, sent or undone.
+        ``message`` (#2219): the owner's queued message in the Work's own chat that stops it while it runs.  It is
+        answered in the same transaction, so it is neither lost nor answered twice.
         """
         service=self.service
         with service.lock:
             waiting,ended=service._browser_request(work_id) or {},self.stopped_text(work_id)
+            stopping=msg('continuity.stopping_work')+self.changes_stay(work_id)
             with service.store.db() as db:
                 db.execute('BEGIN IMMEDIATE')
                 job=db.execute('SELECT status,owner_typed,delivery FROM jobs WHERE id=?',(work_id,)).fetchone()
@@ -494,6 +505,13 @@ class Continuity:
                 # An approval pressed a moment before queued the Work again: the stop is the newer word.
                 waits=bool(job) and bool(waiting) and (job['status']=='queued' or ws.is_resumable_continuation(job['status']))
                 if not job or job['owner_typed']!=1 or not (running or waits):return None
+                if message:
+                    source=db.execute('SELECT status FROM jobs WHERE id=?',(message['id'],)).fetchone()
+                    if not running or not source or source['status']!='queued':return None
+                    db.execute('INSERT INTO messages(role,content,channel,created,workspace_id,job_id) VALUES (?,?,?,?,?,?)',
+                               ('user',message['message'],message['channel'],time.time(),message.get('workspace_id'),message['id']))
+                    self.record_continuity(message['id'],work_id,FOLLOWUP_CANCEL,executed=True,db=db)
+                    self.complete_continuity_turn(message,stopping,db=db)
                 # Also for a waiting Work: the tail of the run that just ended still reads it.
                 service.store.append_config_list(WORK_STOP_KEY,work_id,WORK_STOP_KEEP,db=db)
                 if running:
@@ -509,7 +527,7 @@ class Continuity:
                                    "WHERE job_id=? AND role='assistant' AND COALESCE(delivery_projection,'') IN ('','system','blocked-turn'))",
                                    (ended,work_id))
             if waiting:service._put_browser_request(work_id,None,expected=waiting)
-        return (msg('continuity.stopping_work') if running else msg('continuity.stopped_waiting_work'))+self.changes_stay(work_id)
+        return stopping if running else msg('continuity.stopped_waiting_work')+self.changes_stay(work_id)
 
     def changes_stay(self, work_id):
         """#2214: the line that a stopped Work's finished changes stay, or ''; a step held as well does not hide them."""
@@ -520,8 +538,14 @@ class Continuity:
         return self.service._with_payment_autonomy_closing(work_id,msg('continuity.stopped_here')+self.changes_stay(work_id),name=True)
 
     def end_stopped(self, db, job, delivery, effect):
-        """#2214: end a stopped Work with that one line, inside the caller's transaction; returns it."""
+        """#2214: end a stopped Work with that one line, inside the caller's transaction; returns it.
+
+        #2219: stopped from its own chat, which has the answer to the stop, the line is sent only when it says more.
+        """
         text=self.stopped_text(job['id'])
+        if text==msg('continuity.stopped_here') and db.execute(
+                "SELECT 1 FROM jobs WHERE related_job_id=? AND relation_kind='cancel' AND model='continuity' AND channel=? AND chat_id IS ?",
+                (job['id'],job['channel'],job['chat_id'])).fetchone():delivery='none'
         db.execute("UPDATE jobs SET status='cancelled',response=?,error=?,delivery=?,effect_state=? WHERE id=?",
                    (text,msg('quickstart_service.cancelled_followup'),delivery,effect,job['id']))
         db.execute('INSERT INTO messages(role,content,channel,created,workspace_id,job_id,delivery_projection) VALUES (?,?,?,?,?,?,?)',
@@ -658,14 +682,17 @@ class Continuity:
             service.presence.pop(job['id'],None)
         return True
 
-    def complete_continuity_turn(self, job, response):
+    def complete_continuity_turn(self, job, response, db=None):
         # Still-authored continuity text read from no private store (#605).
         service=self.service
-        service.record_work_sources(job['id'],{OWNER_CONVERSATION})
-        with service.store.db() as db:
-            service.store.require_read_checkpoint_writer(db)
-            db.execute('INSERT INTO messages(role,content,channel,created,workspace_id,job_id,delivery_projection) VALUES (?,?,?,?,?,?,?)',
-                       ('assistant',response,job['channel'],time.time(),job.get('workspace_id'),job['id'],'system'))
-            db.execute("UPDATE jobs SET status='succeeded',response=?,error=NULL,provider='builtin',model='continuity',delivery=? WHERE id=?",
-                       (response,'pending' if job['chat_id'] else 'none',job['id']))
+        if db is None:
+            with service.store.db() as conn:
+                conn.execute('BEGIN IMMEDIATE')
+                return self.complete_continuity_turn(job,response,conn)
+        service.record_work_sources(job['id'],{OWNER_CONVERSATION},db=db)
+        service.store.require_read_checkpoint_writer(db)
+        db.execute('INSERT INTO messages(role,content,channel,created,workspace_id,job_id,delivery_projection) VALUES (?,?,?,?,?,?,?)',
+                   ('assistant',response,job['channel'],time.time(),job.get('workspace_id'),job['id'],'system'))
+        db.execute("UPDATE jobs SET status='succeeded',response=?,error=NULL,provider='builtin',model='continuity',delivery=? WHERE id=?",
+                   (response,'pending' if job['chat_id'] else 'none',job['id']))
         return True

@@ -68,7 +68,7 @@ from .connector_revocation import (GoogleConnectionRevoker, RevocationError,
                                    google_revoke_transport, registry_connection)
 from .calendar import CALENDAR_CONNECTOR_ID, CALENDAR_WRITE_CONNECTOR_ID
 from .google_drive_read import DRIVE_CONNECTOR_ID
-from .conversation_handoff import (CONNECTOR_LABELS, JUDGMENT_NO, JUDGMENT_YES,
+from .conversation_handoff import (CONNECTOR_LABELS, JUDGMENT_NO, JUDGMENT_UNAVAILABLE, JUDGMENT_YES,
                                    FOLLOWUP_CANCEL, FOLLOWUP_CORRECTION, FOLLOWUP_REFERENCE,
                                    FOLLOWUP_RECENT_WORKS, FOLLOWUP_RETRY, eligible_for_followup_judgment,
                                    ConversationJudgments, TelegramChannel, telegram_request_json,
@@ -2936,8 +2936,8 @@ class AgentService:
     def classify_intent(self, prompt, model_suggestion=None):
         return self.continuity.classify_intent(prompt, model_suggestion)
 
-    def continuity_relation(self, prompt, connector_owner=None, current_work_id=None):
-        return self.continuity.continuity_relation(prompt, connector_owner, current_work_id)
+    def continuity_relation(self, prompt, connector_owner=None, current_work_id=None, *, keep=False):
+        return self.continuity.continuity_relation(prompt, connector_owner, current_work_id, keep=keep)
 
     def followup_candidates(self, current_work_id):
         return self.continuity.followup_candidates(current_work_id)

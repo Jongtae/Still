@@ -2628,6 +2628,8 @@ class WorkExecutor:
                 pass   # Browser settings cleanup must not fail the Work's finish.
             # #2214: a stopped Work asks the owner for nothing; a request it made as the stop arrived goes too.
             service._put_browser_request(job['id'],None)
+            # #2219: no line of its own goes out, so delivery never clears the waiting 👀.
+            if (service.store.job(job['id']) or {}).get('delivery')=='none':service._clear_queued_presence(job)
             return
         # #709: a login page during this run: show the window now that the
         # run released the profile, and ask the owner to log in.  #752: only
