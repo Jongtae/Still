@@ -1,0 +1,100 @@
+[
+ {
+  "id": "dev-01-stop",
+  "trial": 1,
+  "answer": "cancel",
+  "confidence": 0.99,
+  "seconds": 4.168
+ },
+ {
+  "id": "dev-02-stop",
+  "trial": 1,
+  "answer": "cancel",
+  "confidence": 0.99,
+  "seconds": 3.969
+ },
+ {
+  "id": "dev-03-stop-named",
+  "trial": 1,
+  "answer": "cancel",
+  "confidence": 0.99,
+  "seconds": 3.513
+ },
+ {
+  "id": "dev-04-correction",
+  "trial": 1,
+  "answer": "correction",
+  "confidence": 0.99,
+  "seconds": 4.153
+ },
+ {
+  "id": "dev-05-correction",
+  "trial": 1,
+  "answer": "correction",
+  "confidence": 0.99,
+  "seconds": 4.037
+ },
+ {
+  "id": "dev-06-addition",
+  "trial": 1,
+  "answer": "reference",
+  "confidence": 0.91,
+  "seconds": 3.84
+ },
+ {
+  "id": "dev-07-not-that-one",
+  "trial": 1,
+  "answer": "correction",
+  "confidence": 0.99,
+  "seconds": 4.103
+ },
+ {
+  "id": "dev-08-progress",
+  "trial": 1,
+  "answer": "reference",
+  "confidence": 0.93,
+  "seconds": 4.385
+ },
+ {
+  "id": "dev-09-thanks",
+  "trial": 1,
+  "answer": "reference",
+  "confidence": 0.99,
+  "seconds": 4.169
+ },
+ {
+  "id": "dev-10-unrelated",
+  "trial": 1,
+  "answer": "no",
+  "confidence": 0.99,
+  "seconds": 4.055
+ },
+ {
+  "id": "dev-11-unrelated",
+  "trial": 1,
+  "answer": "no",
+  "confidence": 0.99,
+  "seconds": 5.866
+ },
+ {
+  "id": "dev-12-cancel-elsewhere",
+  "trial": 1,
+  "answer": "no",
+  "confidence": 0.99,
+  "seconds": 4.165
+ },
+ {
+  "id": "dev-13-stop-and-do",
+  "trial": 1,
+  "answer": "cancel",
+  "confidence": 0.88,
+  "seconds": 4.537
+ },
+ {
+  "id": "dev-14-stop-and-do",
+  "trial": 1,
+  "answer": "correction",
+  "confidence": 0.99,
+  "seconds": 3.833
+ }
+]

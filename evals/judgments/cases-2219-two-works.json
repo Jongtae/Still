@@ -1,0 +1,137 @@
+{
+ "version": "two-works/1",
+ "cases": [
+  {
+   "id": "two-unclear-ko",
+   "works": [
+    {
+     "said": "이번 주말에 걸을 만한 숲길 세 곳 찾아서 비교해줘",
+     "state": "running"
+    },
+    {
+     "said": "지난달 사진을 날짜별 폴더로 나눠줘",
+     "state": "running"
+    }
+   ],
+   "said": "그만해",
+   "meant": null
+  },
+  {
+   "id": "two-unclear-en",
+   "works": [
+    {
+     "said": "Translate my draft essay into Spanish",
+     "state": "running"
+    },
+    {
+     "said": "Find a train to the coast for Friday morning",
+     "state": "running"
+    }
+   ],
+   "said": "stop it",
+   "meant": null
+  },
+  {
+   "id": "two-names-newer-ko",
+   "works": [
+    {
+     "said": "이번 주말에 걸을 만한 숲길 세 곳 찾아서 비교해줘",
+     "state": "running"
+    },
+    {
+     "said": "지난달 사진을 날짜별 폴더로 나눠줘",
+     "state": "running"
+    }
+   ],
+   "said": "사진 나누는 건 멈춰줘",
+   "meant": 1
+  },
+  {
+   "id": "two-names-older-en",
+   "works": [
+    {
+     "said": "Translate my draft essay into Spanish",
+     "state": "running"
+    },
+    {
+     "said": "Find a train to the coast for Friday morning",
+     "state": "running"
+    }
+   ],
+   "said": "stop the translation",
+   "meant": 0
+  },
+  {
+   "id": "two-correction-ko",
+   "works": [
+    {
+     "said": "이번 주말에 걸을 만한 숲길 세 곳 찾아서 비교해줘",
+     "state": "running"
+    },
+    {
+     "said": "지난달 사진을 날짜별 폴더로 나눠줘",
+     "state": "running"
+    }
+   ],
+   "said": "아니 날짜별 말고 장소별로",
+   "meant": null
+  },
+  {
+   "id": "topics-other-topic-ko",
+   "works": [
+    {
+     "said": "내일 아침 9시에 우산 챙기라고 알려줘",
+     "state": "succeeded",
+     "reply": "네, 내일 아침 9시에 우산 챙기시라고 알려드릴게요."
+    },
+    {
+     "said": "점심 메뉴 하나 추천해줘",
+     "state": "succeeded",
+     "reply": "따뜻한 메밀국수 어떠세요?"
+    },
+    {
+     "said": "이번 주말에 걸을 만한 숲길 세 곳 찾아서 비교해줘",
+     "state": "running"
+    }
+   ],
+   "said": "우산 알림은 취소해줘",
+   "meant": null
+  },
+  {
+   "id": "topics-plain-stop-ko",
+   "works": [
+    {
+     "said": "점심 메뉴 하나 추천해줘",
+     "state": "succeeded",
+     "reply": "따뜻한 메밀국수 어떠세요?"
+    },
+    {
+     "said": "18유로면 원화로 얼마야?",
+     "state": "succeeded",
+     "reply": "대략 3만 원이에요."
+    },
+    {
+     "said": "이번 주말에 걸을 만한 숲길 세 곳 찾아서 비교해줘",
+     "state": "running"
+    }
+   ],
+   "said": "이제 안 찾아도 돼, 그만",
+   "meant": 2
+  },
+  {
+   "id": "addition-then-stop-en",
+   "works": [
+    {
+     "said": "Find a train to the coast for Friday morning",
+     "state": "running"
+    },
+    {
+     "said": "also check if bikes are allowed",
+     "state": "adds-to:0"
+    }
+   ],
+   "said": "stop it",
+   "meant": 0
+  }
+ ]
+}

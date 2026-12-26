@@ -1318,8 +1318,10 @@ class WorkExecutor:
     def _await_steer_judgments(self, work_id):
         """#308 S1: wait, bounded, for steer judgments of messages that arrived while this Work ran."""
         service=self.service
+        service.steer_waits[work_id]=time.monotonic()+STEER_JUDGMENT_WAIT_SECONDS
         with service.steer_judged:
             service.steer_judged.wait_for(lambda:not service.steer_judging.get(work_id),timeout=STEER_JUDGMENT_WAIT_SECONDS)
+        service.steer_waits.pop(work_id,None)   # a later attempt has its own wait
 
     def _continue_for_steers(self, run):
         """#308 S1, the finish guard: True when one continuation attempt follows for unanswered steers.
@@ -2628,6 +2630,8 @@ class WorkExecutor:
                 pass   # Browser settings cleanup must not fail the Work's finish.
             # #2214: a stopped Work asks the owner for nothing; a request it made as the stop arrived goes too.
             service._put_browser_request(job['id'],None)
+            # #2219: no line of its own goes out, so delivery never clears the waiting 👀.
+            if (service.store.job(job['id']) or {}).get('delivery')=='none':service._clear_queued_presence(job)
             return
         # #709: a login page during this run: show the window now that the
         # run released the profile, and ask the owner to log in.  #752: only
