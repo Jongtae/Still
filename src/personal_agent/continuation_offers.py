@@ -329,7 +329,15 @@ class ContinuationOffers:
         for row in unknown:
             lines.append(f"Outcome unknown: {row['engine']} / {row['identity']} / {row['operation']}. Do not repeat or claim success; report the unresolved outcome.")
         pending=service._browser_request(job['id']) or {}
-        if pending.get('state')=='issued':lines.append('Owner approved exactly this remaining action; changed input needs new approval: '+str(pending.get('label','')))
+        from .browser_signin import numbered,step_items
+        issued=step_items(pending,'issued') if pending.get('state')=='issued' else []
+        if len(issued)==1:lines.append('Owner approved exactly this remaining action; changed input needs new approval: '+str(pending.get('label','')))
+        elif issued:
+            lines.append(f'Owner approved exactly these {len(issued)} remaining actions. Send each one once, with its input '
+                         'unchanged; changed input needs new approval:\n'+numbered(str(item.get('label','')) for item in issued))
+        if issued and pending.get('left_out'):
+            lines.append('On the same card the owner left these out. Do not send them or ask for them again unless the owner '
+                         'asks:\n'+'\n'.join('- '+text for text in pending['left_out']))
         if pending.get('state')=='issued' and (pending.get('source_action') if pending.get('action')=='self_set_write' else pending.get('action'))=='code_run':
             # Live 2026-10-14: a resumed worker rewrote the code and its request no longer matched the approval.
             lines.append('The approved request came from a code run: call code_run with only rerun="approved" to run that '
