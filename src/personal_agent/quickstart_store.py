@@ -1307,9 +1307,11 @@ class QuickStore:
         return db.execute("SELECT count(*) FROM messages WHERE job_id=? AND role='user'",(job_id,)).fetchone()[0]
 
     def close_unread_steer(self, source_job_id):
-        """#2221: this message runs as its own Work now, so the Work it was meant for is not handed it later too."""
+        """#2221: this message runs as its own Work now, so the Work it was meant for is not handed it later too.
+
+        Not fenced: it runs before the Work's budget epoch is bound, and it holds whichever run of the message does it.
+        """
         with self.db() as db:
-            self.require_read_checkpoint_writer(db)
             db.execute('DELETE FROM work_steers WHERE source_job_id=? AND delivered_at IS NULL',(source_job_id,))
 
     def steer_answered(self, source_job_id):
