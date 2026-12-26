@@ -223,6 +223,23 @@ class WhatTheOwnerReads(TwoMessengers):
         self.assertEqual(self.slack.posted(), [msg('continuity.stopping_work') + stays])
 
 
+    def test_a_finished_change_is_told_even_when_another_step_was_held(self):
+        self.judged(False)
+
+        def step(tools):
+            self.record(tools, 'succeeded', '{"host_action":"api_request","declared_effect":"mutate","evidence":{"status":200}}')
+            work = tools.capabilities.job_id
+            self.service._put_browser_login(work, {'work_id': work, 'state': 'requested', 'explicit': True, 'nonce': 'n',
+                                                   'url': 'https://shop.example/login', 'requested_at': time.time()})
+            self.in_slack()
+        self.during(step)
+        task = self.in_telegram(TASK)
+        self.deliver()
+        self.assertEqual(task['effect_state'], 'withheld')
+        self.assertIn(msg('continuity.stopped_changes_stay'), self.told()[0])
+        self.assertIn(msg('continuity.stopped_changes_stay'), self.slack.posted()[0])
+
+
 class Races(TwoMessengers):
     def test_a_stop_while_the_answer_is_judged_starts_no_second_attempt(self):
         engine = self.judged()
@@ -313,14 +330,18 @@ class Races(TwoMessengers):
         self.deliver()
         self.assertEqual((task['status'], self.told()), ('cancelled', [msg('continuity.stopped_here')]))
 
-    def test_an_outcome_still_could_not_confirm_is_told_as_before(self):
+    def test_an_outcome_still_could_not_confirm_is_told_as_before_and_nothing_is_asked(self):
         self.judged(False)
 
         def step(tools):
+            self.store.save_memory_candidate(tools.capabilities.job_id, 'profile.place.work', 'the old town')
             self.record(tools, 'failed', '{"host_action":"api_request","code":"effect_unknown","effect":"unknown","declared_effect":"mutate"}')
             self.in_slack()
         self.during(step)
-        self.assertEqual(self.in_telegram(TASK)['status'], 'unknown')
+        with mock.patch.object(self.service, 'offer_browser_login') as sign_in:
+            task = self.in_telegram(TASK)
+            self.deliver()
+        self.assertEqual((task['status'], len(self.told()), sign_in.called), ('unknown', 1, False))
 
 
 class AfterTheStop(TwoMessengers):

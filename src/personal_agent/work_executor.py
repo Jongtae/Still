@@ -31,7 +31,6 @@ from .bounded_execution import ACP_FALLBACK_REASONS, ENGINE_NAMES, ENGINE_TRANSP
 from .bounded_execution import ExecutionError, MAX_PROMPT_BYTES, BOUNDED_PROFILE, profile_actions, profile_status, route_unavailable
 from .orchestrator import (GAP_CHARS, MIN_ATTEMPT_SECONDS, clear_usage_limit, model_refused, remember_model_refusal, remember_usage_limit, usage_cooldowns,
                            cut_profile_fact, read_text_block)
-from .effect_ledger import work_stop_requested
 from .orchestrator import NOT_JUDGED, NOT_REACHED, OWNER_NEEDED, REACHED, UNJUDGED, stall_window
 from .file_workspace import FileWorkspace
 from .gmail import GMAIL_CONNECTOR_ID
@@ -2368,7 +2367,7 @@ class WorkExecutor:
         run.response=service._with_payment_autonomy_closing(job['id'],run.response)
         # #1486: a Work judged to have reached its outcome saves the function libraries it proposed; #2183: the
         # skills it learned are saved whatever the judgment (a stopped or broken-off Work never gets here).
-        if not (job.get('owner_typed')==1 and work_stop_requested(service.store,job['id'])):
+        if not service.continuity.stopped_by_owner(job):
             run.response=service._settle_procedures(job['id'],run.response,ws.request_met(run.outcome,goal) and goal=='reached')
         # #659: preparation answers are replayed into later turns. Scrub the
         # decorated answer and the unknown statement before comparing them.
@@ -2464,7 +2463,7 @@ class WorkExecutor:
         service,job=self.service,run.job
         if job.get('owner_typed')!=1 or run.outcome=='unknown' or not service._stopped_in(db,job['id']):return False
         effect=service.work_effect_state(job['id'],run.claimed_at)
-        text=msg('continuity.stopped_here')+(' '+msg('continuity.stopped_changes_stay') if effect==ws.EFFECT_APPLIED else '')
+        text=msg('continuity.stopped_here')+service.continuity.changes_stay(job['id'])
         run.outcome,run.response='cancelled',service._with_payment_autonomy_closing(job['id'],text,name=True)
         db.execute("UPDATE jobs SET status=?,response=?,error=?,delivery=?,effect_state=? WHERE id=?",
                    (run.outcome,run.response,msg('quickstart_service.cancelled_followup'),service.reply_delivery(job),effect,job['id']))
@@ -2617,7 +2616,7 @@ class WorkExecutor:
         service=self.service
         job=run.job
         if is_replay(job):return True   # #1601: nothing follows a replay
-        if run.outcome=='cancelled':
+        if run.outcome=='cancelled' or service.continuity.stopped_by_owner(job):
             try:
                 forget=getattr(service.browser_profile,'forget_work',None)
                 if callable(forget):forget(job['id'])

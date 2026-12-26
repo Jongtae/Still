@@ -102,7 +102,7 @@ class MemoryPrompts:
         proposed it (the worker or #805 upkeep).
         """
         service=self.service
-        if job.get('status')=='cancelled':return   # #2214: a Work the owner stopped asks nothing
+        if service.continuity.stopped_by_owner(job):return   # #2214: a Work the owner stopped asks nothing
         shown,more=service.pending_memory_candidates(job['id'])
         if shown:service.queue_notification(job,MEMORY_CANDIDATES_KIND,fingerprint=json.dumps(
             {'candidates':[[row['id'],row['content_digest']] for row in shown],'more':more}))

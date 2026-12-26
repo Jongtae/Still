@@ -18,7 +18,7 @@ from .quickstart_service import (ALREADY_RETRIED_REFUSAL, EFFECT_RETRY_REFUSAL, 
                                  LedgerSuperseded, msg, om, owner_cause, prep, preview_text, ProviderError,
                                  report_statement, ToolError, tried_statement, work_source_records,
                                  worker_directed_refusal, ws)
-from .agent_runtime import WORK_STOP_KEEP, WORK_STOP_KEY
+from .agent_runtime import WORK_STOP_KEEP, WORK_STOP_KEY, work_stop_requested
 
 
 class Continuity:
@@ -502,8 +502,15 @@ class Continuity:
                 else:db.execute("UPDATE jobs SET status='cancelled',error=? WHERE id=?",
                                 (msg('quickstart_service.cancelled_followup'),work_id))
             if waiting:service._put_browser_request(work_id,None,expected=waiting)
-        text=msg('continuity.stopping_work') if running else msg('continuity.stopped_waiting_work')
-        return text+(' '+msg('continuity.stopped_changes_stay') if service.work_effect_state(work_id)==ws.EFFECT_APPLIED else '')
+        return (msg('continuity.stopping_work') if running else msg('continuity.stopped_waiting_work'))+self.changes_stay(work_id)
+
+    def changes_stay(self, work_id):
+        """#2214: the line that a stopped Work's finished changes stay, or ''; a step held as well does not hide them."""
+        return ' '+msg('continuity.stopped_changes_stay') if 'effect' in self.service.continuation_reasons(work_id,'retry') else ''
+
+    def stopped_by_owner(self, job):
+        """#2214: whether the owner stopped this Work of theirs, however it then ended."""
+        return job.get('owner_typed')==1 and (job.get('status')=='cancelled' or work_stop_requested(self.service.store,job['id']))
 
     def can_preview(self, job):
         """#407: whether this Work's first plan may write a preview the owner reads before it runs.
