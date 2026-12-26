@@ -31,6 +31,7 @@ from .bounded_execution import ACP_FALLBACK_REASONS, ENGINE_NAMES, ENGINE_TRANSP
 from .bounded_execution import ExecutionError, MAX_PROMPT_BYTES, BOUNDED_PROFILE, profile_actions, profile_status, route_unavailable
 from .orchestrator import (GAP_CHARS, MIN_ATTEMPT_SECONDS, clear_usage_limit, model_refused, remember_model_refusal, remember_usage_limit, usage_cooldowns,
                            cut_profile_fact, read_text_block)
+from .effect_ledger import work_stop_requested
 from .orchestrator import NOT_JUDGED, NOT_REACHED, OWNER_NEEDED, REACHED, UNJUDGED, stall_window
 from .file_workspace import FileWorkspace
 from .gmail import GMAIL_CONNECTOR_ID
@@ -2367,7 +2368,8 @@ class WorkExecutor:
         run.response=service._with_payment_autonomy_closing(job['id'],run.response)
         # #1486: a Work judged to have reached its outcome saves the function libraries it proposed; #2183: the
         # skills it learned are saved whatever the judgment (a stopped or broken-off Work never gets here).
-        run.response=service._settle_procedures(job['id'],run.response,ws.request_met(run.outcome,goal) and goal=='reached')
+        if not (job.get('owner_typed')==1 and work_stop_requested(service.store,job['id'])):
+            run.response=service._settle_procedures(job['id'],run.response,ws.request_met(run.outcome,goal) and goal=='reached')
         # #659: preparation answers are replayed into later turns. Scrub the
         # decorated answer and the unknown statement before comparing them.
         scrub=(lambda text:service.scrub_work_text(job['id'],text) if text else text) if prep.preparation_of(job.get('request_key')) else (lambda text:text)
@@ -2381,6 +2383,7 @@ class WorkExecutor:
             db.execute('BEGIN IMMEDIATE')
             if not self._read_checkpoint_can_settle(run, db=db):return False
             service.record_work_sources(job['id'],run.work_sources|set(getattr(run.work_capabilities[0],'private_provenance',()) or ()),db=db)
+            if self._settle_stopped(run,db):return
             # #1601: a replay's answer stays in its own Work row only; it never joins the conversation transcript.
             if not silent and not is_replay(job):
                 published_at=time.time()
@@ -2451,6 +2454,23 @@ class WorkExecutor:
             # #1907: no reply goes out, so delivery never clears the waiting 👀; clear it here.
             service._present_outcome(service.store.job(job['id']) or job,delivered=False,blocked=False)
             service.presence.pop(job['id'],None)
+
+    def _settle_stopped(self, run, db):
+        """#2214: a Work the owner started and then stopped ends with one line instead of its answer; False when it was not.
+
+        Read in the transaction that ends the Work, so a stop counts until its answer is committed.  An outcome Still
+        could not confirm is told as before.
+        """
+        service,job=self.service,run.job
+        if job.get('owner_typed')!=1 or run.outcome=='unknown' or not service._stopped_in(db,job['id']):return False
+        effect=service.work_effect_state(job['id'],run.claimed_at)
+        text=msg('continuity.stopped_here')+(' '+msg('continuity.stopped_changes_stay') if effect==ws.EFFECT_APPLIED else '')
+        run.outcome,run.response='cancelled',service._with_payment_autonomy_closing(job['id'],text,name=True)
+        db.execute("UPDATE jobs SET status=?,response=?,error=?,delivery=?,effect_state=? WHERE id=?",
+                   (run.outcome,run.response,msg('quickstart_service.cancelled_followup'),service.reply_delivery(job),effect,job['id']))
+        db.execute('INSERT INTO messages(role,content,channel,created,workspace_id,job_id,delivery_projection) VALUES (?,?,?,?,?,?,?)',
+                   ('assistant',run.response,job['channel'],time.time(),job.get('workspace_id'),job['id'],'system'))
+        return True
 
     def _host_failure_cause(self, run, exc):
         """#1531: what the owner reads when Still's own code failed outside the worker turn, or None for a typed failure.
@@ -2542,6 +2562,7 @@ class WorkExecutor:
             if run.outcome=='failed' and service._work_has_unknown_effect(job['id']):
                 run.outcome,report='unknown',None
                 transcript=run.reply_notice+msg('compose.i_couldn_t_complete_this_request', reason=run.response)
+            if self._settle_stopped(run,db):return
             goal_outcome,effect_state=service.run_goal_outcome(run),service.work_effect_state(job['id'],run.claimed_at)
             changed=db.execute("UPDATE jobs SET status=?,error=?,delivery=?,owner_cause=COALESCE(?,owner_cause),goal_outcome=?,effect_state=? WHERE id=? AND status='running'",
                                (run.outcome,run.response,service.reply_delivery(job),report,goal_outcome,effect_state,job['id'])).rowcount
@@ -2602,6 +2623,9 @@ class WorkExecutor:
                 if callable(forget):forget(job['id'])
             except Exception:
                 pass   # Browser settings cleanup must not fail the Work's finish.
+            # #2214: a stopped Work asks the owner for nothing; a request it made as the stop arrived goes too.
+            service._put_browser_request(job['id'],None)
+            return
         # #709: a login page during this run: show the window now that the
         # run released the profile, and ask the owner to log in.  #752: only
         # when the Work did not succeed; a reached goal did not need it.  #978: a sign-in

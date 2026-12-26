@@ -18,6 +18,7 @@ from .quickstart_service import (ALREADY_RETRIED_REFUSAL, EFFECT_RETRY_REFUSAL, 
                                  LedgerSuperseded, msg, om, owner_cause, prep, preview_text, ProviderError,
                                  report_statement, ToolError, tried_statement, work_source_records,
                                  worker_directed_refusal, ws)
+from .agent_runtime import WORK_STOP_KEEP, WORK_STOP_KEY
 
 
 class Continuity:
@@ -473,7 +474,36 @@ class Continuity:
             # answer; cancelling it withdraws the request, so the answer continues nothing.
             service.store.remove_telegram_photo(work_id)
             return True,msg('quickstart_service.cancelled_location')
-        return False,msg('service.the_previous_request_is_already_running')
+        stopping=self._stop_owner_work(work_id)
+        return (True,stopping) if stopping else (False,msg('service.the_previous_request_is_already_running'))
+
+    def _stop_owner_work(self, work_id):
+        """#2214: end a Work the owner started that is running, or that waits for an approval; what the owner is told, or None.
+
+        One transaction reads the Work's state and settles it, so a Work that ended meanwhile is left as it ended.  A
+        running one gets the durable Stop its next step, its CLI and its finish read; one waiting for an approval is
+        cancelled, which voids that request.  Nothing is approved, sent or undone.
+        """
+        service=self.service
+        with service.lock:
+            waiting=service._browser_request(work_id) or {}
+            with service.store.db() as db:
+                db.execute('BEGIN IMMEDIATE')
+                job=db.execute('SELECT status,owner_typed FROM jobs WHERE id=?',(work_id,)).fetchone()
+                running=bool(job) and job['status']=='running'
+                # An approval pressed a moment before queued the Work again: the stop is the newer word.
+                waits=bool(job) and bool(waiting) and (job['status']=='queued' or ws.is_resumable_continuation(job['status']))
+                if not job or job['owner_typed']!=1 or not (running or waits):return None
+                if running:
+                    service.store.append_config_list(WORK_STOP_KEY,work_id,WORK_STOP_KEEP,db=db)
+                    # What the owner had added to it ends with it, and does not run as a request of its own.
+                    db.execute("UPDATE jobs SET status='cancelled',error=?,delivery='cancelled' WHERE status='queued' "
+                               "AND relation_kind='steer' AND related_job_id=?",(msg('quickstart_service.cancelled_followup'),work_id))
+                else:db.execute("UPDATE jobs SET status='cancelled',error=? WHERE id=?",
+                                (msg('quickstart_service.cancelled_followup'),work_id))
+            if waiting:service._put_browser_request(work_id,None,expected=waiting)
+        text=msg('continuity.stopping_work') if running else msg('continuity.stopped_waiting_work')
+        return text+(' '+msg('continuity.stopped_changes_stay') if service.work_effect_state(work_id)==ws.EFFECT_APPLIED else '')
 
     def can_preview(self, job):
         """#407: whether this Work's first plan may write a preview the owner reads before it runs.

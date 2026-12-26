@@ -15462,5 +15462,29 @@
   "en": "· Net deposits and withdrawals: {value}",
   "ja": "· 累計の純入出金: {value}",
   "zh": "· 累计净出入金：{value}"
+ },
+ "continuity.stopping_work": {
+  "ko": "그 일을 멈출게요. 이미 실행 중인 단계만 끝나고 더 하지 않아요. 함께 부탁하신 다른 일이 있으면 다시 말해 주세요.",
+  "en": "I'm stopping that. Only a step already running will finish, and nothing more will run. If you also asked for something else, please tell me again.",
+  "ja": "その作業を止めます。すでに実行中の手順だけが終わり、その先は行いません。ほかのご依頼もあれば、もう一度お知らせください。",
+  "zh": "我会停止那件事。只有已在执行的步骤会结束，不会再继续。如果还有别的事要我做，请再告诉我一次。"
+ },
+ "continuity.stopped_waiting_work": {
+  "ko": "그 일을 멈추고 승인 요청을 거뒀어요. 그 요청은 보내지 않았어요. 함께 부탁하신 다른 일이 있으면 다시 말해 주세요.",
+  "en": "I stopped that and withdrew the approval request. The request was not sent. If you also asked for something else, please tell me again.",
+  "ja": "その作業を止め、承認のお願いを取り下げました。その依頼は送っていません。ほかのご依頼もあれば、もう一度お知らせください。",
+  "zh": "我已停止那件事并撤回了审批请求，该请求没有发出。如果还有别的事要我做，请再告诉我一次。"
+ },
+ "continuity.stopped_here": {
+  "ko": "요청하신 대로 이 일은 여기서 멈췄어요.",
+  "en": "As you asked, I stopped this here.",
+  "ja": "ご依頼どおり、この作業はここで止めました。",
+  "zh": "按你的要求，这件事已在此停止。"
+ },
+ "continuity.stopped_changes_stay": {
+  "ko": "멈추기 전에 끝난 변경은 그대로 남아 있어요.",
+  "en": "Changes made before the stop are still in place.",
+  "ja": "止める前に終わった変更はそのまま残っています。",
+  "zh": "停止前已完成的更改仍然保留。"
  }
 }

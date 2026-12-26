@@ -572,9 +572,9 @@ class G_LongResearch(PresenceEval):
             self.store.append_config_list(WORK_STOP_KEY, job['id'], WORK_STOP_KEEP)
 
         job, _ = self.research_turn('캠핑 의자 조사 좀 해줄래', EvalNet(), '의자 A가 가볍습니다.', think)
-        self.assertEqual(job['status'], 'failed')
+        self.assertEqual(job['status'], 'cancelled')   # #2214: a stop is not a failure
         [answer] = self.bubbles()
-        self.assertIn('멈춤을 요청해 다음 단계를 실행하지 않았어요', answer['text'])
+        self.assertIn('요청하신 대로 이 일은 여기서 멈췄어요.', answer['text'])
         self.assertNotIn('의자 A가 가볍습니다.', answer['text'])
 
     def test_text_cancel_withdraws_queued_work_through_the_state_machine(self):

@@ -607,11 +607,11 @@ class DurableStopTests(NativePresenceTestCase):
 
         self.during_model = stop_after_write
         job, _ = self.turn('메모 남기고 정리해줘')
-        self.assertEqual(job['status'], 'failed')
+        self.assertEqual(job['status'], 'cancelled')   # #2214: a stop is not a failure
         self.assertTrue(any(event['tool'] == 'save_note' and event['status'] == 'succeeded'
                             for event in self.store.task_events(job['id'])))
         [answer] = self.sends()
-        self.assertIn('멈춤을 요청해 다음 단계를 실행하지 않았어요', answer['text'])
+        self.assertIn('요청하신 대로 이 일은 여기서 멈췄어요.', answer['text'])
 
 
 class RestartRecoveryTests(NativePresenceTestCase):
