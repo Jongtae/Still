@@ -368,9 +368,11 @@ class Races(SameChat):
             self.service.steer_waits[tools.capabilities.job_id] = time.monotonic() + 1.5
             started = time.monotonic()
             self.typed()
-            self.assertLess(time.monotonic() - started, 1.5)
+            took.append(time.monotonic() - started)
+        took = []
         self.during(step)
         task = self.in_telegram(TASK)
+        self.assertLess(took[0], 1.5)
         self.assertEqual(self.steers(STOP), [task['id']])
 
     def test_a_work_that_ended_meanwhile_is_left_and_the_message_is_answered_once(self):
@@ -404,18 +406,40 @@ class Races(SameChat):
         self.finish()
         self.assertEqual(self.told()[len(before):], [msg('continuity.stopped_waiting_work')])
 
+    def test_a_work_waiting_for_an_approval_is_not_stopped_here_while_another_one_runs(self):
+        self.answering(False)
+        self.during(change)
+        task = self.in_telegram(TASK)
+        self.second_running()
+        stop = self.in_telegram(STOP, run=False)
+        self.assertIsNone(self.service.continuity._stop_owner_work(task['id'], message=stop))
+        self.assertEqual((self.job(STOP)['status'], self.service._browser_request(task['id'])['state']), ('queued', 'requested'))
+
+    def test_a_message_withdrawn_meanwhile_stops_nothing(self):
+        def step(tools):
+            stop = self.in_telegram(STOP, run=False)
+            with self.store.db() as db:
+                db.execute("UPDATE jobs SET status='cancelled' WHERE id=?", (stop['id'],))
+            stopped.append(self.service.continuity._stop_owner_work(self.job(TASK)['id'], message=stop))
+        stopped = []
+        self.service.consider_steer = lambda *args: False
+        self.answering(True)
+        self.during(step)
+        self.assertEqual((self.in_telegram(TASK)['status'], self.job(STOP)['status'], stopped), ('succeeded', 'cancelled', [None]))
+
     def test_a_message_that_already_started_is_not_answered_here_too(self):
         def step(tools):
             stop = self.in_telegram(STOP, run=False)
             with self.store.db() as db:
                 db.execute("UPDATE jobs SET status='running' WHERE id=?", (stop['id'],))
-            self.assertIsNone(self.service.continuity._stop_owner_work(self.job(TASK)['id'], message=stop))
+            stopped.append(self.service.continuity._stop_owner_work(self.job(TASK)['id'], message=stop))
             with self.store.db() as db:
                 db.execute("UPDATE jobs SET status='succeeded' WHERE id=?", (stop['id'],))
+        stopped = []
         self.service.consider_steer = lambda *args: False
         self.answering(True)
         self.during(step)
-        self.assertEqual((self.in_telegram(TASK)['status'], self.owner_rows(STOP)), ('succeeded', 0))
+        self.assertEqual((self.in_telegram(TASK)['status'], self.owner_rows(STOP), stopped), ('succeeded', 0, [None]))
 
     def test_a_reply_already_decided_but_not_committed_gives_way_to_the_stop(self):
         guard = self.service._continue_for_steers
