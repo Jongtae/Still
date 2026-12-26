@@ -376,6 +376,17 @@ class AfterTheStop(TwoMessengers):
         self.assertEqual(retried['related_job_id'], task['id'])
         self.assertEqual(self.service._browser_request(retried['id'])['state'], 'requested', codes)
 
+    def test_a_question_queued_before_the_stop_is_not_sent_after_it(self):
+        self.judged(False)
+        self.during(change)
+        task = self.in_telegram(TASK)
+        for kind in ('settings_change_proposed', 'preparation_proposed'):
+            self.service.queue_notification(self.store.job(task['id']), kind, fingerprint=kind)
+        self.in_slack()
+        waiting = {row['kind']: row['state'] for row in self.store.task_notifications(task['id'])}
+        self.assertEqual(waiting, {'browser_approval_needed': 'cancelled', 'settings_change_proposed': 'cancelled',
+                                   'preparation_proposed': 'cancelled'})
+
     def test_what_was_added_to_the_stopped_work_does_not_run_on_its_own(self):
         engine, added = self.judged(False), 'also add the address'
         choose = engine._choose
