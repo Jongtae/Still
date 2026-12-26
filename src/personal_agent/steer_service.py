@@ -299,17 +299,11 @@ class SteerService:
         becomes 👌.
         """
         service=self.service
-        # #308 S1: only a steer a delivered reply answered; one handed to a worker whose reply
-        # was dropped or never made runs as its own Work.
-        if not service.store.steer_answered(job['id']):return False
-        # A steered Work that then failed or ended unknown may never have read the steer
-        # (claimed, then the process or provider failed): the message runs as its own Work.
-        steered=service.store.job(job.get('related_job_id')) if job.get('relation_kind')=='steer' else None
-        if not steered or not ws.has_delivered_result(steered.get('status')):return False
-        # #1170: the outcome judgment read this message with the request (``evaluate_answer``) and found
-        # the reply did not serve them, so nothing shows it was handled: it runs as its own Work, which
-        # says why first (``steer_disposition_notice``), instead of being settled as applied.
-        if steered.get('goal_outcome')==ws.GOAL_NOT_REACHED:return False
+        # #2221: a message that already started as its own Work goes on as that Work (its own approval may
+        # be what queued it again), whatever the Work it once steered replied since.
+        if 'read_checkpoint_resume' in job or service.store.work_starts(job['id'])>1:return False
+        if not self.steer_settled(job):return False
+        steered=service.store.job(job['related_job_id'])
         # #308 S4: applied in the reply being written, or by the one second pass (S1).
         events=service._steer_events(steered['id'])
         text=STEER_SECOND_PASS_TEXT if 'continued' in events and 'continuation_failed' not in events else STEER_FOLDED_TEXT
@@ -321,6 +315,21 @@ class SteerService:
         if job.get('chat_id') and surface is not None and surface.capabilities.reactions:
             service._presence_call(surface,PRESENCE_REACT,job['chat_id'],source,DONE_REACTION)
         return True
+
+    def steer_settled(self, job):
+        """Whether a delivered reply of the Work queued ``job`` steered already covered it (#999)."""
+        service=self.service
+        # #308 S1: only a steer a delivered reply answered; one handed to a worker whose reply
+        # was dropped or never made runs as its own Work.
+        if not service.store.steer_answered(job['id']):return False
+        # A steered Work that then failed or ended unknown may never have read the steer
+        # (claimed, then the process or provider failed): the message runs as its own Work.
+        steered=service.store.job(job.get('related_job_id')) if job.get('relation_kind')=='steer' else None
+        if not steered or not ws.has_delivered_result(steered.get('status')):return False
+        # #1170: the outcome judgment read this message with the request (``evaluate_answer``) and found
+        # the reply did not serve them, so nothing shows it was handled: it runs as its own Work, which
+        # says why first (``steer_disposition_notice``), instead of being settled as applied.
+        return steered.get('goal_outcome')!=ws.GOAL_NOT_REACHED
 
     def _steer_events(self, work_id):
         """``{status: detail}`` of the content-free ``owner_steer`` events recorded on ``work_id`` (latest wins)."""
@@ -344,7 +353,10 @@ class SteerService:
         reply is its disposition.  No engine, site or task is consulted.
         """
         service=self.service
-        reason=(service._steer_events(job['id']).get(STEER_NOT_APPLIED) or {}).get('reason')
+        # #2221: a message's own refusal is only ever 'finished' (``judge_steer``). Any other reason on this Work is
+        # the one its finish guard recorded for messages that steered it, not for this one.
+        own=(service._steer_events(job['id']).get(STEER_NOT_APPLIED) or {}).get('reason')
+        reason=own if own=='finished' else None
         steered=service.store.job(job.get('related_job_id')) if not reason and job.get('relation_kind')=='steer' else None
         if steered:
             events=service._steer_events(steered['id'])

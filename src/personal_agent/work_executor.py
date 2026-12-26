@@ -281,6 +281,7 @@ class WorkExecutor:
                         protective_orders=service.preparations_service.protective_orders
                         revoke=protective_orders.typed_revoke_id(job)
                         if not revoke and service.fold_delivered_steer(job):return True
+                        service.store.close_unread_steer(job['id'])
                         service.current_work_id=job['id']
                         service.record_stage(job['id'],'queue_wait',job.get('created') or run.claimed_at)
                         if revoke:
@@ -394,6 +395,9 @@ class WorkExecutor:
         claim to Works for those lanes; None (the synchronous path) takes any.
         A candidate that cannot run yet is skipped; an owner Work behind it in
         the same conversation waits with it, so a conversation keeps its order.
+        #2221: that order is the order of the owner's acts: an owner Work queued again by an approval or
+        a finished setup stands where that act does, not where its first message was.  A message a
+        delivered reply already covered only has to be settled, so it waits for no other Work.
         """
         service=self.service
         with service.store.db() as db:
@@ -422,7 +426,10 @@ class WorkExecutor:
                     background+=1
                     if not self._line_run(active_keys):unrelated+=1
                 occupied.update(active_keys)
-            rows=db.execute("SELECT j.* FROM jobs j WHERE j.status='queued' ORDER BY j.created").fetchall()
+            rows=db.execute("SELECT j.* FROM jobs j WHERE j.status='queued' ORDER BY CASE WHEN j.owner_typed=1 THEN "
+                            "max(j.created,COALESCE((SELECT max(e.created) FROM tool_events e WHERE e.job_id=j.id AND "
+                            "e.tool IN ('action_continuation','settings_continuation') AND e.status='queued'),j.created)) "
+                            "ELSE j.created END,j.created,j.rowid").fetchall()
             candidates=[]
             for row in rows:
                 job=dict(row)
@@ -451,7 +458,9 @@ class WorkExecutor:
                                        (job['id'],)).fetchone() is not None
                         and not db.execute("SELECT 1 FROM messages WHERE job_id=? AND role='user' LIMIT 1",
                                            (job['id'],)).fetchone())
-                if owner and lane==LANE_WORK and conversation in waiting and not beside:continue
+                settled=(owner and lane==LANE_WORK and job.get('relation_kind')=='steer'
+                         and not service.store.work_starts(job['id'],db=db) and service.steer_service.steer_settled(job))
+                if owner and lane==LANE_WORK and conversation in waiting and not (beside or settled):continue
                 if lanes is not None and lane not in lanes:
                     if owner and lane==LANE_WORK:waiting.add(conversation)
                     continue
@@ -465,7 +474,7 @@ class WorkExecutor:
                 keys=self._admission_keys(db,job,chain,lane,owner)
                 # Only this first claim releases conv:. Once running, a beside
                 # Work holds it for subsequent messages like every owner Work.
-                if beside:keys.discard(('conv',*conversation))
+                if beside or settled:keys.discard(('conv',*conversation))
                 runnable=(capacity and not keys.intersection(occupied) and job['id'] not in held
                           and not flight and not any(ws.is_active(parent['status']) for parent in chain[1:]))
                 if runnable:
