@@ -9,7 +9,7 @@ Shared constants remain in quickstart_service, as in telegram_surface.
 from . import preparations as prep
 from . import work_status as ws
 from . import remote_login
-from .agent_runtime import ToolError, not_run
+from .agent_runtime import ToolError, WORK_STOPPED, not_run
 from .browser_session import ascii_host, login_window_url, page_reference, registrable_domain
 from .browser_jar import unexpired
 from .messages import msg
@@ -337,6 +337,8 @@ class BrowserSignin:
         found to change anything; only such a request may be withdrawn (``withdraw_unneeded_step``).
         """
         service=self.service
+        if service.continuity.stopped_by_owner(job):
+            raise not_run(ToolError(WORK_STOPPED,'stopped'))   # #2214: nothing is asked after the owner's stop
         if service.unattended_work(job) and not (loss_unknown or binding.get('action')=='self_set_write' and service.self_set_write_wait(job)):
             raise not_run(ToolError(UNATTENDED_APPROVAL_TEXT,'unattended_run'))  # #618: Still refused it, ran: false
         # #1456: a code run's request is approved as written (method, path, body), so its label is shown whole.

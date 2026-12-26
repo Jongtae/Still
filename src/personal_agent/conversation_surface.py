@@ -254,9 +254,16 @@ def contains_quote_entities(entities):
 
 def notice_binding(service, notification):
     """What a queued notice is bound to now (``{}`` when nothing), or None when it is no longer to be shown."""
-    from . import preparations as prep
+    from . import entrusted_lines, preparations as prep
     from .quickstart_service import MEMORY_PROMPT_KINDS, prepared_ids
     kind = notification['kind']
+    if (kind in (*OWNER_PROMPT_KINDS, *MEMORY_PROMPT_KINDS)
+            or kind.startswith((entrusted_lines.NOTICE_TERMS, entrusted_lines.NOTICE_PROTECTIVE))):
+        # #2214: a Work its owner stopped asks nothing, whenever it queued the question.  Both this and the stop hold
+        # ``service.lock``.  What only tells something that happened still goes out.
+        job = service.store.job(notification.get('job_id'))
+        if job and service.continuity.stopped_by_owner(job):
+            return None
     if kind == DELIVERY_UNKNOWN_KIND:
         # #842: told while its Work is still there to tell about.
         job = service.store.job(notification.get('job_id'))
@@ -317,7 +324,6 @@ def notice_binding(service, notification):
         # #719: one watch run the owner needs.
         watch_text = service.watch_notification_text(notification)
         return None if watch_text is None else {'watch_text': watch_text}
-    from . import entrusted_lines
     if kind.startswith(entrusted_lines.NOTICE_TERMS):
         # #2123: terms the owner's later words replaced are not offered.
         later = service.later_instructions

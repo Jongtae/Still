@@ -2376,7 +2376,8 @@ class WorkExecutor:
         run.response=service._with_payment_autonomy_closing(job['id'],run.response)
         # #1486: a Work judged to have reached its outcome saves the function libraries it proposed; #2183: the
         # skills it learned are saved whatever the judgment (a stopped or broken-off Work never gets here).
-        run.response=service._settle_procedures(job['id'],run.response,ws.request_met(run.outcome,goal) and goal=='reached')
+        if not service.continuity.stopped_by_owner(job):
+            run.response=service._settle_procedures(job['id'],run.response,ws.request_met(run.outcome,goal) and goal=='reached')
         # #659: preparation answers are replayed into later turns. Scrub the
         # decorated answer and the unknown statement before comparing them.
         scrub=(lambda text:service.scrub_work_text(job['id'],text) if text else text) if prep.preparation_of(job.get('request_key')) else (lambda text:text)
@@ -2390,6 +2391,7 @@ class WorkExecutor:
             db.execute('BEGIN IMMEDIATE')
             if not self._read_checkpoint_can_settle(run, db=db):return False
             service.record_work_sources(job['id'],run.work_sources|set(getattr(run.work_capabilities[0],'private_provenance',()) or ()),db=db)
+            if self._settle_stopped(run,db):return
             # #1601: a replay's answer stays in its own Work row only; it never joins the conversation transcript.
             if not silent and not is_replay(job):
                 published_at=time.time()
@@ -2460,6 +2462,18 @@ class WorkExecutor:
             # #1907: no reply goes out, so delivery never clears the waiting 👀; clear it here.
             service._present_outcome(service.store.job(job['id']) or job,delivered=False,blocked=False)
             service.presence.pop(job['id'],None)
+
+    def _settle_stopped(self, run, db):
+        """#2214: a Work the owner started and then stopped ends with one line instead of its answer; False when it was not.
+
+        Read in the transaction that ends the Work, so a stop counts until its answer is committed.  An outcome Still
+        could not confirm is told as before.
+        """
+        service,job=self.service,run.job
+        if job.get('owner_typed')!=1 or run.outcome=='unknown' or not service._stopped_in(db,job['id']):return False
+        run.outcome='cancelled'
+        run.response=service.continuity.end_stopped(db,job,service.reply_delivery(job),service.work_effect_state(job['id'],run.claimed_at))
+        return True
 
     def _host_failure_cause(self, run, exc):
         """#1531: what the owner reads when Still's own code failed outside the worker turn, or None for a typed failure.
@@ -2551,6 +2565,7 @@ class WorkExecutor:
             if run.outcome=='failed' and service._work_has_unknown_effect(job['id']):
                 run.outcome,report='unknown',None
                 transcript=run.reply_notice+msg('compose.i_couldn_t_complete_this_request', reason=run.response)
+            if self._settle_stopped(run,db):return
             goal_outcome,effect_state=service.run_goal_outcome(run),service.work_effect_state(job['id'],run.claimed_at)
             changed=db.execute("UPDATE jobs SET status=?,error=?,delivery=?,owner_cause=COALESCE(?,owner_cause),goal_outcome=?,effect_state=? WHERE id=? AND status='running'",
                                (run.outcome,run.response,service.reply_delivery(job),report,goal_outcome,effect_state,job['id'])).rowcount
@@ -2605,12 +2620,15 @@ class WorkExecutor:
         service=self.service
         job=run.job
         if is_replay(job):return True   # #1601: nothing follows a replay
-        if run.outcome=='cancelled':
+        if run.outcome=='cancelled' or service.continuity.stopped_by_owner(job):
             try:
                 forget=getattr(service.browser_profile,'forget_work',None)
                 if callable(forget):forget(job['id'])
             except Exception:
                 pass   # Browser settings cleanup must not fail the Work's finish.
+            # #2214: a stopped Work asks the owner for nothing; a request it made as the stop arrived goes too.
+            service._put_browser_request(job['id'],None)
+            return
         # #709: a login page during this run: show the window now that the
         # run released the profile, and ask the owner to log in.  #752: only
         # when the Work did not succeed; a reached goal did not need it.  #978: a sign-in

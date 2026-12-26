@@ -7169,6 +7169,7 @@ class AgentService:
         # Recovery runs before any reply is delivered, so the reply carries it.
         for work_id in running:
             try:
+                self.continuity.end_stopped_by_restart(work_id)
                 line = self.payment_autonomy_closing(work_id, name=True)
                 if line:
                     with self.store.db() as db:
