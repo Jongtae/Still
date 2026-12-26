@@ -86,6 +86,13 @@ ANSWERS = {
                  'and what applied before keeps applying'),
 }
 
+#: #2223: what an answer to a card that asks for several numbered changes does.
+TOGETHER_ANSWERS = ('approve lets the numbered actions run, each once and exactly as shown. An empty parts approves every '
+                    'one of them, so leave it empty only when the act says yes without singling any out. An act that says '
+                    'yes to some of them, by number or by name, to all but some, or to some first or for now, is approve '
+                    'with exactly the numbers it says yes to in parts; it is not change. change is only for an act that '
+                    'wants what an entry says to be different. decline stops all of them')
+
 
 def _bounded(text):
     text = str(text or '')
@@ -327,7 +334,12 @@ class OwnerActs:
                 if not current:
                     continue
                 requested = float(current[1].get('requested_at') or 0)
-                items.append({**base, 'kind': KIND_STEP, 'shown_text': service.browser_step_prompt(notification['job_id']),
+                from .browser_signin import step_items
+                # #2223: a card that asks for several changes is judged on all their descriptions, uncut.
+                together = service.browser_signin.together_text(notification['job_id'])
+                items.append({**base, 'kind': KIND_STEP,
+                              'shown_text': together or service.browser_step_prompt(notification['job_id']),
+                              **({'entries': len(step_items(current[1], 'requested'))} if together else {}),
                               'shown_at': max(requested, float(sent_at or 0)), 'expires_at': requested + PAYMENT_APPROVAL_SECONDS})
             elif kind in MEMORY_PROMPT_KINDS:
                 binding = service.memory_binding(notification)
@@ -426,7 +438,8 @@ class OwnerActs:
         target that showed nothing open settles nothing.  Returns
         ``{item, approve, rest, parts}``; a reaction has no rest.  ``parts``
         (#424) are numbered entries the act alone answers; an act that answers
-        part of an item settles nothing.
+        part of an item settles nothing, except a yes to numbers on a card that
+        asks for several changes, each approved on its own (#2223).
         """
         service = self.service
         items = self.open_items(job, before=before, target=target, act=None if reaction else act)
@@ -435,9 +448,10 @@ class OwnerActs:
         if not items:
             return None
         now = time.time()
-        shown = [{'id': item['id'], 'kind': item['kind'], 'shown_text': _bounded(item['shown_text']),
+        shown = [{'id': item['id'], 'kind': item['kind'],
+                  'shown_text': item['shown_text'] if item.get('entries') else _bounded(item['shown_text']),
                   'shown_at': _ago(now, item['shown_at']), 'expires_at': _until(now, item['expires_at']),
-                  'answers': ANSWERS[item['kind']]} for item in items]
+                  'answers': TOGETHER_ANSWERS if item.get('entries') else ANSWERS[item['kind']]} for item in items]
         how = 'a reaction on' if reaction else 'a reply to'
         described = f'{how} the message that showed {", ".join(item["id"] for item in items)}' if target is not None else ''
         quoted = next((item['quoted'] for item in items if item.get('quoted')), None)
@@ -468,7 +482,7 @@ class OwnerActs:
         if answer['answer'] not in allowed:
             return None
         parts = answer.get('parts') or []
-        if parts:
+        if parts and not (item.get('entries') and answer['answer'] == 'approve' and max(parts) <= item['entries']):
             # #424: part of an item is not what was shown, so nothing executes (as a change).
             return None
         result = {'item': item, 'approve': answer['answer'] == 'approve', 'rest': '' if reaction else answer['rest'],
@@ -541,7 +555,7 @@ class OwnerActs:
                 service.store.update_notification(notification['id'], 'budget_continue_answered')
         elif kind == KIND_STEP:
             current = service.open_step_notification(service.store.notification(ref['notification_id']))
-            result['text'] = (service.answer_step_approval(current[0], approve) if current
+            result['text'] = (service.answer_step_approval(current[0], approve, answer.get('parts') or ()) if current
                               else msg('notice.step_approval_stale'))
         elif kind == KIND_MEMORY_PROPOSAL:
             with service.lock:

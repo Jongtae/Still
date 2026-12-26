@@ -637,7 +637,7 @@ class Buttons(SlackCase):
                                                          'requested_at': time.time()}), \
                 mock.patch.object(type(self.service), 'browser_step_prompt', lambda service, work_id: '결제 승인 요청'), \
                 mock.patch.object(type(self.service), 'answer_step_approval',
-                                  lambda service, notification, approve: answered.append(approve) or '진행합니다'):
+                                  lambda service, notification, approve, parts=(): answered.append(approve) or '진행합니다'):
             self.service.deliver_notification()
             sent = self.store.notification(row['id'])
             self.assertNotIn('Mac의 Still', self.fake.messages[slack_ts(sent['message_id'])]['text'])
