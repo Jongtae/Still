@@ -495,8 +495,9 @@ class Continuity:
                 # An approval pressed a moment before queued the Work again: the stop is the newer word.
                 waits=bool(job) and bool(waiting) and (job['status']=='queued' or ws.is_resumable_continuation(job['status']))
                 if not job or job['owner_typed']!=1 or not (running or waits):return None
+                # Also for a waiting Work: the tail of the run that just ended still reads it.
+                service.store.append_config_list(WORK_STOP_KEY,work_id,WORK_STOP_KEEP,db=db)
                 if running:
-                    service.store.append_config_list(WORK_STOP_KEY,work_id,WORK_STOP_KEEP,db=db)
                     # What the owner had added to it ends with it, and does not run as a request of its own.
                     db.execute("UPDATE jobs SET status='cancelled',error=?,delivery='cancelled' WHERE status='queued' "
                                "AND relation_kind='steer' AND related_job_id=?",(msg('quickstart_service.cancelled_followup'),work_id))

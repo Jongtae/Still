@@ -282,6 +282,22 @@ class Races(TwoMessengers):
         self.service._with_disclosures = with_stop
         self.assertEqual(self.in_telegram(TASK)['status'], 'cancelled')
 
+    def test_a_stop_between_the_answer_and_its_follow_up_questions_leaves_none(self):
+        self.judged(False)
+        self.during(change)
+        tail = self.service._after_work
+
+        def after(run):
+            if run.job['id'] == self.job(TASK)['id']:
+                self.in_slack()
+            return tail(run)
+        self.service._after_work = after
+        with mock.patch.object(self.service, 'offer_browser_login') as sign_in, \
+                mock.patch.object(self.service, 'queue_settings_confirmation') as settings:
+            task = self.in_telegram(TASK)
+        self.assertEqual((task['status'], sign_in.called), ('cancelled', False))
+        self.assertNotIn(task['id'], [call.args[0]['id'] for call in settings.call_args_list])
+
     def approval(self):
         self.judged(False)
         self.during(change)
