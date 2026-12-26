@@ -1300,6 +1300,20 @@ class QuickStore:
         """Unclaim the unanswered steers handed over since ``since``: that attempt's reply is not delivered (#308 S1)."""
         db.execute('UPDATE work_steers SET delivered_at=NULL WHERE job_id=? AND answered_at IS NULL AND delivered_at>=?',(job_id,since))
 
+    def work_starts(self, job_id, db=None):
+        """How often Work ``job_id`` was claimed to run: each claim stores the owner's message once."""
+        if db is None:
+            with self.db() as conn:return self.work_starts(job_id,db=conn)
+        return db.execute("SELECT count(*) FROM messages WHERE job_id=? AND role='user'",(job_id,)).fetchone()[0]
+
+    def close_unread_steer(self, source_job_id):
+        """#2221: this message runs as its own Work now, so the Work it was meant for is not handed it later too.
+
+        Not fenced: it runs before the Work's budget epoch is bound, and it holds whichever run of the message does it.
+        """
+        with self.db() as db:
+            db.execute('DELETE FROM work_steers WHERE source_job_id=? AND delivered_at IS NULL',(source_job_id,))
+
     def steer_answered(self, source_job_id):
         """True when a reply the steered Work delivered was made after its worker had this message (#308 S1)."""
         with self.db() as db:
