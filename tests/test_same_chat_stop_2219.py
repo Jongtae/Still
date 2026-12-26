@@ -6,7 +6,10 @@ message is answered, not steered.  Anything else goes the way it went.
 Evidence class: model-free.  Telegram and Slack ingestion, routing, the executor and the store are real; the CLI and the
 judgments are scripted, so nothing here says how a real model reads a message (evals/records/2219-same-chat-stop).
 """
+import contextlib
 import threading
+import time
+from unittest import mock
 
 from personal_agent import preparations as prep
 from personal_agent.conversation_handoff import FOLLOWUP_CANCEL, FOLLOWUP_CORRECTION, FOLLOWUP_REFERENCE
@@ -16,6 +19,7 @@ import test_stop_ends_running_work_2214 as stop_2214
 from test_stop_ends_running_work_2214 import CHAT, GENERATION, STOP, TASK, change
 
 OTHER = 'find a cafe near the first place'
+ADDITION = 'also add the address'
 STOPPING = msg('continuity.stopping_work')
 FAILS = 'fails'
 
@@ -40,6 +44,10 @@ class SameChat(stop_2214.TwoMessengers):
             self.asked.append((kind, said))
             if before:
                 before(kind)
+            if said == ADDITION:
+                kind, answer = 'running-work-steer', 'steer' if kind == 'running-work-steer' else 'none-of-these'
+                return SelectionDecision(OUTCOME_DECIDED, 'steer:' + self.job(TASK)['id'] if answer == 'steer' else answer,
+                                         candidates, fixture_confidence())
             answer = steer if kind == 'running-work-steer' else relation
             if answer == FAILS:
                 raise RuntimeError('judgment failed')
@@ -69,6 +77,12 @@ class SameChat(stop_2214.TwoMessengers):
         thread.start()
         thread.join(30)
 
+    def deliver(self):
+        """As the live loop does: until nothing is left to send."""
+        sent = None
+        while sent != (sent := (len(self.telegram), len(self.slack.posted()))):
+            super().deliver()
+
     def finish(self):
         self.deliver()
         while self.service.run_one():
@@ -94,6 +108,19 @@ class SameChat(stop_2214.TwoMessengers):
         self.service.conversation_focus.record(
             type('Seen', (), {'intent': 'conversation', 'authority': 'owner', 'argument': None})(), work['id'])
         return work
+
+    def slow(self, kind):
+        """``kind`` answers only once ``late`` is set (or the test is long over)."""
+        self.late = threading.Event()
+        self.addCleanup(self.late.set)
+        return lambda asked: self.late.wait(25) if asked == kind else None
+
+    @staticmethod
+    def waits(seconds):
+        stack = contextlib.ExitStack()
+        for module in ('steer_service', 'work_executor'):
+            stack.enter_context(mock.patch(f'personal_agent.{module}.STEER_JUDGMENT_WAIT_SECONDS', seconds, create=True))
+        return stack
 
     def second_running(self):
         """Another Work of this chat, running in its own lane."""
@@ -139,6 +166,23 @@ class AStopInItsOwnChat(SameChat):
         self.finish()
         self.assertEqual(self.told(), [STOPPING, msg('continuity.stopped_here') + ' ' + msg('continuity.stopped_changes_stay')])
 
+    def test_a_change_already_made_is_told_once_with_the_answer(self):
+        made = '{"host_action":"api_request","declared_effect":"mutate","evidence":{"status":200}}'
+        for before in (True, False):        # before the stop, or while its answer is still unsent
+            with self.subTest(before=before):
+                self.setUp()
+
+                def step(tools):
+                    if before:
+                        self.record(tools, 'succeeded', made)
+                    self.typed()
+                    if not before:
+                        self.record(tools, 'succeeded', made)
+                self.during(step)
+                self.in_telegram(TASK)
+                self.finish()
+                self.assertEqual(self.told(), [STOPPING + ' ' + msg('continuity.stopped_changes_stay')])
+
     def test_the_other_running_work_goes_on(self):
         self.during(lambda tools: (self.second_running(), self.typed()))
         self.assertEqual(self.in_telegram(TASK)['status'], 'cancelled')
@@ -172,9 +216,45 @@ class WhenTheJudgmentsDisagreeOrFail(SameChat):
                 self.finish()
                 self.assertEqual((self.steers(STOP), self.told()), ([], [STOPPING]))
 
-    def test_a_cancel_of_one_work_steered_to_another_stops_neither(self):
-        task = self.outcome(second=True, steer='other')
-        self.assertEqual((task['status'], self.steers(STOP)), ('succeeded', [self.job(OTHER)['id']]))
+    def test_with_two_running_an_unnamed_one_is_asked_about_and_nothing_stops(self):
+        for steer in ('wait', 'beside', 'other', None):
+            with self.subTest(steer=steer):
+                task = self.outcome(second=True, steer=steer)
+                self.assertEqual((task['status'], self.job(OTHER)['status']), ('succeeded', 'running'))
+                self.assertFalse(self.store.config(stop_2214.WORK_STOP_KEY, []))
+                self.finish()
+                asked = [text for text in self.told() if TASK in text and OTHER in text]
+                self.assertEqual(asked, [msg('continuity.which_to_stop', works=f'· {TASK}\n· {OTHER}')])
+                self.assertEqual((self.steers(STOP), self.owner_rows(STOP), self.stop_turns), ([], 1, 0))
+
+    def test_the_messages_own_turn_does_not_guess_either(self):
+        self.answering(True, True, steer='beside', before=self.slow('conversation-followup'))
+        kept = self.reservation()
+
+        def step(tools):
+            self.second_running()
+            self.typed()
+            self.assertEqual(self.job(STOP)['status'], 'queued', 'the follow-up answer came too late to act on')
+            self.late.set()
+            thread = threading.Thread(target=self.service.run_one)
+            thread.start()
+            thread.join(30)
+        self.during(step)
+        with self.waits(2):
+            task = self.in_telegram(TASK)
+        self.finish()
+        self.assertEqual((task['status'], self.job(OTHER)['status']), ('succeeded', 'running'))
+        self.assertEqual(len([text for text in self.told() if TASK in text and OTHER in text]), 1)
+        self.assertEqual((self.service.preparations.get(kept)['state'], self.stop_turns), (prep.STATE_SCHEDULED, 0))
+
+    def test_stopping_an_addition_stops_the_work_it_was_added_to(self):
+        self.answering(about=ADDITION)
+        self.during(lambda tools: (self.typed(ADDITION), self.typed()))
+        task = self.in_telegram(TASK)
+        self.finish()
+        self.assertEqual((task['status'], self.job(ADDITION)['status'], self.job(STOP)['related_job_id']),
+                         ('cancelled', 'cancelled', task['id']))
+        self.assertEqual(self.told(), [STOPPING])
 
     def test_without_a_cancel_the_message_is_a_steer_as_before(self):
         for relation in (FOLLOWUP_CORRECTION, FOLLOWUP_REFERENCE, 'none-of-these', None, FAILS):
@@ -226,6 +306,32 @@ class Races(SameChat):
                 self.assertEqual(self.in_telegram(TASK)['status'], 'cancelled')
                 self.finish()
                 self.assertEqual(self.told(), [STOPPING])
+
+    def test_a_slow_follow_up_answer_does_not_make_a_correction_miss_its_work(self):
+        for steer in ('steer', 'beside'):
+            with self.subTest(steer=steer):
+                self.setUp()
+                self.answering(steer=steer, before=self.slow('conversation-followup'))
+                self.during(lambda tools: self.typed())
+                with self.waits(2):
+                    started = time.monotonic()
+                    task = self.in_telegram(TASK)
+                self.assertLess(time.monotonic() - started, 15)
+                self.assertEqual(task['status'], 'succeeded', 'a late cancel is ignored')
+                self.assertEqual(self.steers(STOP), [task['id']] if steer == 'steer' else [])
+                self.assertEqual('beside' in self.service._steer_events(self.job(STOP)['id']), steer == 'beside')
+
+    def test_a_finish_guard_already_waiting_shortens_the_wait(self):
+        self.answering(before=self.slow('conversation-followup'))
+
+        def step(tools):
+            self.service.steer_waits[tools.capabilities.job_id] = time.monotonic() + 1.5
+            started = time.monotonic()
+            self.typed()
+            self.assertLess(time.monotonic() - started, 1.5)
+        self.during(step)
+        task = self.in_telegram(TASK)
+        self.assertEqual(self.steers(STOP), [task['id']])
 
     def test_a_work_that_ended_meanwhile_is_left_and_the_message_is_answered_once(self):
         read = self.service.owner_acts.read

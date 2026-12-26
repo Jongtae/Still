@@ -316,7 +316,7 @@ class WorkExecutor:
                 finally:
                     try:service._settle_work_judgments(run)
                     finally:
-                        service.steer_closed.discard(job['id'])
+                        service.steer_closed.discard(job['id']);service.steer_waits.pop(job['id'],None)
                         service.live_workers.pop(job['id'],None)
                         service.live_acknowledgements.pop(job['id'],None)
                 service._after_work(run)
@@ -707,8 +707,8 @@ class WorkExecutor:
                     cancelled,run.response=service.cancel_focused_work(previous,run.connector_owner)
                 service.record_continuity(job['id'],previous['id'],relation,
                                        executed=cancelled,
-                                       reason=None if cancelled else run.response)
-                if cancelled:
+                                       reason=run.response if cancelled is False else None)
+                if cancelled is not False:   # #2219: None - the owner is asked which Work to stop
                     # The turn ends here: its unused plan is settled first, so its charge is in the record.
                     service.settle_early_judgment(run.early_plan)
                     run.early_plan=None
@@ -1318,6 +1318,7 @@ class WorkExecutor:
     def _await_steer_judgments(self, work_id):
         """#308 S1: wait, bounded, for steer judgments of messages that arrived while this Work ran."""
         service=self.service
+        service.steer_waits[work_id]=time.monotonic()+STEER_JUDGMENT_WAIT_SECONDS
         with service.steer_judged:
             service.steer_judged.wait_for(lambda:not service.steer_judging.get(work_id),timeout=STEER_JUDGMENT_WAIT_SECONDS)
 

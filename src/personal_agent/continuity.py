@@ -18,6 +18,7 @@ from .quickstart_service import (ALREADY_RETRIED_REFUSAL, EFFECT_RETRY_REFUSAL, 
                                  LedgerSuperseded, msg, om, owner_cause, prep, preview_text, ProviderError,
                                  report_statement, ToolError, tried_statement, work_source_records,
                                  worker_directed_refusal, ws)
+from .entrusted_lines import excerpt
 from .agent_runtime import WORK_STOP_KEEP, WORK_STOP_KEY, work_stop_requested
 
 
@@ -81,7 +82,12 @@ class Continuity:
             FOLLOWUP_RETRY,FOLLOWUP_REFERENCE,FOLLOWUP_CANCEL,FOLLOWUP_CORRECTION,
         } or not isinstance(judged.work,int) or not 0<=judged.work<len(candidates):
             return None
-        return {'relation':judged.value,'previous':candidates[judged.work],'source':judged.source}
+        previous=candidates[judged.work]
+        if judged.value==FOLLOWUP_CANCEL and previous.get('relation_kind')=='steer':
+            # #2219: what the owner added to a running Work is part of it, so stopping it means that Work.
+            steered=service.store.job(previous['related_job_id'])
+            if steered and steered['status']=='running':previous=steered
+        return {'relation':judged.value,'previous':previous,'source':judged.source}
 
     def followup_candidates(self, current_work_id):
         """The Works a short follow-up may continue, most recent first (#1087).
@@ -482,36 +488,42 @@ class Continuity:
             # answer; cancelling it withdraws the request, so the answer continues nothing.
             service.store.remove_telegram_photo(work_id)
             return True,msg('quickstart_service.cancelled_location')
-        stopping=self._stop_owner_work(work_id)
-        return (True,stopping) if stopping else (False,msg('service.the_previous_request_is_already_running'))
+        return self._stop_owner_work(work_id) or (False,msg('service.the_previous_request_is_already_running'))
 
-    def _stop_owner_work(self, work_id, message=None):
-        """#2214: end a Work the owner started that is running, or that waits for an approval; what the owner is told, or None.
+    def _stop_owner_work(self, work_id, message=None, *, named=False):
+        """#2214: end a Work the owner started that is running, or that waits for an approval; ``(stopped, what the owner is told)``, or None.
 
         One transaction reads the Work's state and settles it, so a Work that ended meanwhile is left as it ended.  A
         running one gets the durable Stop its next step, its CLI and its finish read; one waiting for an approval is
         cancelled, which voids that request.  Nothing is approved, sent or undone.
-        ``message`` (#2219): the owner's queued message in the Work's own chat that stops it while it runs.  It is
-        answered in the same transaction, so it is neither lost nor answered twice.
+        ``message`` (#2219): the owner's queued message in the Work's own chat, answered in the same transaction.  While
+        several Works run in that chat, one the steer judgment did not name too (``named``) is not guessed: the owner is
+        asked which one, nothing is stopped and ``stopped`` is None.
         """
         service=self.service
         with service.lock:
             waiting,ended=service._browser_request(work_id) or {},self.stopped_text(work_id)
-            stopping=msg('continuity.stopping_work')+self.changes_stay(work_id)
+            stopping=msg('continuity.stopping_work')+(ended.removeprefix(msg('continuity.stopped_here')) if message else self.changes_stay(work_id))
+            asker=message or service.store.job(service.current_work_id) or {}
             with service.store.db() as db:
                 db.execute('BEGIN IMMEDIATE')
-                job=db.execute('SELECT status,owner_typed,delivery FROM jobs WHERE id=?',(work_id,)).fetchone()
+                job=db.execute('SELECT status,owner_typed,delivery,channel,chat_id FROM jobs WHERE id=?',(work_id,)).fetchone()
                 running=bool(job) and job['status']=='running'
                 # An approval pressed a moment before queued the Work again: the stop is the newer word.
                 waits=bool(job) and bool(waiting) and (job['status']=='queued' or ws.is_resumable_continuation(job['status']))
                 if not job or job['owner_typed']!=1 or not (running or waits):return None
+                here=[] if named or (asker.get('channel'),asker.get('chat_id'))!=(job['channel'],job['chat_id']) else db.execute(
+                    "SELECT message FROM jobs WHERE status='running' AND channel=? AND chat_id IS ? AND id!=? ORDER BY created",
+                    (job['channel'],job['chat_id'],asker['id'])).fetchall()
+                unclear=running and len(here)>1
+                if unclear:stopping=msg('continuity.which_to_stop',works='\n'.join('· '+excerpt(row['message'],80) for row in here))
                 if message:
-                    source=db.execute('SELECT status FROM jobs WHERE id=?',(message['id'],)).fetchone()
-                    if not running or not source or source['status']!='queued':return None
+                    if not running or not db.execute("SELECT 1 FROM jobs WHERE id=? AND status='queued'",(message['id'],)).fetchone():return None
                     db.execute('INSERT INTO messages(role,content,channel,created,workspace_id,job_id) VALUES (?,?,?,?,?,?)',
                                ('user',message['message'],message['channel'],time.time(),message.get('workspace_id'),message['id']))
-                    self.record_continuity(message['id'],work_id,FOLLOWUP_CANCEL,executed=True,db=db)
+                    self.record_continuity(message['id'],work_id,FOLLOWUP_CANCEL,executed=not unclear,db=db)
                     self.complete_continuity_turn(message,stopping,db=db)
+                if unclear:return None,stopping
                 # Also for a waiting Work: the tail of the run that just ended still reads it.
                 service.store.append_config_list(WORK_STOP_KEY,work_id,WORK_STOP_KEEP,db=db)
                 if running:
@@ -527,7 +539,7 @@ class Continuity:
                                    "WHERE job_id=? AND role='assistant' AND COALESCE(delivery_projection,'') IN ('','system','blocked-turn'))",
                                    (ended,work_id))
             if waiting:service._put_browser_request(work_id,None,expected=waiting)
-        return stopping if running else msg('continuity.stopped_waiting_work')+self.changes_stay(work_id)
+        return True,stopping if running else msg('continuity.stopped_waiting_work')+self.changes_stay(work_id)
 
     def changes_stay(self, work_id):
         """#2214: the line that a stopped Work's finished changes stay, or ''; a step held as well does not hide them."""
@@ -540,12 +552,18 @@ class Continuity:
     def end_stopped(self, db, job, delivery, effect):
         """#2214: end a stopped Work with that one line, inside the caller's transaction; returns it.
 
-        #2219: stopped from its own chat, which has the answer to the stop, the line is sent only when it says more.
+        #2219: stopped from its own chat, the answer to the stop is that line.  What the Work's end adds joins it while
+        it is unsent; after that a line of its own goes out only for something not told yet.
         """
-        text=self.stopped_text(job['id'])
-        if text==msg('continuity.stopped_here') and db.execute(
-                "SELECT 1 FROM jobs WHERE related_job_id=? AND relation_kind='cancel' AND model='continuity' AND channel=? AND chat_id IS ?",
-                (job['id'],job['channel'],job['chat_id'])).fetchone():delivery='none'
+        text,head=self.stopped_text(job['id']),msg('continuity.stopping_work')
+        more=text.removeprefix(msg('continuity.stopped_here'))
+        told=db.execute("SELECT id,response,delivery FROM jobs WHERE related_job_id=? AND relation_kind='cancel' AND model='continuity' "
+                        "AND channel=? AND chat_id IS ? AND substr(response,1,?)=?",
+                        (job['id'],job['channel'],job['chat_id'],len(head),head)).fetchone()
+        if told and told['delivery']=='pending':
+            db.execute('UPDATE jobs SET response=? WHERE id=?',(head+more,told['id']))
+            db.execute("UPDATE messages SET content=? WHERE job_id=? AND role='assistant'",(head+more,told['id']))
+        if told and (told['delivery']=='pending' or more in told['response']):delivery='none'
         db.execute("UPDATE jobs SET status='cancelled',response=?,error=?,delivery=?,effect_state=? WHERE id=?",
                    (text,msg('quickstart_service.cancelled_followup'),delivery,effect,job['id']))
         db.execute('INSERT INTO messages(role,content,channel,created,workspace_id,job_id,delivery_projection) VALUES (?,?,?,?,?,?,?)',
@@ -687,8 +705,7 @@ class Continuity:
         service=self.service
         if db is None:
             with service.store.db() as conn:
-                conn.execute('BEGIN IMMEDIATE')
-                return self.complete_continuity_turn(job,response,conn)
+                conn.execute('BEGIN IMMEDIATE');return self.complete_continuity_turn(job,response,conn)
         service.record_work_sources(job['id'],{OWNER_CONVERSATION},db=db)
         service.store.require_read_checkpoint_writer(db)
         db.execute('INSERT INTO messages(role,content,channel,created,workspace_id,job_id,delivery_projection) VALUES (?,?,?,?,?,?,?)',

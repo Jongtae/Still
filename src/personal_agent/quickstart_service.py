@@ -805,7 +805,7 @@ class AgentService:
         # #308 S1: steer judgments in flight per running Work, and the Works that take no more
         # steers (the finish guard decided).  Memory only: after a restart nothing is running.
         self.steer_judging,self.steer_judged=collections.Counter(),threading.Condition()
-        self.steer_closed=set()
+        self.steer_closed,self.steer_waits=set(),{}   # #2219: until when a finish guard waits, per Work
         self.side_answer_flight=set()
         self.side_answer_lock=threading.Lock()
         self.side_answer_engine_factory=lambda:self.decision_routes.main_answer_engine()

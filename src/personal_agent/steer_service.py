@@ -6,11 +6,12 @@ service so existing callers and method patches retain their behavior.
 """
 
 import json
+import math
 import time
 
 from .quickstart_service import (DONE_REACTION, FOLLOWUP_CANCEL, JUDGMENT_NO, JUDGMENT_YES, LANE_COMMAND, LOG, MEMORY_OWNER,
                                  OUTCOME_DECIDED, PRESENCE_REACT, SIDE_ANSWER_DELIVERY_PASSES, STEER_EVENT,
-                                 STEER_FOLDED_TEXT, STEER_NOT_APPLIED, STEER_NOT_APPLIED_REASONS,
+                                 STEER_FOLDED_TEXT, STEER_JUDGMENT_WAIT_SECONDS, STEER_NOT_APPLIED, STEER_NOT_APPLIED_REASONS,
                                  STEER_ROUTING_ONLY_REASONS, STEER_SECOND_PASS_TEXT, VOICE_PREFERENCE_KEY,
                                  ExecutionError, MemoryService, WorkLedger, context_message, continuation_request,
                                  information_use, msg, prompt, ws)
@@ -72,11 +73,12 @@ class SteerService:
             if isinstance(running_id,list):
                 running=[job for work_id in running_id if (job:=service.store.job(work_id)) and job['status']=='running']
                 if not running:return False
+                started=time.monotonic()
                 relation=service.start_early_judgment(task_id,service.continuity_relation,text,current_work_id=task_id,keep=True)
                 judged=service.decision_judge.steers_running_work([
                     {'id':job['id'],'message':job['message'],'shown_plan':service.store.shown_preview(job['id'])}
                     for job in running],text)
-                if self.stop_in_chat(relation,judged,running,task_id,text):return True
+                if self.stop_in_chat(relation,judged,running,task_id,text,started):return True
                 if judged.outcome=='beside':
                     with service.store.db() as db:
                         db.execute('BEGIN IMMEDIATE')
@@ -113,25 +115,25 @@ class SteerService:
             LOG.warning('owner steer judgment failed (%s)',type(exc).__name__)
             return False
 
-    def stop_in_chat(self, relation, steered, running, task_id, text):
+    def stop_in_chat(self, relation, steered, running, task_id, text, started):
         """#2219: whether the message stops a running Work of its own chat; then it is answered and is not a steer.
 
-        The follow-up judgment names that Work, as for a stop from another chat (#2214).  The steer judgment has no answer
-        for a stop, so it only holds the stop back when it gave the message to another Work.  A message that answers
-        something waiting for the owner is that answer.  Otherwise nothing changes, also when a judgment fails.
+        The follow-up judgment names that Work, as for a stop from another chat (#2214).  While several run, the steer
+        judgment has to name it too, or the owner is asked which one (``_stop_owner_work``).  A message that answers
+        something waiting for the owner is that answer.  Otherwise nothing changes, also when the follow-up judgment
+        fails or takes longer than the running Works' finish guards leave to record a steer.
         """
         service=self.service
-        try:found=relation.result() or {}
-        except Exception as exc:
-            LOG.warning('follow-up judgment beside a steer failed (%s)',type(exc).__name__)
-            return False
+        until=min([started+STEER_JUDGMENT_WAIT_SECONDS,*(service.steer_waits.get(job['id'],math.inf) for job in running)])
+        try:found=relation.result(timeout=max(0,until-1-time.monotonic())) or {}
+        except Exception:return False
         work_id=found['previous']['id'] if found.get('relation')==FOLLOWUP_CANCEL else None
-        if work_id not in {job['id'] for job in running} or steered.outcome=='steer' and steered.value!=work_id:return False
+        if work_id not in {job['id'] for job in running}:return False
         job=service.store.job(task_id)
         surface=service.surface_of(job)
         if service.owner_acts.read(job,text,target=surface.reply_to(task_id) if surface else None,
                                    before=job.get('source_at') or job.get('created')):return False
-        return bool(service.continuity._stop_owner_work(work_id,message=job))
+        return bool(service.continuity._stop_owner_work(work_id,message=job,named=steered.value==work_id))
 
     def start_side_answer(self, running, task_id):
         """Reserve one queued, independent owner turn on the single-lane rollback path."""

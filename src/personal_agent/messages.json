@@ -15492,5 +15492,11 @@
   "en": "Changes made before the stop are still in place.",
   "ja": "止める前に終わった変更はそのまま残っています。",
   "zh": "停止前已完成的更改仍然保留。"
+ },
+ "continuity.which_to_stop": {
+  "ko": "지금 여러 일을 하고 있어요.\n{works}\n어느 일을 멈출까요? 멈출 일의 이름을 함께 말해 주세요. 그때까지 모두 계속할게요.",
+  "en": "I'm working on several things now.\n{works}\nWhich one should I stop? Please name it. Until then I'll keep going with all of them.",
+  "ja": "いま複数の作業をしています。\n{works}\nどれを止めましょうか。止める作業の名前も教えてください。それまではすべて続けます。",
+  "zh": "我现在正在做几件事。\n{works}\n要停止哪一件？请说出它的名称。在此之前我会全部继续。"
  }
 }
