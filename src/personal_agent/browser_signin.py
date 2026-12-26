@@ -713,8 +713,11 @@ class BrowserSignin:
                 current_job=db.execute('SELECT status FROM jobs WHERE id=?',(work_id,)).fetchone()
                 if not current_job or not ws.is_resumable_action_decision(current_job['status']):return False
                 at=time.time()
-                issued=step_row([{**item,'state':'issued','token':approval['approval_token'],'issued_at':at}
-                                 for item,approval in zip(chosen,approvals)])
+                # What an earlier card approved and the Work has not sent yet stays approved, until its own expiry.
+                issued=step_row([*({**item,'state':'issued','token':approval['approval_token'],'issued_at':at}
+                                   for item,approval in zip(chosen,approvals)),
+                                 *(item for item in step_items(actual,'issued')
+                                   if service.store.browser_step_approval_stands(item.get('token'),db=db))])
                 if left_out:issued['left_out']=left_out
                 requests[work_id]=issued
                 db.execute('INSERT INTO config VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value',
@@ -725,7 +728,7 @@ class BrowserSignin:
             try:
                 service.store.issue_browser_step_approvals(service.issuer_owner_id(job),work_id,
                     [tuple(item[key] for key in ('action','page_digest','target_digest','step_digest')) for item in chosen],
-                    on_issue=commit)
+                    on_issue=commit,keep=[item.get('token') for item in step_items(row,'issued')])
             except ValueError:
                 return result
             return result

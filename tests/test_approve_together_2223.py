@@ -163,6 +163,37 @@ class Together(test_owner_acts.OwnerActCase):
         self.assertIsNone(self.send('gamma'))
         self.assertEqual(self.sent, ['alpha', 'gamma'])
 
+    def test_a_later_card_keeps_what_was_approved_and_not_sent_yet(self):
+        for later, parts in (('gamma', ()), ('delta', (1,))):
+            with self.subTest(parts=parts):
+                self.work = self.new_work(later)
+                self.approved('alpha', 'beta')
+                self.assertIsNone(self.send('alpha'))
+                self.assertEqual(self.send(later), 'approval_required')
+                if parts:
+                    self.send('epsilon')
+                self.shown()
+                self.assertTrue(self.service._decide_browser_step(self.work, True, self.row()['offer_digest'], parts)['resumed'])
+                self.status(self.work, 'running')
+                note = self.service.action_continuation_note(self.store.job(self.work))
+                self.assertIn('beta', note)
+                if parts:
+                    self.assertEqual(self.send('epsilon'), 'approval_required')
+                self.assertEqual([self.send('beta'), self.send(later)], [None, None])
+                self.assertIsNotNone(self.send('beta'), 'still spent once')
+
+    def test_a_later_card_does_not_extend_or_revive_an_earlier_approval(self):
+        self.approved('alpha', 'beta')
+        with self.store.db() as db:
+            db.execute("UPDATE memory_approvals SET expires=1 WHERE state='issued'")
+        self.send('gamma')
+        self.shown()
+        self.service._decide_browser_step(self.work, True, self.row()['offer_digest'])
+        self.assertEqual([item['label'].split('\n')[0] for item in step_items(self.row())], ['Add gamma'])
+        self.status(self.work, 'running')
+        self.assertEqual(self.send('beta'), 'approval_required')
+        self.assertEqual(self.sent, [])
+
     def test_another_work_and_an_expired_approval_send_nothing(self):
         self.approved('alpha', 'beta')
         other = self.new_work('other')

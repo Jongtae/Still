@@ -2172,12 +2172,13 @@ class QuickStore:
             owner_id,work_id,[(action,page_digest,target_digest,step_digest)],ttl,now,
             on_issue and (lambda db,issued:on_issue(db,issued[0])))[0]
 
-    def issue_browser_step_approvals(self, owner_id, work_id, steps, ttl=600, now=None, on_issue=None):
+    def issue_browser_step_approvals(self, owner_id, work_id, steps, ttl=600, now=None, on_issue=None, keep=()):
         """Mint one one-time approval for each exact step the owner approved together (#2223), all or none.
 
         Each step is ``(action, page_digest, target_digest, step_digest)``: keyed digests (the step's
         arguments and the page state it was refused on) the service computes; no page text or typed
-        value reaches a row.
+        value reaches a row.  ``keep``: tokens of this Work the owner approved earlier for other steps,
+        unspent, which an approval for the same target does not replace.
         """
         # #1216: an authenticated API call above read is approved through the same one-time step approval;
         # #1456/#1470: so is a code run's state-changing request (``REQUEST_APPROVAL_ACTIONS``).
@@ -2193,9 +2194,11 @@ class QuickStore:
             db.execute('BEGIN IMMEDIATE')
             # One live approval per (owner, Work, target): a fresh decision replaces an unspent one.  Steps approved
             # in this one decision may share a target (several records added at one address).
+            kept=[self._exact_memory_token_lookup(token) for token in keep]
             for target_digest in {step[2] for step in steps}:
-                db.execute("UPDATE memory_approvals SET state='revoked',memory_key='' WHERE owner_key=? AND work_key=? AND action=? AND subject_id=? AND state='issued'",
-                           (owner_key,work_key,self.BROWSER_STEP_ACTION,target_digest))
+                db.execute("UPDATE memory_approvals SET state='revoked',memory_key='' WHERE owner_key=? AND work_key=? AND action=? AND subject_id=? AND state='issued' "
+                           f"AND token_hash NOT IN ({','.join('?'*len(kept))})",
+                           (owner_key,work_key,self.BROWSER_STEP_ACTION,target_digest,*kept))
             for action,page_digest,target_digest,step_digest in steps:
                 token=secrets.token_urlsafe(32)
                 issued.append({'approval_token':token,'action':action,'page_digest':page_digest,'target_digest':target_digest,
