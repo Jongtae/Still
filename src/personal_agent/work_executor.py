@@ -2462,13 +2462,8 @@ class WorkExecutor:
         """
         service,job=self.service,run.job
         if job.get('owner_typed')!=1 or run.outcome=='unknown' or not service._stopped_in(db,job['id']):return False
-        effect=service.work_effect_state(job['id'],run.claimed_at)
-        text=msg('continuity.stopped_here')+service.continuity.changes_stay(job['id'])
-        run.outcome,run.response='cancelled',service._with_payment_autonomy_closing(job['id'],text,name=True)
-        db.execute("UPDATE jobs SET status=?,response=?,error=?,delivery=?,effect_state=? WHERE id=?",
-                   (run.outcome,run.response,msg('quickstart_service.cancelled_followup'),service.reply_delivery(job),effect,job['id']))
-        db.execute('INSERT INTO messages(role,content,channel,created,workspace_id,job_id,delivery_projection) VALUES (?,?,?,?,?,?,?)',
-                   ('assistant',run.response,job['channel'],time.time(),job.get('workspace_id'),job['id'],'system'))
+        run.outcome='cancelled'
+        run.response=service.continuity.end_stopped(db,job,service.reply_delivery(job),service.work_effect_state(job['id'],run.claimed_at))
         return True
 
     def _host_failure_cause(self, run, exc):

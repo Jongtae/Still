@@ -487,10 +487,10 @@ class Continuity:
         """
         service=self.service
         with service.lock:
-            waiting=service._browser_request(work_id) or {}
+            waiting,ended=service._browser_request(work_id) or {},self.stopped_text(work_id)
             with service.store.db() as db:
                 db.execute('BEGIN IMMEDIATE')
-                job=db.execute('SELECT status,owner_typed FROM jobs WHERE id=?',(work_id,)).fetchone()
+                job=db.execute('SELECT status,owner_typed,delivery FROM jobs WHERE id=?',(work_id,)).fetchone()
                 running=bool(job) and job['status']=='running'
                 # An approval pressed a moment before queued the Work again: the stop is the newer word.
                 waits=bool(job) and bool(waiting) and (job['status']=='queued' or ws.is_resumable_continuation(job['status']))
@@ -501,8 +501,14 @@ class Continuity:
                     # What the owner had added to it ends with it, and does not run as a request of its own.
                     db.execute("UPDATE jobs SET status='cancelled',error=?,delivery='cancelled' WHERE status='queued' "
                                "AND relation_kind='steer' AND related_job_id=?",(msg('quickstart_service.cancelled_followup'),work_id))
-                else:db.execute("UPDATE jobs SET status='cancelled',error=? WHERE id=?",
-                                (msg('quickstart_service.cancelled_followup'),work_id))
+                else:
+                    db.execute("UPDATE jobs SET status='cancelled',error=? WHERE id=?",(msg('quickstart_service.cancelled_followup'),work_id))
+                    if job['delivery']=='pending':
+                        # Its answer, which asks for the approval, was not sent yet: the owner reads the stop instead.
+                        db.execute('UPDATE jobs SET response=? WHERE id=?',(ended,work_id))
+                        db.execute("UPDATE messages SET content=?,delivery_projection='system' WHERE id=(SELECT max(id) FROM messages "
+                                   "WHERE job_id=? AND role='assistant' AND COALESCE(delivery_projection,'') IN ('','system','blocked-turn'))",
+                                   (ended,work_id))
                 # A question of this Work not sent yet is not sent.
                 db.execute("UPDATE telegram_notifications SET state='cancelled' WHERE job_id=? AND state='queued' "
                            f"AND kind IN {ws.sql_in((*OWNER_PROMPT_KINDS,*MEMORY_PROMPT_KINDS))}",(work_id,))
@@ -512,6 +518,31 @@ class Continuity:
     def changes_stay(self, work_id):
         """#2214: the line that a stopped Work's finished changes stay, or ''; a step held as well does not hide them."""
         return ' '+msg('continuity.stopped_changes_stay') if 'effect' in self.service.continuation_reasons(work_id,'retry') else ''
+
+    def stopped_text(self, work_id):
+        """#2214: what a stopped Work says in its own chat, from its own records."""
+        return self.service._with_payment_autonomy_closing(work_id,msg('continuity.stopped_here')+self.changes_stay(work_id),name=True)
+
+    def end_stopped(self, db, job, delivery, effect):
+        """#2214: end a stopped Work with that one line, inside the caller's transaction; returns it."""
+        text=self.stopped_text(job['id'])
+        db.execute("UPDATE jobs SET status='cancelled',response=?,error=?,delivery=?,effect_state=? WHERE id=?",
+                   (text,msg('quickstart_service.cancelled_followup'),delivery,effect,job['id']))
+        db.execute('INSERT INTO messages(role,content,channel,created,workspace_id,job_id,delivery_projection) VALUES (?,?,?,?,?,?,?)',
+                   ('assistant',text,job['channel'],time.time(),job.get('workspace_id'),job['id'],'system'))
+        return text
+
+    def end_stopped_by_restart(self, work_id):
+        """#2214: a Work the owner had stopped when a restart cut it off ends as stopped, not as interrupted.
+
+        An outcome Still could not confirm keeps the restart's own account.
+        """
+        job=self.service.store.job(work_id)
+        if not job or job['status']!='interrupted' or not self.stopped_by_owner(job) or self.service._work_has_unknown_effect(work_id):return
+        with self.service.store.db() as db:
+            db.execute('BEGIN IMMEDIATE')
+            self.end_stopped(db,job,job['delivery'],job.get('effect_state'))
+        self.service._put_browser_request(work_id,None)
 
     def stopped_by_owner(self, job):
         """#2214: whether the owner stopped this Work of theirs, however it then ended."""

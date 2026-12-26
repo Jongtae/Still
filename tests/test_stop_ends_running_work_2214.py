@@ -240,6 +240,98 @@ class WhatTheOwnerReads(TwoMessengers):
         self.assertIn(msg('continuity.stopped_changes_stay'), self.slack.posted()[0])
 
 
+class TheAnswerThatAskedForIt(TwoMessengers):
+    """A Work whose answer asks for the approval, stopped before that answer went out."""
+    ASKS = 'Please approve the deposit.'
+
+    def waiting(self):
+        self.judged(False)
+        self.during(change)
+        self.engine.answers = [self.ASKS]
+        return self.in_telegram(TASK)
+
+    def transcript(self, work):
+        with self.store.db() as db:
+            return [row['content'] for row in db.execute(
+                "SELECT content FROM messages WHERE job_id=? AND role='assistant' ORDER BY id", (work,))]
+
+    def test_an_answer_not_sent_yet_becomes_the_stop(self):
+        task = self.waiting()
+        self.in_slack()
+        self.deliver()
+        self.assertEqual(self.told(), [msg('continuity.stopped_here')])
+        self.assertEqual(self.transcript(task['id']), [msg('continuity.stopped_here')])
+
+    def test_the_same_from_slack_stopped_in_telegram(self):
+        self.judged(False)
+        self.during(change)
+        self.engine.answers = [self.ASKS]
+        task = self.in_slack(TASK)
+        self.service.conversation_focus.record(
+            type('Seen', (), {'intent': 'conversation', 'authority': 'owner', 'argument': None})(), task['id'])
+        self.in_telegram(STOP)
+        self.deliver()
+        self.assertEqual((self.slack.posted(), self.told()),
+                         ([msg('continuity.stopped_here')], [msg('continuity.stopped_waiting_work')]))
+
+    def test_an_answer_being_sent_or_sent_stays_as_it_is(self):
+        for when in ('during', 'after'):
+            with self.subTest(when=when):
+                self.setUp()
+                task, send = self.waiting(), self.service.telegram_transport
+
+                def sending(url, body=None, headers=None, timeout=60):
+                    if url.endswith('/sendMessage') and when == 'during' and not self.job(STOP):
+                        self.in_slack()
+                    return send(url, body, headers, timeout)
+                self.service.telegram_transport = sending
+                self.service.deliver_one()
+                if when == 'after':
+                    self.in_slack()
+                self.deliver()
+                self.assertEqual([self.ASKS in text for text in self.told()], [True])
+                self.assertIn(self.ASKS, self.transcript(task['id'])[0])
+                self.assertEqual(self.job(TASK)['status'], 'cancelled')
+
+
+class ARestartBeforeTheEnd(TwoMessengers):
+    """Still stops while the stopped Work is still running, and starts again."""
+
+    def cut_off(self, *events, owner=1):
+        self.judged(False)
+        work = self.in_telegram(TASK, run=False)['id']
+        with self.store.db() as db:
+            db.execute("UPDATE jobs SET status='running',owner_typed=? WHERE id=?", (owner, work))
+            for status, detail in events:
+                db.execute('INSERT INTO tool_events(job_id,tool,status,detail,created) VALUES (?,?,?,?,?)',
+                           (work, 'api_request', status, detail, time.time()))
+        self.store.append_config_list(WORK_STOP_KEY, work, 200)
+        self.service.recover_interrupted_work()
+        self.deliver()
+        return self.job(TASK)
+
+    def test_it_ends_as_stopped(self):
+        task = self.cut_off(('succeeded', '{"host_action":"api_request","declared_effect":"mutate","evidence":{"status":200}}'))
+        self.assertEqual(task['status'], 'cancelled')
+        self.assertEqual(self.told(), [msg('continuity.stopped_here') + ' ' + msg('continuity.stopped_changes_stay')])
+
+    def test_an_unknown_effect_keeps_the_restarts_account(self):
+        task = self.cut_off(('failed', '{"host_action":"api_request","code":"effect_unknown","effect":"unknown","declared_effect":"mutate"}'))
+        self.assertEqual(task['status'], 'interrupted')
+        self.assertNotIn(msg('continuity.stopped_here'), ' '.join(self.told()))
+
+    def test_a_work_the_owner_did_not_type_is_interrupted_as_before(self):
+        self.assertEqual(self.cut_off(owner=0)['status'], 'interrupted')
+
+    def test_the_old_stop_does_not_hold_the_same_request_made_again(self):
+        task, again, codes = self.cut_off(), 'do that again', []
+        self.relations = {again: FOLLOWUP_RETRY}
+        self.during(lambda tools: codes.append(change(tools)))
+        retried = self.in_telegram(again)
+        self.assertEqual(retried['related_job_id'], task['id'])
+        self.assertEqual(self.service._browser_request(retried['id'])['state'], 'requested', codes)
+
+
 class Races(TwoMessengers):
     def test_a_stop_while_the_answer_is_judged_starts_no_second_attempt(self):
         engine = self.judged()
@@ -305,6 +397,11 @@ class Races(TwoMessengers):
         self.deliver()
         return task, self.store.notification_of(task['id'], 'browser_approval_needed')
 
+    def test_the_request_is_gone_at_once_and_not_at_the_next_sweep(self):
+        task, _prompt = self.approval()
+        self.assertTrue(self.service.cancel_focused_work(task, None)[0])
+        self.assertIsNone(self.service._browser_request(task['id']))
+
     def test_an_approval_pressed_after_the_stop_approves_nothing(self):
         task, prompt = self.approval()
         self.in_slack()
@@ -316,11 +413,26 @@ class Races(TwoMessengers):
         task, prompt = self.approval()
         self.assertTrue(self.service._decide_browser_step(task['id'], True, prompt['fingerprint'])['resumed'])
         self.assertEqual(self.job(TASK)['status'], 'queued')
-        # The stop was judged before the press landed, and is carried out after it.
-        done, text = self.service.cancel_focused_work({**task, 'status': 'partial'}, None)
-        self.assertEqual((done, text), (True, msg('continuity.stopped_waiting_work')))
+        with self.store.db() as db:     # the stop is taken up first
+            db.execute("UPDATE jobs SET created=created+60 WHERE id=?", (task['id'],))
+        self.service.followup_candidates = lambda current: [self.store.job(task['id'])]
+        self.in_slack()
         self.assertEqual(self.job(TASK)['status'], 'cancelled')
+        self.assertFalse(self.service.run_one(), 'nothing is left to run')
+
+    def test_an_approval_pressed_while_the_stop_is_judged_is_not_carried_out(self):
+        task, prompt = self.approval()
+        judged, pressed = self.service.continuity.followup_context, []
+
+        def press(candidates, current):
+            pressed.append(self.service._decide_browser_step(task['id'], True, prompt['fingerprint'])['resumed'])
+            return judged(candidates, current)
+        with mock.patch.object(self.service, 'followup_context', press):
+            self.in_slack()
+        self.deliver()
+        self.assertEqual((pressed, self.job(TASK)['status']), ([True], 'cancelled'))
         self.assertIsNone(self.service._browser_request(task['id']))
+        self.assertEqual(self.slack.posted(), [msg('continuity.stopped_waiting_work')])
         self.assertFalse(self.service.run_one(), 'nothing is left to run')
 
     def test_a_request_made_as_the_stop_arrives_is_not_asked(self):
@@ -361,6 +473,13 @@ class Races(TwoMessengers):
 
 
 class AfterTheStop(TwoMessengers):
+    def test_a_stopped_work_saves_no_skill(self):
+        self.judged(True)
+        self.during(lambda tools: self.in_slack())
+        with mock.patch.object(self.service, '_settle_procedures', side_effect=lambda work, text, reached: text) as saves:
+            task = self.in_telegram(TASK)
+        self.assertNotIn(task['id'], [call.args[0] for call in saves.call_args_list])
+
     def test_a_stopped_work_asks_for_nothing(self):
         """Not for a request recorded in the same instant, nor for the drafts, offers and memories it left."""
         self.judged(False)
