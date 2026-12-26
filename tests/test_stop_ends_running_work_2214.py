@@ -522,6 +522,24 @@ class AfterTheStop(TwoMessengers):
         self.assertEqual(waiting, {'browser_approval_needed': 'cancelled', 'settings_change_proposed': 'cancelled',
                                    'preparation_proposed': 'cancelled'})
 
+    def test_a_sign_in_window_that_shows_after_the_stop_asks_nothing(self):
+        for stopped in (False, True):
+            with self.subTest(stopped=stopped):
+                self.setUp()
+                self.judged(False)
+                self.during(change)
+                work = self.in_telegram(TASK)['id']
+                self.service._put_browser_login(work, {
+                    'work_id': work, 'state': 'opening', 'nonce': 'n', 'host': 'shop.example', 'site': 'shop.example',
+                    'url': 'https://shop.example/login', 'requested_at': time.time(), 'offered_at': time.time(),
+                    'deadline': time.time() + 600})
+                if stopped:
+                    self.in_slack()
+                self.service._browser_login_opened(work, 'n', 'window')
+                asked = [row for row in self.store.task_notifications(work)
+                         if row['kind'] == 'browser_login_needed' and row['state'] == 'queued']
+                self.assertEqual(len(asked), 0 if stopped else 1)
+
     def test_what_was_added_to_the_stopped_work_does_not_run_on_its_own(self):
         engine, added = self.judged(False), 'also add the address'
         choose = engine._choose

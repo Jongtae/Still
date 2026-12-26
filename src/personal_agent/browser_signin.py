@@ -985,8 +985,10 @@ class BrowserSignin:
     def _arm_login_notification(self, job, nonce):
         """Queue the optional Telegram prompt for this login (a Work asked again re-arms its row)."""
         service=self.service
-        service.queue_notification(job,'browser_login_needed',fingerprint=nonce)
-        service.store.telegram.rearm(job['id'],'browser_login_needed',nonce)
+        with service.lock:   # #2214: a stop is carried out under this lock; a window that shows after it asks nothing
+            if service.continuity.stopped_by_owner(service.store.job(job['id']) or job):return
+            service.queue_notification(job,'browser_login_needed',fingerprint=nonce)
+            service.store.telegram.rearm(job['id'],'browser_login_needed',nonce)
 
     def browser_login_prompt(self, work_id, phone=False, *, preparing=False, failed=False):
         """The owner's login prompt: the site first, the full host when longer, and a note when no
