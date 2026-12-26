@@ -19,9 +19,11 @@ from personal_agent.bounded_execution import interruption_error
 from personal_agent.api_requests import save_slot
 from personal_agent.browser_jar import MemoryKey
 from personal_agent.conversation_handoff import FOLLOWUP_CANCEL, FOLLOWUP_CORRECTION, FOLLOWUP_REFERENCE, FOLLOWUP_RETRY
+from personal_agent.conversation_surface import OWNER_PROMPT_KINDS, notice_binding
 from personal_agent.decision import OUTCOME_DECIDED, SelectionDecision, fixture_confidence
 from personal_agent.effect_ledger import WORK_STOP_KEY
 from personal_agent.messages import msg
+from personal_agent.quickstart_service import MEMORY_PROMPT_KINDS
 from owner_act_script import literal, with_owner_acts
 from test_orchestrator import Harness, plan
 from test_slack_surface import APP_TOKEN, BOT_TOKEN, DM, OWNER, FakeSlack, FakeSocket
@@ -511,17 +513,6 @@ class AfterTheStop(TwoMessengers):
         self.assertEqual(retried['related_job_id'], task['id'])
         self.assertEqual(self.service._browser_request(retried['id'])['state'], 'requested', codes)
 
-    def test_a_question_queued_before_the_stop_is_not_sent_after_it(self):
-        self.judged(False)
-        self.during(change)
-        task = self.in_telegram(TASK)
-        for kind in ('settings_change_proposed', 'preparation_proposed'):
-            self.service.queue_notification(self.store.job(task['id']), kind, fingerprint=kind)
-        self.in_slack()
-        waiting = {row['kind']: row['state'] for row in self.store.task_notifications(task['id'])}
-        self.assertEqual(waiting, {'browser_approval_needed': 'cancelled', 'settings_change_proposed': 'cancelled',
-                                   'preparation_proposed': 'cancelled'})
-
     def test_a_sign_in_window_that_shows_after_the_stop_asks_nothing(self):
         for stopped in (False, True):
             with self.subTest(stopped=stopped):
@@ -536,9 +527,13 @@ class AfterTheStop(TwoMessengers):
                 if stopped:
                     self.in_slack()
                 self.service._browser_login_opened(work, 'n', 'window')
-                asked = [row for row in self.store.task_notifications(work)
-                         if row['kind'] == 'browser_login_needed' and row['state'] == 'queued']
-                self.assertEqual(len(asked), 0 if stopped else 1)
+                prompt = self.store.notification_of(work, 'browser_login_needed')
+                self.assertEqual(notice_binding(self.service, prompt), None if stopped else {})
+                # Pressed all the same, it signs in and starts nothing.
+                self.service._request_login_decision(work, 'n', 'resume')
+                self.service._reconcile_browser_login(work)
+                if stopped:
+                    self.assertEqual(self.job(TASK)['status'], 'cancelled')
 
     def test_what_was_added_to_the_stopped_work_does_not_run_on_its_own(self):
         engine, added = self.judged(False), 'also add the address'
@@ -572,6 +567,78 @@ class AfterTheStop(TwoMessengers):
         self.deliver()
         self.assertFalse(self.service.run_one())
         self.assertEqual(self.job(TASK)['status'], 'cancelled')
+
+
+class WhatAStoppedWorkStillSays(TwoMessengers):
+    """One check, where every surface takes up a notice: a stopped Work asks nothing, whenever it queued the question."""
+    ASKS = ('context_approval_needed', 'browser_approval_needed', 'budget_continue', 'browser_login_needed',
+            'settings_change_proposed', 'preparation_proposed', *MEMORY_PROMPT_KINDS, 'line_terms:l:2', 'line_protective:p')
+    TELLS = ('delivery_unknown', 'preparation_scheduled', 'line_rule:l:2', 'line_stopped:l', 'line_terms_applied:l:2',
+             'location_not_continued')
+
+    def test_every_kind_that_asks_is_refused_and_what_only_tells_is_not(self):
+        self.judged(False)
+        self.during(change)
+        work, service = self.in_telegram(TASK)['id'], self.service
+        # Each question is still open, so only the stop can withdraw it.
+        still_open = [
+            (self.store, 'context_attachment', {'approved': 0, 'assistant_id': 'a'}), (service, 'context_assistant_id', 'a'),
+            (service, 'external_model', True), (service, '_browser_request', {'state': 'requested', 'offer_digest': 'f'}),
+            (service, 'step_approval_pending', True), (service, 'budget_continue_offer', {'nonce': 'f'}),
+            (service, 'budget_continue_current', True), (service, '_browser_login', {'state': 'offered', 'nonce': 'f'}),
+            (service, 'offered_settings_drafts', ['draft']), (service, 'offered_proposals', (['proposal'], 0)),
+            (service, 'bind_memory_prompt', {'candidates': ['c']}), (service, 'scheduled_notice_text', 'told'),
+            (service.preparations_service, 'line_notice_text', 'told')]
+
+        def shown():
+            with contextlib.ExitStack() as stack:
+                for owner, name, value in still_open:
+                    stack.enter_context(mock.patch.object(owner, name, return_value=value))
+                return [kind for kind in self.ASKS + self.TELLS if notice_binding(
+                    service, {'id': 'n', 'job_id': work, 'kind': kind, 'fingerprint': 'f'}) is not None]
+        self.assertEqual(shown(), list(self.ASKS + self.TELLS))
+        self.in_slack()
+        self.assertEqual(shown(), list(self.TELLS))
+        self.assertLessEqual(set(OWNER_PROMPT_KINDS) - {'approval_needed'}, set(self.ASKS))
+
+    def test_a_proposal_queued_before_or_just_after_the_stop_is_not_sent(self):
+        for home in ('telegram', 'slack'):
+            for stop in (None, 'before', 'after'):
+                with self.subTest(home=home, stop=stop):
+                    self.setUp()
+                    self.judged(False)
+
+                    def step(tools):
+                        self.service.preparations.create(
+                            kind='prepare', goal='check the weather', due_at=time.time() + 3600, timezone='Asia/Seoul',
+                            recurrence=None, channel='telegram', created_from=tools.capabilities.job_id, state=prep.STATE_PROPOSED)
+                        change(tools)
+                    self.during(step)
+                    queue = self.service.queue_preparation_proposal
+
+                    def stopping():
+                        if home == 'telegram':
+                            return self.in_slack()
+                        self.service.conversation_focus.record(
+                            type('Seen', (), {'intent': 'conversation', 'authority': 'owner', 'argument': None})(), self.job(TASK)['id'])
+                        thread = threading.Thread(target=lambda: self.in_telegram(STOP))
+                        thread.start()
+                        thread.join(30)
+
+                    def queued(job):
+                        mine = job['id'] == self.job(TASK)['id']
+                        if mine and stop == 'after':    # past the tail's own look at the stop
+                            stopping()
+                        queue(job)
+                        if mine and stop == 'before':
+                            stopping()
+                    with mock.patch.object(self.service, 'queue_preparation_proposal', queued):
+                        work = (self.in_telegram if home == 'telegram' else self.in_slack)(TASK)['id']
+                    self.assertEqual(self.store.notification_of(work, 'preparation_proposed')['state'], 'queued')
+                    self.deliver()
+                    self.assertEqual(self.job(TASK)['status'], 'cancelled' if stop else 'partial')
+                    self.assertEqual(self.store.notification_of(work, 'preparation_proposed')['state'], 'cancelled' if stop else 'sent')
+                    self.assertEqual(any('check the weather' in text for text in self.told() + self.slack.posted()), not stop)
 
 
 class WhatDoesNotChange(TwoMessengers):

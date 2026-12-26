@@ -11,14 +11,13 @@ import time
 from .quickstart_service import (ALREADY_RETRIED_REFUSAL, EFFECT_RETRY_REFUSAL, ENGINE_UNMEDIATED,
                                  FAILED_NEXT_RETRY, FAILED_NEXT_REVIEW, FAILED_NEXT_SETUP, FOLLOWUP_CANCEL,
                                  FOLLOWUP_CORRECTION, FOLLOWUP_RECENT_WORKS, FOLLOWUP_REFERENCE, FOLLOWUP_RETRY,
-                                 JUDGMENT_YES, LOG, MEMORY_PROMPT_KINDS, ORCHESTRATION_EVENT, OWNER_CONVERSATION, OWNER_LOCAL_ACTIONS,
+                                 JUDGMENT_YES, LOG, ORCHESTRATION_EVENT, OWNER_CONVERSATION, OWNER_LOCAL_ACTIONS,
                                  PREVIEW_PROJECTION, RETRY_EFFECT_NOTE_HEAD, RETRY_EFFECT_NOTE_TAIL,
                                  RETRY_REFUSED_RAN_CURRENT, UNKNOWN_EFFECT_RETRY_REFUSAL, UPDATE_PROJECTION,
                                  ai_text, answerable_work, ConversationFocus, eligible_for_followup_judgment,
                                  LedgerSuperseded, msg, om, owner_cause, prep, preview_text, ProviderError,
                                  report_statement, ToolError, tried_statement, work_source_records,
                                  worker_directed_refusal, ws)
-from .conversation_surface import OWNER_PROMPT_KINDS
 from .agent_runtime import WORK_STOP_KEEP, WORK_STOP_KEY, work_stop_requested
 
 
@@ -509,9 +508,6 @@ class Continuity:
                         db.execute("UPDATE messages SET content=?,delivery_projection='system' WHERE id=(SELECT max(id) FROM messages "
                                    "WHERE job_id=? AND role='assistant' AND COALESCE(delivery_projection,'') IN ('','system','blocked-turn'))",
                                    (ended,work_id))
-                # A question of this Work not sent yet is not sent.
-                db.execute("UPDATE telegram_notifications SET state='cancelled' WHERE job_id=? AND state='queued' "
-                           f"AND kind IN {ws.sql_in((*OWNER_PROMPT_KINDS,*MEMORY_PROMPT_KINDS))}",(work_id,))
             if waiting:service._put_browser_request(work_id,None,expected=waiting)
         return (msg('continuity.stopping_work') if running else msg('continuity.stopped_waiting_work'))+self.changes_stay(work_id)
 
