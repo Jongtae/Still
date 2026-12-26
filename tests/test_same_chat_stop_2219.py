@@ -217,14 +217,14 @@ class WhenTheJudgmentsDisagreeOrFail(SameChat):
                 self.finish()
                 self.assertEqual((self.steers(STOP), self.told()), ([], [STOPPING]))
 
-    def test_stopping_an_addition_stops_the_work_it_was_added_to(self):
+    def test_an_addition_taken_back_reaches_the_worker_and_the_work_goes_on(self):
+        back = 'never mind the address'
         self.answering(about=ADDITION)
-        self.during(lambda tools: (self.typed(ADDITION), self.typed()))
+        self.during(lambda tools: (self.typed(ADDITION), self.typed(back)))
         task = self.in_telegram(TASK)
-        self.finish()
-        self.assertEqual((task['status'], self.job(ADDITION)['status'], self.job(STOP)['related_job_id']),
-                         ('cancelled', 'cancelled', task['id']))
-        self.assertEqual(self.told(), [STOPPING])
+        self.assertEqual((task['status'], self.steers(back)), ('succeeded', [task['id']]))
+        self.assertIn(back, str(self.engine.turns), 'the worker gets the words')
+        self.assertFalse(self.store.config(stop_2214.WORK_STOP_KEY, []))
 
     def test_without_a_cancel_the_message_is_a_steer_as_before(self):
         for relation in (FOLLOWUP_CORRECTION, FOLLOWUP_REFERENCE, 'none-of-these', None, FAILS):
@@ -307,15 +307,26 @@ class SeveralRunning(SameChat):
                 self.assertFalse(self.store.config(stop_2214.WORK_STOP_KEY, []))
                 self.assertEqual((task['status'], self.job(OTHER)['status'], self.steers(STOP)), ('succeeded', 'running', [task['id']]))
 
-    def test_a_scheduled_run_in_the_chat_does_not_count(self):
-        run = self.store.enqueue('check the weather', f"{prep.REQUEST_KEY_PREFIX}{self.reservation()}:1", f'telegram:{GENERATION}', CHAT)
+    def test_a_work_the_owner_did_not_type_counts_too(self):
+        """A scheduled run, or a Work the Retry button started."""
+        for scheduled in (True, False):
+            with self.subTest(scheduled=scheduled):
+                self.setUp()
+                key = f"{prep.REQUEST_KEY_PREFIX}{self.reservation()}:1" if scheduled else 'retried'
+                run = self.store.enqueue('check the weather', key, f'telegram:{GENERATION}', CHAT)
 
-        def step(tools):
-            with self.store.db() as db:
-                db.execute("UPDATE jobs SET status='running' WHERE id=?", (run,))
-            self.typed()
-        self.during(step)
-        self.assertEqual((self.in_telegram(TASK)['status'], self.store.job(run)['status']), ('cancelled', 'running'))
+                def step(tools):
+                    with self.store.db() as db:
+                        db.execute("UPDATE jobs SET status='running' WHERE id=?", (run,))
+                    self.typed()
+                self.during(step)
+                task = self.in_telegram(TASK)
+                self.assertEqual((task['status'], self.store.job(run)['status'], self.steers(STOP)), ('succeeded', 'running', [task['id']]))
+                self.assertEqual(self.count('conversation-followup'), 0)
+                stop = self.in_telegram('stop now', run=False)
+                with self.store.db() as db:
+                    db.execute("UPDATE jobs SET status='running' WHERE id=?", (task['id'],))
+                self.assertIsNone(self.service.continuity._stop_owner_work(task['id'], message=stop), 'counted in the transaction too')
 
     def test_a_message_steered_to_a_scheduled_run_stops_nothing(self):
         run = self.store.enqueue('check the weather', f"{prep.REQUEST_KEY_PREFIX}{self.reservation()}:1", f'telegram:{GENERATION}', CHAT)
@@ -360,6 +371,17 @@ class Races(SameChat):
                 self.assertEqual(task['status'], 'succeeded', 'a late cancel is ignored')
                 self.assertEqual(self.steers(STOP), [task['id']] if steer == 'steer' else [])
                 self.assertEqual('beside' in self.service._steer_events(self.job(STOP)['id']), steer == 'beside')
+
+    def test_a_stop_in_the_second_attempt_has_its_own_wait(self):
+        def before(kind):
+            if kind == 'conversation-followup':
+                time.sleep(.5)      # a little after the steer judgment
+        self.answering(False, True, before=before)
+        self.during(lambda tools: None, lambda tools: (time.sleep(3.5), self.typed()))      # the first attempt's wait is over
+        with self.waits(4):
+            task = self.in_telegram(TASK)
+        self.assertEqual((len(self.engine.turns), task['status'], self.steers(STOP)), (2, 'cancelled', []))
+        self.assertEqual(self.service.steer_waits, {})
 
     def test_a_finish_guard_already_waiting_shortens_the_wait(self):
         self.answering(before=self.slow('conversation-followup'))

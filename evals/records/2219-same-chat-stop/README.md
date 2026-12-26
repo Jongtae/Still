@@ -43,9 +43,11 @@ Both shipped judgments, prompts unchanged, through `consider_steer` in a sandbox
 | One running among finished topics, a plain stop | 3 | 3 stopped it |
 | An addition to a running Work, then a stop | 3 | 2 stopped that Work; 1 had no follow-up answer, the calls had run out |
 
-The two judgments are the same model and lean to the newest Work together, so their agreement is no safeguard. The change therefore covers only a chat with exactly one running Work of the owner. With several, nothing changes and no extra judgment is asked. It was not run again after that.
+The two judgments are the same model and lean to the newest Work together, so their agreement is no safeguard. The change therefore covers only a chat in which one Work runs, started by the owner. With several, whoever started them, nothing changes and no extra judgment is asked. It was not run again after that.
 
 `two-works.json` holds the 24 rows. The runner reads the code it runs on, so on the adopted code the cases with two running Works no longer stop or ask.
+
+The addition case does not test the rule that read a stop of an addition as a stop of its Work: in both answered trials the judgment named the running Work itself. That rule is gone. It also ended the Work when the owner only took the addition back.
 
 ## Limits
 

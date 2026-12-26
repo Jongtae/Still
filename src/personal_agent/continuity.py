@@ -495,7 +495,7 @@ class Continuity:
         running one gets the durable Stop its next step, its CLI and its finish read; one waiting for an approval is
         cancelled, which voids that request.  Nothing is approved, sent or undone.
         ``message`` (#2219): the owner's queued message in the Work's own chat, answered in the same transaction.  Only
-        while this is the one Work of the owner running in that chat, counted here: which of several is meant is a guess.
+        while no other Work runs in that chat, whoever started it, counted here: which of several is meant is a guess.
         """
         service=self.service
         with service.lock:
@@ -510,7 +510,7 @@ class Continuity:
                 if not job or job['owner_typed']!=1 or not (running or waits):return None
                 if message:
                     if not running or not db.execute("SELECT 1 FROM jobs WHERE id=? AND status='queued'",(message['id'],)).fetchone():return None
-                    if db.execute("SELECT count(*) FROM jobs WHERE status='running' AND owner_typed=1 AND channel=? AND chat_id IS ?",
+                    if db.execute("SELECT count(*) FROM jobs WHERE status='running' AND channel=? AND chat_id IS ?",
                                   (message['channel'],message['chat_id'])).fetchone()[0]!=1:return None
                     db.execute('INSERT INTO messages(role,content,channel,created,workspace_id,job_id) VALUES (?,?,?,?,?,?)',
                                ('user',message['message'],message['channel'],time.time(),message.get('workspace_id'),message['id']))

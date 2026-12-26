@@ -316,7 +316,7 @@ class WorkExecutor:
                 finally:
                     try:service._settle_work_judgments(run)
                     finally:
-                        service.steer_closed.discard(job['id']);service.steer_waits.pop(job['id'],None)
+                        service.steer_closed.discard(job['id'])
                         service.live_workers.pop(job['id'],None)
                         service.live_acknowledgements.pop(job['id'],None)
                 service._after_work(run)
@@ -1321,6 +1321,7 @@ class WorkExecutor:
         service.steer_waits[work_id]=time.monotonic()+STEER_JUDGMENT_WAIT_SECONDS
         with service.steer_judged:
             service.steer_judged.wait_for(lambda:not service.steer_judging.get(work_id),timeout=STEER_JUDGMENT_WAIT_SECONDS)
+        service.steer_waits.pop(work_id,None)   # a later attempt has its own wait
 
     def _continue_for_steers(self, run):
         """#308 S1, the finish guard: True when one continuation attempt follows for unanswered steers.
