@@ -722,7 +722,7 @@ class TestReadWorkEntryIntegration1007(handoff.HandoffTestCase):
                     self.assertIn('unknown', self.service.continuation_reasons(job, 'resume'))
                 offsets = list(self.wire.offsets)
                 self.fresh_service().recover_interrupted_work()
-                self.assertEqual(self.store.job(job)['status'], 'interrupted')
+                self.assertEqual(self.store.job(job)['status'], 'cancelled' if barrier == 'stop' else 'interrupted')   # #2214
                 self.assertFalse(self.store.read_checkpoint(job)['resume_pending'])
                 self.assertFalse(self.service._claim_queued_work())
                 self.assertFalse(self.service.run_one())
