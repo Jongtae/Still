@@ -2167,35 +2167,47 @@ class QuickStore:
 
     def issue_browser_step_approval(self, owner_id, work_id, action, page_digest, target_digest, step_digest,
                                     ttl=600, now=None, on_issue=None):
-        """Mint the one-time approval of one guarded browser step for this owner and Work.
+        """Mint the one-time approval of one guarded browser step for this owner and Work."""
+        return self.issue_browser_step_approvals(
+            owner_id,work_id,[(action,page_digest,target_digest,step_digest)],ttl,now,
+            on_issue and (lambda db,issued:on_issue(db,issued[0])))[0]
 
-        ``page_digest``, ``target_digest`` and ``step_digest`` (the step's
-        arguments and the page state it was refused on) are keyed digests the
-        service computes; no page text or typed value reaches this row.
+    def issue_browser_step_approvals(self, owner_id, work_id, steps, ttl=600, now=None, on_issue=None):
+        """Mint one one-time approval for each exact step the owner approved together (#2223), all or none.
+
+        Each step is ``(action, page_digest, target_digest, step_digest)``: keyed digests (the step's
+        arguments and the page state it was refused on) the service computes; no page text or typed
+        value reaches a row.
         """
         # #1216: an authenticated API call above read is approved through the same one-time step approval;
         # #1456/#1470: so is a code run's state-changing request (``REQUEST_APPROVAL_ACTIONS``).
-        if not isinstance(action,str) or not (action.startswith('browser_') or action in REQUEST_APPROVAL_ACTIONS):raise ValueError('승인 대상을 확인하세요.')
-        if any(not isinstance(value,str) or len(value)!=64 for value in (page_digest,target_digest,step_digest)):raise ValueError('승인 내용을 확인하세요.')
+        if not steps:raise ValueError('승인 대상을 확인하세요.')
+        for action,*digests in steps:
+            if not isinstance(action,str) or not (action.startswith('browser_') or action in REQUEST_APPROVAL_ACTIONS):raise ValueError('승인 대상을 확인하세요.')
+            if len(digests)!=3 or any(not isinstance(value,str) or len(value)!=64 for value in digests):raise ValueError('승인 내용을 확인하세요.')
         if isinstance(ttl,bool) or not isinstance(ttl,(int,float)) or not 1<=ttl<=900:raise ValueError('승인 유효 시간을 확인하세요.')
-        created=time.time() if now is None else float(now);token=secrets.token_urlsafe(32)
+        created=time.time() if now is None else float(now)
         owner_key=self._memory_binding(owner_id);work_key=self._work_binding(work_id)
-        token_hash=self._exact_memory_token_hash(token)
-        issued={'approval_token':token,'action':action,'page_digest':page_digest,'target_digest':target_digest,
-                'step_digest':step_digest,'expires_at':created+ttl,'state':'issued'}
+        issued=[]
         with self.db() as db:
             db.execute('BEGIN IMMEDIATE')
-            # One live approval per (owner, Work, target): a fresh decision replaces an unspent one.
-            db.execute("UPDATE memory_approvals SET state='revoked',memory_key='' WHERE owner_key=? AND work_key=? AND action=? AND subject_id=? AND state='issued'",
-                       (owner_key,work_key,self.BROWSER_STEP_ACTION,target_digest))
-            db.execute('''INSERT INTO memory_approvals
-                          (token_hash,owner_key,work_key,action,subject_id,memory_key,source_digest,
-                           content_digest,created,expires,state,result_id)
-                          VALUES (?,?,?,?,?,?,?,?,?,?,?,?)''',
-                       (token_hash,owner_key,work_key,self.BROWSER_STEP_ACTION,target_digest,action,page_digest,
-                        step_digest,created,created+ttl,'issued',None))
-            # The owner surface may atomically bind this token to its exact
-            # pending request and durable queue claim. A stale surface rolls
+            # One live approval per (owner, Work, target): a fresh decision replaces an unspent one.  Steps approved
+            # in this one decision may share a target (several records added at one address).
+            for target_digest in {step[2] for step in steps}:
+                db.execute("UPDATE memory_approvals SET state='revoked',memory_key='' WHERE owner_key=? AND work_key=? AND action=? AND subject_id=? AND state='issued'",
+                           (owner_key,work_key,self.BROWSER_STEP_ACTION,target_digest))
+            for action,page_digest,target_digest,step_digest in steps:
+                token=secrets.token_urlsafe(32)
+                issued.append({'approval_token':token,'action':action,'page_digest':page_digest,'target_digest':target_digest,
+                               'step_digest':step_digest,'expires_at':created+ttl,'state':'issued'})
+                db.execute('''INSERT INTO memory_approvals
+                              (token_hash,owner_key,work_key,action,subject_id,memory_key,source_digest,
+                               content_digest,created,expires,state,result_id)
+                              VALUES (?,?,?,?,?,?,?,?,?,?,?,?)''',
+                           (self._exact_memory_token_hash(token),owner_key,work_key,self.BROWSER_STEP_ACTION,target_digest,action,page_digest,
+                            step_digest,created,created+ttl,'issued',None))
+            # The owner surface may atomically bind these tokens to their exact
+            # pending requests and durable queue claim. A stale surface rolls
             # back both this issue and any earlier-token revocation.
             if on_issue is not None and on_issue(db,issued) is not True:
                 raise ValueError('승인 대기 중인 실행 내용이 달라졌습니다.')

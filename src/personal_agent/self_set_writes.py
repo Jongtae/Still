@@ -441,7 +441,7 @@ def authorize(service, job, binding, connection, operation, target, names=(), *,
     with service.store.db() as db:
         if _effect_replayed(db, job['id'], digest):
             raise not_run(ToolError(msg('write_allowances.replayed'), 'effect_replayed'))
-    approval = service._browser_request(job['id']) if not covered and not allowed else None
+    approval = service.browser_signin._step_approval(job, scoped) if not covered and not allowed else None
     if not covered and not allowed and not service._exact_effect_step_ready(job, scoped):
         asks = not service.unattended_work(job) or service.self_set_write_wait(job)
         if require_note and not note and asks:
@@ -451,7 +451,10 @@ def authorize(service, job, binding, connection, operation, target, names=(), *,
             raise not_run(ToolError(STEP_WORDS_REQUIRED if browser_press else APPROVAL_NOTE_REQUIRED, 'approval_note_required'))
         looks = declared if effect is None and not cap_code and operation == 'browser_click' else None
         if request:service._request_browser_step(job, scoped, label, **({'declared_effect': looks} if looks else {}))
-        raise not_run(ToolError(msg('write_allowances.wait'), 'approval_required'))
+        # #2223: the worker's other changes of this kind can be confirmed on the same card, so it asks for them now.
+        from .browser_signin import TOGETHER_ACTIONS
+        more = request and binding['action'] in TOGETHER_ACTIONS and not service.unattended_work(job)
+        raise not_run(ToolError(msg('write_allowances.wait_together' if more else 'write_allowances.wait'), 'approval_required'))
     with service.store.db() as db:
         db.execute('BEGIN IMMEDIATE')
         if allowed and any(allowance(service,key,db=db) != mode for key,mode in modes.items()):
@@ -491,12 +494,14 @@ def release(service, job, ticket):
         if changed and approval:
             from .quickstart_service import BROWSER_REQUESTS_KEY
             rows = service.store.config(BROWSER_REQUESTS_KEY, {}, db=db)
-            if job['id'] not in rows:
+            # #2223: the other requests approved with it may still be there.
+            from .browser_signin import step_items, step_row
+            if not step_items(rows.get(job['id']), 'requested'):
                 token_hash = service.store._exact_memory_token_lookup(approval.get('token'))
                 restored = db.execute("UPDATE memory_approvals SET state='issued',result_id=NULL WHERE token_hash=? AND state='consumed' AND expires>?",
                                       (token_hash, time.time())).rowcount
                 if restored:
-                    rows[job['id']] = approval
+                    rows[job['id']] = step_row([*step_items(rows.get(job['id'])), approval])
                     service.store.put(BROWSER_REQUESTS_KEY, rows, db=db)
 
 

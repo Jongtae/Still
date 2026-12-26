@@ -1805,6 +1805,12 @@
   "ja": "👍で承認 · 「キャンセル」で中止 · 10分後に自動キャンセル",
   "zh": "👍 批准 · 回复“取消”停止 · 10分钟后自动取消"
  },
+ "notice.approval_answer_hint_many": {
+  "ko": "👍 모두 승인 · \"1, 3번만\"처럼 골라서 승인 · \"취소\" 모두 중단 · 10분 뒤 자동 취소",
+  "en": "👍 approve all · \"only 1 and 3\" to choose · \"cancel\" to stop all · cancels itself in 10 minutes",
+  "ja": "👍ですべて承認 · 「1と3だけ」のように選んで承認 · 「キャンセル」ですべて中止 · 10分後に自動キャンセル",
+  "zh": "👍 全部批准 · 回复“只要1和3”可选择批准 · 回复“取消”全部停止 · 10分钟后自动取消"
+ },
  "notice.step_declined": {
   "ko": "보내지 않았어요. 이 요청은 여기서 멈춰요.",
   "en": "Not sent. This request stops here.",
@@ -6622,6 +6628,12 @@
   "en": "This request needs your approval",
   "ja": "承認が必要なリクエストです",
   "zh": "这个请求需要你的批准"
+ },
+ "notice.request_title_many": {
+  "ko": "승인이 필요한 요청이 {count}개 있어요",
+  "en": "{count} requests need your approval",
+  "ja": "承認が必要なリクエストが{count}件あります",
+  "zh": "有 {count} 个请求需要你的批准"
  },
  "notice.request_check_ok": {
   "ko": "✅ 위 설명의 숫자는 모두 실제 요청과 같아요.",
@@ -13416,6 +13428,12 @@
   "en": "This change waits for the owner’s approval and continues once if approved.",
   "ja": "この変更は所有者の承認を待っています。承認後に一度だけ続行します。",
   "zh": "此更改正在等待所有者批准。批准后仅继续执行一次。"
+ },
+ "write_allowances.wait_together": {
+  "ko": "이 변경은 소유자의 확인을 기다려요. 승인되면 한 번 이어가요. 이 요청에 필요한 다른 변경도 지금 요청하면 한 번에 확인받아요.",
+  "en": "This change waits for the owner’s approval and continues once if approved. Ask for the other changes this request needs now too, so they are confirmed together.",
+  "ja": "この変更は所有者の承認を待っています。承認後に一度だけ続行します。この依頼に必要なほかの変更も今リクエストすれば、まとめて確認を受けられます。",
+  "zh": "此更改正在等待所有者批准。批准后仅继续执行一次。此请求所需的其他更改也请现在一并提出，以便一次确认。"
  },
  "write_allowances.unrepresentable": {
   "ko": "실행 내용을 비밀값 없이 온전히 확인할 수 없어 실행하거나 승인을 요청하지 않았어요.",

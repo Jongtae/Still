@@ -72,6 +72,39 @@ def page_step(row):
     return row.get('source_action') in BROWSER_PRESSES or row.get('action') in BROWSER_PRESSES
 
 
+#: #2223: the changes one card may show together, and the characters of their descriptions, so that all of them are read.
+TOGETHER_ACTIONS=frozenset({'api_request','connector_call'})
+TOGETHER_LIMIT=10
+TOGETHER_CHARS=1800
+
+
+def step_items(row, state=None):
+    """Every request a Work's approval row holds, in the order asked (#2223); only those in ``state`` when given.
+
+    The row is its first item; the others are whole rows of their own under ``others``.
+    """
+    if not row:return []
+    items=[{key:value for key,value in row.items() if key!='others'},*(row.get('others') or ())]
+    return [item for item in items if state is None or item.get('state')==state]
+
+
+def step_row(items):
+    """The one row that holds ``items``; what still waits for the owner comes first, so the row's state says so."""
+    items=sorted(items,key=lambda item:item.get('state')!='requested')
+    if not items:return None
+    return {**items[0],**({'others':items[1:]} if len(items)>1 else {})}
+
+
+def step_words(row):
+    """``(words, exact request)`` of the label of one request."""
+    summary,exact=split_approval_preview(row.get('label') or '')
+    return (summary,exact) if exact else ('',row.get('label') or '')
+
+
+def numbered(texts):
+    return '\n'.join(f'{number}. {text}' for number,text in enumerate(texts,1))
+
+
 class BrowserSignin:
     """Sign-in and approval operations over one owning service's existing state."""
 
@@ -89,6 +122,9 @@ class BrowserSignin:
             summary, exact = ((label, '') if row['action'] in REQUEST_APPROVAL_ACTIONS and not page_step(row)
                               else split_approval_preview(label))
             if page_step(row):summary=' · '.join(summary.split('\n\n'))
+            waiting=step_items(row,'requested')
+            if len(waiting)>1:
+                summary,exact=(numbered(texts) for texts in zip(*map(step_words,waiting)))
             status['pending_steps'].append({
                 'work_id':row['work_id'],'action':row['action'],'label':summary,'exact_values':exact,
                 'host':row.get('host',''),'state':row.get('state'),'requested_at':row.get('requested_at'),
@@ -287,9 +323,10 @@ class BrowserSignin:
     def _step_approval(self, job, binding, db=None):
         """The approval the owner issued for exactly this step of this Work while it can still be spent, or None."""
         service=self.service
-        row=(service.store.config(BROWSER_REQUESTS_KEY,{},db=db) or {}).get(job['id']) or {}
-        if row.get('state')!='issued' or not hmac.compare_digest(str(row.get('digest','')),service._browser_step_keys(binding)['digest']):
-            return None
+        digest=service._browser_step_keys(binding)['digest']
+        row=next((item for item in step_items((service.store.config(BROWSER_REQUESTS_KEY,{},db=db) or {}).get(job['id']),'issued')
+                  if hmac.compare_digest(str(item.get('digest','')),digest)),None)
+        if row is None:return None
         surface=service.surface_claiming(job)
         if (surface is not None and not surface.owns(job) or row.get('generation')!=service._owner_generation(service.issuer_owner_id(job))
                 or not service.store.browser_step_approval_stands(row.get('token'),db=db)):return None
@@ -323,9 +360,32 @@ class BrowserSignin:
         except ValueError:
             return False
         rows=service.store.config(BROWSER_REQUESTS_KEY,{},db=db)
-        rows.pop(job['id'],None)
+        # #2223: only this request is spent; the others approved with it keep their own approvals.
+        left=step_row([item for item in step_items(rows.pop(job['id'],None)) if item.get('token')!=row.get('token')])
+        if left:rows[job['id']]=left
         service.store.put(BROWSER_REQUESTS_KEY,rows,db=db)
         return True
+
+    def _together(self, job, binding, row, current):
+        """The items ``row`` is put on one card with, ``[]`` when it stands alone, or None when the card is full (#2223).
+
+        Only non-payment API and connector changes of an attended Work, asked for in the same attempt: an earlier
+        attempt's request may be one the new attempt words differently.  A request with the same words for the
+        same target replaces the one before it.  What the owner already approved keeps its approval.
+        """
+        def joins(item):
+            return (item.get('action')=='self_set_write' and item.get('source_action') in TOGETHER_ACTIONS
+                    and item.get('generation')==row['generation'] and not item.get('loss_unknown') and 'preparation' not in item)
+        if not joins(row) or self.service.unattended_work(job):return []
+        words=step_words(row)[0]
+        kept=[item for item in step_items(current) if joins(item) and item.get('digest')!=row['digest']
+              and (item.get('state')=='issued' or item.get('attempt')==row['attempt']
+                   and time.time()<=float(item.get('requested_at',0))+PAYMENT_APPROVAL_SECONDS
+                   and not (words and (step_words(item)[0],item.get('target_digest'))==(words,row['target_digest'])))]
+        waiting=[item for item in kept if item['state']=='requested']
+        if waiting and (len(waiting)>=TOGETHER_LIMIT or
+                        sum(len(step_words(item)[0]) for item in (*waiting,row))>TOGETHER_CHARS):return None
+        return kept
 
     def _request_browser_step(self, job, binding, description, *, loss_unknown=False, declared_effect=None):
         """Record the refused step for the owner's approval surfaces (web Settings, Telegram).
@@ -360,10 +420,26 @@ class BrowserSignin:
             preparation_id=prep.preparation_of(job.get('request_key'))
             if preparation_id:
                 row['preparation']=service.preparations.wait_stamp(service.preparations.get(preparation_id))
+            if row['source_action'] in TOGETHER_ACTIONS:
+                with service.store.db() as db:
+                    row['attempt']=db.execute("SELECT max(id) FROM tool_events WHERE job_id=? AND tool='orchestrator' AND status='planned'",
+                                              (job['id'],)).fetchone()[0] or 0
         current=service._browser_request(job['id'])
-        if (current and current.get('state')=='requested' and current.get('digest')==row['digest']
-                and current.get('generation')==row['generation'] and current.get('offer_digest')
-                and time.time()<=float(current.get('requested_at',0))+PAYMENT_APPROVAL_SECONDS):return
+        waiting=step_items(current,'requested')
+        same=next((item for item in waiting if item.get('digest')==row['digest']
+                   and item.get('generation')==row['generation'] and item.get('offer_digest')
+                   and time.time()<=float(item.get('requested_at',0))+PAYMENT_APPROVAL_SECONDS),None)
+        if same and same.get('attempt')==row.get('attempt'):return
+        if same and len(waiting)==1:
+            # Asked again by a later attempt: the same card stands, and what this attempt asks for next joins it.
+            service._put_browser_request(job['id'],step_row([{**same,'attempt':row['attempt']},*step_items(current,'issued')]),expected=current)
+            return
+        together=self._together(job,binding,row,current)
+        if together is None:return   # the card is full: asked for again once these are answered
+        if together:
+            # One card, one expiry, one identity: an answer to an earlier version of the card settles nothing.
+            row=step_row([*({**item,'requested_at':row['requested_at'],'offer_digest':row['offer_digest']}
+                            if item['state']=='requested' else item for item in together),row])
         if service._put_browser_request(job['id'],row,expected=current):
             # #1468: a request that replaced an earlier one in this Work rebinds the Work's one prompt.
             rebound = service.store.rebind_notification(job['id'],'browser_approval_needed',row['offer_digest'])
@@ -392,8 +468,10 @@ class BrowserSignin:
             if (not work or work['id']==job['id'] or not self.step_approval_pending(work['id'])
                     or service.issuer_owner_id(work)!=owner or row.get('generation')!=service._owner_generation(owner)
                     or (work.get('channel'),work.get('chat_id'))!=(job.get('channel'),job.get('chat_id'))):continue
-            summary,exact=split_approval_preview(row.get('label') or '')
-            if not exact:summary,exact='',row.get('label') or ''
+            summary,exact=step_words(row)
+            waiting=step_items(row,'requested')
+            if len(waiting)>1:
+                summary,exact=(numbered(texts) for texts in zip(*map(step_words,waiting)))
             held_submit='browser_submit' in (row.get('action'),row.get('source_action'))
             minutes=max(0,int((at-float(row.get('requested_at') or 0))//60)) if at else 0
             asked=part(service._redact_known_secrets(work.get('message') or '')) if service.owner_typed_work(work) else ''
@@ -438,9 +516,33 @@ class BrowserSignin:
                                     'ref':row.get('offer_digest')}),time.time()))
         return True
 
+    def _together_parts(self, items, lang=None):
+        """``(title, blocks, exact requests)`` of a card that asks for several changes (#2223); blocks are ``(head, details)``."""
+        from .telegram_locale import translate
+        blocks,exacts,matched=[],[],False
+        for number,item in enumerate(items,1):
+            _title,summary,rest,check,exact=request_prompt_parts(item.get('label') or '')
+            if check==msg('notice.request_check_ok'):check,matched='',True
+            blocks.append((f'{number}. {summary}',''.join('\n'+line for line in (*rest,*([translate(check,lang)] if check else [])))))
+            exacts.append(f'{number}. {exact}')
+        if matched and not any('\n' in details for _head,details in blocks):blocks.append(('',msg('notice.request_check_ok',lang)))
+        return msg('notice.request_title_many',lang,count=len(items)),blocks,'\n\n'.join(exacts)
+
+    def together_text(self, work_id):
+        """The descriptions on a card that asks for several changes, all of them, without the exact requests; '' for one."""
+        items=step_items(self.service._browser_request(work_id),'requested')
+        if len(items)<2:return ''
+        title,blocks,_exact=self._together_parts(items)
+        return '\n\n'.join([title,*(head+details for head,details in blocks)])
+
     def browser_step_prompt(self, work_id):
         service=self.service
         row=service._browser_request(work_id) or {}
+        waiting=step_items(row,'requested')
+        if len(waiting)>1:
+            _title,_blocks,exact=self._together_parts(waiting)
+            return (self.together_text(work_id)+'\n\n'+approval_exact_text(exact,'notice.request_raw')
+                    +'\n\n'+msg('notice.approval_answer_hint_many'))
         label=row.get('label') or msg('quickstart_service.browser_step_label')
         from .quickstart_store import REQUEST_APPROVAL_ACTIONS
         if row.get('action') in REQUEST_APPROVAL_ACTIONS:
@@ -467,7 +569,13 @@ class BrowserSignin:
         service=self.service
         row=service._browser_request(work_id) or {}
         label=row.get('label') or ''
-        if label and row.get('action') in REQUEST_APPROVAL_ACTIONS:
+        waiting=step_items(row,'requested')
+        if len(waiting)>1:
+            title,blocks,exact=self._together_parts(waiting,lang)
+            parts=[(title,f'<b>{escape(title)}</b>'),
+                   *((head+details,(f'<b>{escape(head)}</b>' if head else '')+escape(details)) for head,details in blocks)]
+            heading=msg('notice.request_raw',lang)
+        elif label and row.get('action') in REQUEST_APPROVAL_ACTIONS:
             title,summary,rest,check,exact=request_prompt_parts(label,numbers_checked=not page_step(row))
             title,check=translate(title,lang),translate(check,lang)
             details=''.join('\n'+line for line in rest)
@@ -481,7 +589,7 @@ class BrowserSignin:
             parts=[(prompt,escape(prompt,quote=False))] if prompt else []
             heading=msg('notice.exact_values',lang)
 
-        hint=msg('notice.approval_answer_hint',lang)
+        hint=msg('notice.approval_answer_hint_many' if len(waiting)>1 else 'notice.approval_answer_hint',lang)
         note=msg('notice.full_request_in_settings',lang)
 
         def size(text):
@@ -541,15 +649,16 @@ class BrowserSignin:
                 or time.time()>float(request.get('requested_at',0))+PAYMENT_APPROVAL_SECONDS):return None
         return notification,request
 
-    def answer_step_approval(self, notification, approve):
+    def answer_step_approval(self, notification, approve, parts=()):
         """The owner's judged answer to an approval prompt settles exactly that request (#1472, #172).
 
         Owner choice 2026-10-13: approvals are answered like a person would, not with a button.  Which
         prompt an act answers, and whether plainly yes or no, is the one owner-act judgment (#172);
         this settles only what it named, through the exact offer digest.  Returns what the owner is told.
+        ``parts`` (#2223): the numbers on the card the owner approved alone; empty means the whole card.
         """
         service=self.service
-        decision=service._decide_browser_step(notification['job_id'],approve,notification.get('fingerprint'))
+        decision=service._decide_browser_step(notification['job_id'],approve,notification.get('fingerprint'),parts=parts)
         service.store.update_notification(notification['id'],'browser_approved' if decision.get('approved') else 'browser_denied')
         LOG.info('step approval by owner answer work=%s approve=%s approved=%s resumed=%s',notification['job_id'],
                  approve,bool(decision.get('approved')),bool(decision.get('resumed')))
@@ -565,14 +674,22 @@ class BrowserSignin:
             return msg('notice.step_approved_not_resumed')+(f' {cause}' if cause else '')
         return msg('notice.step_approval_stale')
 
-    def _decide_browser_step(self, work_id, approve, expected_digest=None):
-        """Settle exactly the offered action; duplicate callbacks never erase an issued token."""
+    def _decide_browser_step(self, work_id, approve, expected_digest=None, parts=()):
+        """Settle exactly the offered action; duplicate callbacks never erase an issued token.
+
+        #2223: a card with several changes issues one approval for each, or for the numbered ``parts`` alone; the
+        ones left out are dropped with their words kept for the worker.  Numbers the card does not have settle nothing.
+        """
         service=self.service
         with service.lock:
             job=service.store.job(work_id);row=service._browser_request(work_id)
             result={'approved':False,'resumed':False,'work_id':work_id}
             if not job or not row or row.get('state')!='requested':return result
             if expected_digest is not None and not hmac.compare_digest(expected_digest,str(row.get('offer_digest',''))):return result
+            offered=step_items(row,'requested')
+            if parts and not (approve and set(parts)<=set(range(1,len(offered)+1))):return result
+            chosen=[item for number,item in enumerate(offered,1) if not parts or number in parts]
+            left_out=[' '.join(step_words(item)[0].split()) for item in offered if item not in chosen]
             current=(not service.work_stopped(work_id) and time.time()<=float(row.get('requested_at',0))+PAYMENT_APPROVAL_SECONDS
                      and row.get('generation',service._owner_generation(service.issuer_owner_id(job)))==service._owner_generation(service.issuer_owner_id(job)))
             if not approve or not current:
@@ -586,7 +703,7 @@ class BrowserSignin:
             result={'approved':False,'resumed':False,'work_id':work_id}
             # #662 (Codex P2 on #668): the owner's approval issues the exact token in either mode; a
             # step the mode leaves to the owner (a card, password or one-time-code field) needs it.
-            def commit(db,approval):
+            def commit(db,approvals):
                 config=db.execute('SELECT value FROM config WHERE key=?',(BROWSER_REQUESTS_KEY,)).fetchone()
                 requests=json.loads(config['value']) if config else {}
                 actual=requests.get(work_id) or {}
@@ -595,7 +712,10 @@ class BrowserSignin:
                         actual.get('generation')!=service._owner_generation(service.issuer_owner_id(job))):return False
                 current_job=db.execute('SELECT status FROM jobs WHERE id=?',(work_id,)).fetchone()
                 if not current_job or not ws.is_resumable_action_decision(current_job['status']):return False
-                issued={**row,'state':'issued','token':approval['approval_token'],'issued_at':time.time()}
+                at=time.time()
+                issued=step_row([{**item,'state':'issued','token':approval['approval_token'],'issued_at':at}
+                                 for item,approval in zip(chosen,approvals)])
+                if left_out:issued['left_out']=left_out
                 requests[work_id]=issued
                 db.execute('INSERT INTO config VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value',
                            (BROWSER_REQUESTS_KEY,json.dumps(requests)))
@@ -603,8 +723,9 @@ class BrowserSignin:
                 result['approved']=True
                 return True
             try:
-                service.store.issue_browser_step_approval(service.issuer_owner_id(job),work_id,row['action'],
-                    row['page_digest'],row['target_digest'],row['step_digest'],on_issue=commit)
+                service.store.issue_browser_step_approvals(service.issuer_owner_id(job),work_id,
+                    [tuple(item[key] for key in ('action','page_digest','target_digest','step_digest')) for item in chosen],
+                    on_issue=commit)
             except ValueError:
                 return result
             return result

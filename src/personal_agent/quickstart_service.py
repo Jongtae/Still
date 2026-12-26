@@ -5548,14 +5548,14 @@ class AgentService:
     def open_step_notification(self, notification):
         return self.browser_signin.open_step_notification(notification)
 
-    def answer_step_approval(self, notification, approve):
-        return self.browser_signin.answer_step_approval(notification, approve)
+    def answer_step_approval(self, notification, approve, parts=()):
+        return self.browser_signin.answer_step_approval(notification, approve, parts)
 
     def step_approval_result_text(self, work_id, decision, approve):
         return self.browser_signin.step_approval_result_text(work_id, decision, approve)
 
-    def _decide_browser_step(self, work_id, approve, expected_digest=None):
-        return self.browser_signin._decide_browser_step(work_id, approve, expected_digest)
+    def _decide_browser_step(self, work_id, approve, expected_digest=None, parts=()):
+        return self.browser_signin._decide_browser_step(work_id, approve, expected_digest, parts)
 
     def _queue_action_continuation(self, db, job, row):
         return self.continuation_offers._queue_action_continuation(db, job, row)
