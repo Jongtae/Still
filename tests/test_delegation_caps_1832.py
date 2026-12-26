@@ -23,7 +23,7 @@ from personal_agent.api_requests import content_digest, order_amount, save_slot,
 from personal_agent.draft_formats import CodeSetDraft, FormatError, validate
 from personal_agent.messages import msg
 from personal_agent.settings_orchestrator import SettingsError
-from test_condition_check_orders_1194 import POST, receipts, run_due, setup_check, switch
+from test_condition_check_orders_1194 import POST, Transport, receipts, run_due, setup_check, switch
 from test_condition_checks_972 import HOST, SECRET, case, current  # noqa: F401 - fixture
 from test_continuous_line_1218 import open_line, owner
 from test_owner_root_delegation_1704 import authorize, binding, run_of, still_row
@@ -67,7 +67,7 @@ def capped_run(c, *, day=None, cumulative=None, totals=(1000,)):
         observe(c, line, total)
     root = delegate(c, line, day_loss_limit=day, cumulative_loss_limit=cumulative)
     switch(c, True)
-    return line, root, run_of(c, still_row(c))
+    return line, root, run_of(c, still_row(c, line=line))
 
 
 # --- (A) loss caps on the AI-run path ---------------------------------------------------------------------------
@@ -129,7 +129,7 @@ def test_an_unknown_loss_with_a_cap_fails_closed_and_is_told_once(case):
     line = open_line(c, 'Account')
     delegate(c, line, day_loss_limit=100)  # no balance read yet: the loss cannot be measured
     switch(c, True)
-    run = run_of(c, still_row(c))
+    run = run_of(c, still_row(c, line=line))
     assert gate(c, run) is None
     assert gate(c, run, argument='buy 2') is None
     assert [trip['cap'] for trip in trips(c)] == [owner_roots.LOSS_UNKNOWN]
@@ -214,7 +214,7 @@ def test_a_breach_on_one_source_is_latched_even_while_another_source_is_unknown(
     ll.LineLedger(c.store, lambda: c.clock[0]).record(line, 'two', READ, {'other': 1}, {'content_digest': 'x'})
     delegate(c, line, cumulative_loss_limit=100)
     switch(c, True)
-    run = run_of(c, still_row(c))
+    run = run_of(c, still_row(c, line=line))
     assert gate(c, run) is None
     assert [trip['cap'] for trip in trips(c)] == [owner_roots.LOSS_CAP_CUMULATIVE]
     # Unknown alone (no breach among the known sources) is still refused, as unknown.
@@ -257,7 +257,7 @@ def test_a_cap_reached_inside_an_ai_runs_own_dispatch_transaction_is_latched_and
     observe(c, line, 1000)
     delegate(c, line, effects=['code_run'], capabilities=['fixture'], day_loss_limit=100)
     switch(c, True)
-    run = run_of(c, still_row(c))
+    run = run_of(c, still_row(c, line=line))
     reserve = ApiRequests._guard_and_reserve
 
     def loss_before_reserving(self, *args, **kwargs):
@@ -282,7 +282,7 @@ def test_losses_of_several_sources_add_up_and_a_gain_never_offsets_one(case):
     observe(c, line, 1200, 'two')
     delegate(c, line, day_loss_limit=50)
     switch(c, True)
-    assert gate(c, run_of(c, still_row(c))) is None
+    assert gate(c, run_of(c, still_row(c, line=line))) is None
 
 
 def test_another_uncapped_delegation_covers_only_actions_through_another_account(case):
@@ -294,7 +294,7 @@ def test_another_uncapped_delegation_covers_only_actions_through_another_account
     observe(c, line, 900)
     delegate(c, line, capabilities=['fixture'], day_loss_limit=10)
     switch(c, True)
-    run = run_of(c, still_row(c))
+    run = run_of(c, still_row(c, line=line))
     assert gate(c, run, capability='fixture') is None
     other = delegate(c)
     assert gate(c, run, argument='buy 2', capability='fixture') is None
@@ -317,9 +317,9 @@ def test_a_stopped_line_ends_every_action_under_its_delegation(case):
 # --- the condition-check path -------------------------------------------------------------------------------------
 
 def checked(c, *, day=100, totals=(1000,)):
-    """A rootless proven check (not of the line) acting under a delegation bound to the line."""
-    row = setup_check(c, owner_accepted=False)
+    """A rootless proven check of the line acting under the delegation bound to it."""
     line = open_line(c, 'Account')
+    row = setup_check(c, owner_accepted=False, line=line)
     for total in totals:
         observe(c, line, total)
     delegate(c, line, effects=['code_run'], capabilities=['fixture'], day_loss_limit=day)
@@ -362,7 +362,10 @@ def test_a_check_under_a_delegation_whose_line_stopped_sends_nothing(case):
     _row, line = checked(c, totals=(1000,))
     c.service.lines.write(line, c.owner, None, 'stopped', lambda brief: {**brief, 'state': 'stopped'})
     sent = []
-    assert not run_due(c, sent)['allow'] and sent == []
+    process = Transport(sent)
+    c.processes.append(process)
+    c.checks.run_due()
+    assert process.decisions == [] and sent == []  # #2224: the line's own check stops with it, before any request
 
 
 # --- (B) per-order size from the owner-reviewed order map ---------------------------------------------------------
@@ -479,7 +482,7 @@ def test_a_run_or_the_ai_cannot_set_or_raise_a_cap(case):
     line = open_line(c, 'Account')
     root = delegate(c, line, day_loss_limit=100)
     before = c.service.standing_delegations()
-    run = run_of(c, still_row(c))
+    run = run_of(c, still_row(c, line=line))
     attempts = [('add', {'effects': ['code_run'], 'line_id': line, 'day_loss_limit': 10_000,
                          'ends_at': c.clock[0] + 86400}),
                 ('narrow', {'id': root, 'day_loss_limit': 10_000}),
@@ -678,7 +681,7 @@ def test_a_value_only_map_is_told_as_measured_with_deposits_counted(case):
         assert cap_line(window, msg('owner_roots.loss_share', pct=pct, amount=ll.amount(share)), '10', 'within') in text
     assert msg('lines.ledger_flows_unadjusted', source='fixture') not in text  # the owner's notice, not the AI's doubt
     assert text.count(msg('lines.ledger_caps_flows')) == 1
-    assert gate(case, run_of(case, still_row(case)))
+    assert gate(case, run_of(case, still_row(case, line=line)))
 
 
 def test_an_unmeasured_cap_is_told_as_unmeasured_even_before_any_read(case):
@@ -688,7 +691,7 @@ def test_an_unmeasured_cap_is_told_as_unmeasured_even_before_any_read(case):
     text = told(case, line)
     assert cap_line('day', '100.0', None, 'unknown') in text
     assert msg('lines.ledger_cap_within') not in text
-    assert gate(case, run_of(case, still_row(case))) is None
+    assert gate(case, run_of(case, still_row(case, line=line))) is None
 
 
 def test_a_latched_cap_stays_reached_until_the_owner_continues_today(case):

@@ -13670,16 +13670,16 @@
   "zh": "撤销常设委托"
  },
  "owner_roots.standing_add_help": {
-  "ko": "동작 종류와 종료 시각(유닉스 초)을 JSON으로 지정하세요. 연결, 금액 상한, 메모는 넣지 않아도 돼요. 금액 상한은 각 동작이 보내는 값의 최상위 amount와 비교하며, amount가 없는 동작은 포함되지 않아요. 맡긴 일의 손실 한도는 line_id와 함께 지정하세요. 하루 또는 누적 금액은 day_loss_limit과 cumulative_loss_limit, 비율은 day_loss_pct와 cumulative_loss_pct에 0보다 크고 100 이하인 숫자로 넣으세요.",
-  "en": "Use JSON with effects and ends_at (Unix seconds). capabilities, amount_limit and note are optional. The amount limit is compared with the top-level amount each action sends; an action without one is not covered. For loss caps, name the ledger’s line_id. Use day_loss_limit or cumulative_loss_limit for amounts, and day_loss_pct or cumulative_loss_pct for percentages greater than 0 and at most 100.",
-  "ja": "JSONでeffectsとends_at（Unix秒）を指定してください。capabilities、amount_limit、noteは任意です。金額上限は各操作が送る値の最上位のamountと比べ、amountのない操作は対象外です。 損失上限を設定する場合は帳簿の line_id を指定してください。金額は day_loss_limit、cumulative_loss_limit、割合は day_loss_pct、cumulative_loss_pct に 0 より大きく 100 以下の数値を指定します。",
-  "zh": "使用 JSON 指定 effects 和 ends_at（Unix 秒）。capabilities、amount_limit 和 note 可选。金额上限与每个操作发送的顶层 amount 比较，没有 amount 的操作不在范围内。 设置亏损上限时，请指定账本的 line_id。金额填写在 day_loss_limit 或 cumulative_loss_limit，百分比填写在 day_loss_pct 或 cumulative_loss_pct，数值须大于 0 且不超过 100。"
+  "ko": "동작 종류와 종료 시각(유닉스 초)을 JSON으로 지정하세요. 연결, 금액 상한, 메모는 넣지 않아도 돼요. 금액 상한은 각 동작이 보내는 값의 최상위 amount와 비교하며, amount가 없는 동작은 포함되지 않아요. line_id를 넣으면 그 맡긴 일의 실행만 이 위임을 써요. 손실 한도는 line_id와 함께 지정하세요. 하루 또는 누적 금액은 day_loss_limit과 cumulative_loss_limit, 비율은 day_loss_pct와 cumulative_loss_pct에 0보다 크고 100 이하인 숫자로 넣으세요.",
+  "en": "Use JSON with effects and ends_at (Unix seconds). capabilities, amount_limit and note are optional. The amount limit is compared with the top-level amount each action sends; an action without one is not covered. With a line_id, only that line’s runs use the delegation. Loss caps need the ledger’s line_id. Use day_loss_limit or cumulative_loss_limit for amounts, and day_loss_pct or cumulative_loss_pct for percentages greater than 0 and at most 100.",
+  "ja": "JSONでeffectsとends_at（Unix秒）を指定してください。capabilities、amount_limit、noteは任意です。金額上限は各操作が送る値の最上位のamountと比べ、amountのない操作は対象外です。 line_id を指定すると、その任せた仕事の実行だけがこの委任を使います。損失上限には帳簿の line_id が必要です。金額は day_loss_limit、cumulative_loss_limit、割合は day_loss_pct、cumulative_loss_pct に 0 より大きく 100 以下の数値を指定します。",
+  "zh": "使用 JSON 指定 effects 和 ends_at（Unix 秒）。capabilities、amount_limit 和 note 可选。金额上限与每个操作发送的顶层 amount 比较，没有 amount 的操作不在范围内。 填写 line_id 后，只有该委托事项的运行可以使用此委托。设置亏损上限时必须填写账本的 line_id。金额填写在 day_loss_limit 或 cumulative_loss_limit，百分比填写在 day_loss_pct 或 cumulative_loss_pct，数值须大于 0 且不超过 100。"
  },
  "owner_roots.standing_narrow_help": {
-  "ko": "위임 ID를 narrow에 넣고 줄일 항목을 JSON으로 지정하세요. 맡긴 일의 손실 한도는 line_id와 함께 지정하세요. 하루 또는 누적 금액은 day_loss_limit과 cumulative_loss_limit, 비율은 day_loss_pct와 cumulative_loss_pct에 0보다 크고 100 이하인 숫자로 넣으세요.",
-  "en": "Use JSON with the delegation ID in narrow and the fields to narrow. For loss caps, name the ledger’s line_id. Use day_loss_limit or cumulative_loss_limit for amounts, and day_loss_pct or cumulative_loss_pct for percentages greater than 0 and at most 100.",
-  "ja": "JSONのnarrowに委任IDを入れ、縮小する項目を指定してください。 損失上限を設定する場合は帳簿の line_id を指定してください。金額は day_loss_limit、cumulative_loss_limit、割合は day_loss_pct、cumulative_loss_pct に 0 より大きく 100 以下の数値を指定します。",
-  "zh": "在 JSON 的 narrow 中填入委托 ID，再指定要缩小的字段。 设置亏损上限时，请指定账本的 line_id。金额填写在 day_loss_limit 或 cumulative_loss_limit，百分比填写在 day_loss_pct 或 cumulative_loss_pct，数值须大于 0 且不超过 100。"
+  "ko": "위임 ID를 narrow에 넣고 줄일 항목을 JSON으로 지정하세요. line_id를 넣으면 그 맡긴 일의 실행만 이 위임을 써요. 손실 한도는 line_id와 함께 지정하세요. 하루 또는 누적 금액은 day_loss_limit과 cumulative_loss_limit, 비율은 day_loss_pct와 cumulative_loss_pct에 0보다 크고 100 이하인 숫자로 넣으세요.",
+  "en": "Use JSON with the delegation ID in narrow and the fields to narrow. With a line_id, only that line’s runs use the delegation. Loss caps need the ledger’s line_id. Use day_loss_limit or cumulative_loss_limit for amounts, and day_loss_pct or cumulative_loss_pct for percentages greater than 0 and at most 100.",
+  "ja": "JSONのnarrowに委任IDを入れ、縮小する項目を指定してください。 line_id を指定すると、その任せた仕事の実行だけがこの委任を使います。損失上限には帳簿の line_id が必要です。金額は day_loss_limit、cumulative_loss_limit、割合は day_loss_pct、cumulative_loss_pct に 0 より大きく 100 以下の数値を指定します。",
+  "zh": "在 JSON 的 narrow 中填入委托 ID，再指定要缩小的字段。 填写 line_id 后，只有该委托事项的运行可以使用此委托。设置亏损上限时必须填写账本的 line_id。金额填写在 day_loss_limit 或 cumulative_loss_limit，百分比填写在 day_loss_pct 或 cumulative_loss_pct，数值须大于 0 且不超过 100。"
  },
  "owner_roots.standing_change": {
   "ko": "상시 위임 변경",
@@ -14678,10 +14678,10 @@
   "zh": "{limit}（设为 {settings}）"
  },
  "owner_roots.standing_scope_line": {
-  "ko": "맡긴 일 {line} · 하루 손실 한도 {day} · 누적 손실 한도 {cumulative}",
-  "en": "Line {line} · Day loss limit {day} · Cumulative loss limit {cumulative}",
-  "ja": "任せた仕事 {line} · 1日の損失上限 {day} · 累積損失上限 {cumulative}",
-  "zh": "委托事项 {line} · 单日亏损上限 {day} · 累计亏损上限 {cumulative}"
+  "ko": "맡긴 일 {line}의 실행만 · 하루 손실 한도 {day} · 누적 손실 한도 {cumulative}",
+  "en": "Only runs of line {line} · Day loss limit {day} · Cumulative loss limit {cumulative}",
+  "ja": "任せた仕事 {line} の実行のみ · 1日の損失上限 {day} · 累積損失上限 {cumulative}",
+  "zh": "仅限委托事项 {line} 的运行 · 单日亏损上限 {day} · 累计亏损上限 {cumulative}"
  },
  "owner_roots.refusal_loss_cap_day": {
   "ko": "이 계좌에 정하신 하루 손실 한도에 닿아, 어떤 맡긴 일이나 예약, 지시가 보내는 것이든 오늘은 이 계좌로 새 주문이나 변경을 보내지 않았어요. 사장님이 직접 입력하신 대화의 주문과, 사장님이 그 주문 하나를 직접 승인하신 것만 그대로 가요. 아무것도 취소하거나 정리하지 않았어요. 한도를 넘어 계속하는 것은 사장님만 정할 수 있어요.",

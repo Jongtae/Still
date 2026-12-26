@@ -427,6 +427,16 @@ def work_line(db, job):
     return line_of_works(db, [job])
 
 
+def line_allows(root, line):
+    """#2224: whether a run of the entrusted line ``line`` (None: of no line) may act under standing delegation ``root``.
+
+    Owner decision 2026-12-26: a delegation that names a line is used only by that line's runs and checks.  One that
+    names no line covers any run.  This is about who acts under it; its loss caps still hold the whole account
+    (``account_covers``, #1849).
+    """
+    return not bounded(root) or root['line_id'] == line
+
+
 def account_names(root, db):
     """#2047: the connections a capped delegation's caps hold: those it names, else its line's ledger sources, else
     None (every connection)."""

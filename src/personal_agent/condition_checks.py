@@ -843,7 +843,9 @@ class ConditionChecks:
         now = self.preparations.clock()
         names = json.loads(row['check_spec'])['arguments']['secrets']
         # #1832: a delegation bound to a stopped line keeps no check running (its caps are checked at dispatch).
-        return any(owner_roots.refusal({**root, 'amount_limit': None}, now, 'code_run', name) is None
+        # #2224: nor does one that names another line than the check's.
+        return any(owner_roots.line_allows(root, row['line_id'])
+                   and owner_roots.refusal({**root, 'amount_limit': None}, now, 'code_run', name) is None
                    and not (owner_roots.bounded(root) and prep.line_refusal(db, root['line_id']))
                    for root in owner_roots.standing(db, now) for name in names)
 
