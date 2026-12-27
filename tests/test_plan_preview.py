@@ -264,6 +264,39 @@ class PlanPreviewService(_PreviewCase):
         self.service.deliver_one()
         self.assertEqual(self.texts(), [text, reply])
 
+    def resumed(self, work):
+        """The owner approved a step of ``work``: it runs again (``_queue_action_continuation``)."""
+        with self.store.db() as db:
+            db.execute("UPDATE jobs SET status='queued',delivery='none' WHERE id=?", (work,))
+            db.execute("INSERT INTO tool_events(job_id,tool,status,detail,created) VALUES (?,'action_continuation','queued',"
+                       "'{\"resumed\": true}',?)", (work, self.now))
+        self.schemas.clear()
+        self.model_calls.clear()
+        self.assertTrue(self.service.run_one())
+
+    def test_a_work_resumed_after_an_approval_does_not_say_its_first_line_again(self):
+        """#2242: the plan is not asked for one, and the worker still knows what the owner was shown."""
+        work = self.receive(self.REQUEST)
+        text = preview_text(PREVIEW)
+        for _approval in range(2):
+            self.script = [{'content': '두 곳을 더 예약했어요.'}] * 3
+            self.resumed(work)
+            self.assertTrue(self.schemas)
+            self.assertFalse([schema for schema in self.schemas if 'preview' in schema['properties']])
+            self.assertIn('1. 후보 숙소 찾기', json.dumps(self.model_calls[0], ensure_ascii=False))
+        self.assertEqual(self.texts().count(text), 1)
+        self.assertEqual(len(self.preview_rows(work)), 1)
+        self.assertIsNotNone(self.service.owner_updater(self.store.job(work)), 'the worker may still tell what it finds')
+
+    def test_a_resumed_work_that_never_said_one_still_can(self):
+        self.preview = dict(EMPTY)
+        work = self.receive(self.REQUEST)
+        self.assertEqual(self.preview_rows(work), [])
+        self.preview = dict(PREVIEW)
+        self.script = [{'content': '골랐어요.'}] * 3
+        self.resumed(work)
+        self.assertEqual(self.preview_rows(work), [{'content': preview_text(PREVIEW)}])
+
     def test_a_preview_row_is_not_an_earlier_answer_of_its_work(self):
         work = self.store.enqueue(self.REQUEST, 'tg-preview', 'telegram:gen-1', 77)
         with self.store.db() as db:
