@@ -4097,6 +4097,8 @@ class Capabilities:
    if exc.reason in ('connection_required','reauth_required'):return unconnected
    raise ToolError(msg('agent_runtime.drive_unavailable'),'drive_unavailable') from None
   except DriveHTTPError as exc:
+   # #2240: the transport already marked the grant as needing sign-in again, as the calendar's first refused read (#2139).
+   if exc.status==401:return unconnected
    if exc.status==404:raise ToolError(msg('agent_runtime.drive_file_not_found'),'drive_not_found') from None
    if exc.status==403:raise ToolError(msg('agent_runtime.drive_file_forbidden'),'drive_forbidden') from None
    raise ToolError(msg('agent_runtime.drive_not_responding'),'drive_unavailable') from None
