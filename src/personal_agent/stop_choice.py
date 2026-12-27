@@ -68,7 +68,7 @@ class StopChoices:
                 service.steer_service.record_steer(db, steered, message['id'], message['message'])
             if not service.continuity.answer_message(message, self.text(listed), db):
                 return False
-            db.execute(f"UPDATE telegram_notifications SET state='replaced' WHERE kind='{KIND}' AND state IN ('queued','sending','sent')")
+            db.execute(f"UPDATE telegram_notifications SET state='cancelled' WHERE kind='{KIND}' AND state IN ('queued','sending','sent')")
             service.store.telegram.queue_notification(message['id'], message['chat_id'], surface.owner_generation(), KIND,
                                                       json.dumps(listed), surface.name, db=db)
             db.execute("UPDATE jobs SET delivery='none' WHERE id=?", (message['id'],))      # the notice carries the question
@@ -94,11 +94,12 @@ class StopChoices:
             notification = service.store.notification(notification_id)
             if notification['state'] != 'sent' or time.time() >= notification['created'] + OPEN_SECONDS:
                 return msg('stop_choice.stale')
-            service.store.update_notification(notification_id, 'stop_choice_answered')
-            if answer == 'none':
-                return msg('stop_choice.none')
             listed, stopped, ended = json.loads(notification['fingerprint']), [], []
             for number, work in enumerate(listed, 1):
                 if answer in ('all', str(number)):
                     (stopped if service.continuity._stop_owner_work(work) else ended).append('· ' + self.name(work))
+            # Last: a press cut off before every stop was kept can be pressed again, and a repeated stop changes nothing.
+            service.store.update_notification(notification_id, 'stop_choice_answered')
+        if answer == 'none':
+            return msg('stop_choice.none')
         return '\n'.join([msg('stop_choice.stopped'), *stopped] * bool(stopped) + [msg('stop_choice.ended'), *ended] * bool(ended))

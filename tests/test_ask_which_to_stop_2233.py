@@ -227,6 +227,27 @@ class ThePress(Asked):
                 self.in_telegram(TASK)
                 self.assertEqual(out, {'stops': [], 'said': msg('stop_choice.stale' if slack else 'stop_choice.none')})
 
+    def test_a_press_cut_off_before_every_stop_is_kept_can_be_pressed_again(self):
+        out, stop = {}, self.service.continuity._stop_owner_work
+
+        def cut_off(work, message=None):
+            if work == self.job(OTHER)['id'] and not out.get('cut'):
+                out['cut'] = True
+                raise KeyboardInterrupt
+            return stop(work, message)
+
+        def step(tools):
+            self.other_running()
+            self.typed()
+            nid = self.question()[1]['all'][1]['callback_data'].split(':')[1]
+            with mock.patch.object(self.service.continuity, '_stop_owner_work', cut_off):
+                with self.assertRaises(KeyboardInterrupt):
+                    self.service.stop_choices.settle(nid, 'all')
+                out.update(first=self.stops(), said=self.service.stop_choices.settle(nid, 'all'), second=self.stops())
+        self.during(step)
+        self.in_telegram(TASK)
+        self.assertEqual(out, {'cut': True, 'first': [TASK], 'said': stopped(TASK, OTHER), 'second': [TASK, OTHER]})
+
     def test_a_press_on_another_message_settles_nothing(self):
         self.assertEqual(self.pressed('none', before=lambda button: self.press((button[0] + 500, {'callback_data': button[1]['callback_data'].replace(':none', ':2')})))['stops'], [])
 
@@ -278,6 +299,37 @@ class ATypedAnswer(Asked):
         self.during(step)
         self.in_telegram(TASK)
         self.assertEqual(out, {'open': 1, 'more': 0, 'stops': [], 'replaced': True})
+
+    def test_a_question_replaced_while_it_is_being_sent_is_not_sent(self):
+        for slack in (False, True):
+            with self.subTest(slack=slack):
+                self.setUp()
+                out, later = {}, self.service.later_instructions
+                read = later.next_notice
+
+                def step(tools):
+                    self.other_running()
+                    self.typed(slack=slack)
+                    if slack:
+                        self.beside()
+
+                    def replaced_after_it_was_read(surface):
+                        row = read(surface)
+                        if row and row['kind'] == 'stop_choice' and not out:
+                            out['first'] = row['id']
+                            self.typed('stop it now', slack=slack)
+                            if slack:
+                                self.beside()
+                        return row
+                    with mock.patch.object(later, 'next_notice', replaced_after_it_was_read):
+                        buttons = self.question(slack)[1]
+                    told = self.slack.posted() if slack else self.told()
+                    out.update(sent=told.count(QUESTION), state=self.store.notification(out['first'])['state'], open=self.open_questions(),
+                               current=out['first'] not in str(buttons['1']))
+                self.during(step)
+                self.in_telegram(TASK)
+                del out['first']
+                self.assertEqual(out, {'sent': 1, 'state': 'cancelled', 'open': 1, 'current': True})
 
     def test_the_owner_act_judgment_reads_what_it_read_before(self):
         """The rendered input of the 23 cases of #2120, by digest from ``main``; and an open question is no open item."""
