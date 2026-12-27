@@ -357,6 +357,22 @@ class Run(Dream):
         self.assertEqual(list(current), ['profile.identity.spouse'])
         self.assertEqual(current['profile.identity.spouse']['supersedes'], spouse['id'])
 
+    def test_a_merge_reaches_rows_beyond_the_stores_first_page(self):
+        """#2237: the look back is shown the whole profile, so the oldest line can be tidied too."""
+        self.day('a', 'b', 'c')
+        oldest = self.profile('profile.identity.marital', '기혼')
+        self.profile('profile.identity.family', '기혼, 자녀 없음')
+        for number in range(120):
+            self.profile(f'profile.filler.k{number}', f'서로 다른 사실 {number}')
+        self.dreams = [dream([fact('profile.identity.family', '기혼이고 자녀는 없음', oldest['id'][:8],
+                                   category='identity', invalidates=[(oldest['id'][:8], 'same fact under another key')])])]
+        self.assertTrue(self.tick())
+        keys = set()
+        for offset in (0, 101):
+            keys |= {row['memory_key'] for row in self.store.memories(MEMORY_OWNER, limit=101, offset=offset, key_prefix='profile.')}
+        self.assertNotIn('profile.identity.marital', keys)
+        self.assertIn('profile.identity.family', keys)
+
     def test_a_paused_owner_model_writes_nothing_from_a_dream_already_asked(self):
         self.day('a', 'b', 'c')
         self.dreams = [dream([fact('profile.plan.trip', '11월 제주 여행', 't1')], diary='기록')]

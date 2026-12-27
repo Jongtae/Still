@@ -2049,7 +2049,9 @@ class Upkeep:
         today = MemoryService(self.store, now=self.clock, private_read_sink=MemoryService.NO_EGRESS_GUARD)._today()
 
         def lines_now():
-            rows = self.store.memories(MEMORY_OWNER, limit=101, key_prefix=PROFILE_PREFIX, holding_on=today)
+            # #2237: every row the model is shown, not the store's first page: a line it may name is one Still knows.
+            rows = MemoryService(self.store, private_read_sink=MemoryService.NO_EGRESS_GUARD)._profile_rows(
+                MEMORY_OWNER, today, newest_first=True)
             return rows, {row['id'][:MemoryService.SHORT_ID_CHARS]: row['memory_key'] for row in rows
                           if not row['memory_key'].startswith(LESSON_PREFIX)}
 
