@@ -15,7 +15,7 @@ from urllib.parse import parse_qs, urlparse
 
 from cryptography.fernet import Fernet
 
-from personal_agent.agent_runtime import Capabilities
+from personal_agent.agent_runtime import Capabilities, ToolError
 from personal_agent.calendar_oauth import (
     DRIVE_GRANT,
     DRIVE_SECRET_NAMESPACE,
@@ -316,6 +316,27 @@ class CapabilityTest(unittest.TestCase):
         result = self.capabilities(Unconnected()).execute('drive_search', {'query': 'x'})
         self.assertTrue(result['needs_setup'])
         self.assertEqual(result['requires'], DRIVE_CONNECTOR_ID)
+
+    def test_the_first_read_google_refuses_offers_the_connection(self):
+        """#2240: 401 is setup-required at once; another failure still is not."""
+        class Refused:
+            status = 401
+
+            def search(self, query):
+                raise DriveHTTPError(self.status)
+
+            def read(self, file_id):
+                raise DriveHTTPError(self.status)
+
+        for name, args in (('drive_search', {'query': 'x'}), ('drive_read', {'file_id': FILE_ID})):
+            with self.subTest(name=name):
+                result = self.capabilities(Refused()).execute(name, args)
+                self.assertTrue(result['needs_setup'])
+                self.assertEqual(result['requires'], DRIVE_CONNECTOR_ID)
+        Refused.status = 500
+        with self.assertRaises(ToolError) as caught:
+            self.capabilities(Refused()).execute('drive_search', {'query': 'x'})
+        self.assertEqual(caught.exception.code, 'drive_unavailable')
 
     def test_an_empty_or_absent_query_lists_the_recent_files(self):
         """#1242: "recent Drive files" has no search term; the bridge must not refuse it."""
