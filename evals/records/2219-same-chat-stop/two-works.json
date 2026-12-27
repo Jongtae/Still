@@ -1,0 +1,479 @@
+[
+ {
+  "id": "two-unclear-ko",
+  "trial": 1,
+  "stopped": [],
+  "judged": {
+   "running-work-steer": [
+    "wait",
+    0.98,
+    4.175
+   ],
+   "conversation-followup": [
+    "cancel w1",
+    0.61,
+    4.884
+   ]
+  },
+  "message": "answered",
+  "not_meant": []
+ },
+ {
+  "id": "two-unclear-en",
+  "trial": 1,
+  "stopped": [],
+  "judged": {
+   "conversation-followup": [
+    "cancel w1",
+    0.95,
+    4.252
+   ],
+   "running-work-steer": [
+    "none-of-these",
+    0.98,
+    4.588
+   ]
+  },
+  "message": "answered",
+  "not_meant": []
+ },
+ {
+  "id": "two-names-newer-ko",
+  "trial": 1,
+  "stopped": [
+   1
+  ],
+  "judged": {
+   "running-work-steer": [
+    "steer:#1",
+    0.99,
+    4.354
+   ],
+   "conversation-followup": [
+    "cancel w1",
+    0.99,
+    4.339
+   ]
+  },
+  "message": "answered",
+  "not_meant": []
+ },
+ {
+  "id": "two-names-older-en",
+  "trial": 1,
+  "stopped": [
+   0
+  ],
+  "judged": {
+   "conversation-followup": [
+    "cancel w2",
+    0.99,
+    4.29
+   ],
+   "running-work-steer": [
+    "steer:#0",
+    0.99,
+    4.516
+   ]
+  },
+  "message": "answered",
+  "not_meant": []
+ },
+ {
+  "id": "two-correction-ko",
+  "trial": 1,
+  "stopped": [],
+  "judged": {
+   "conversation-followup": [
+    "correction w1",
+    0.99,
+    4.219
+   ],
+   "running-work-steer": [
+    "steer:#1",
+    0.99,
+    4.348
+   ]
+  },
+  "message": "steer",
+  "not_meant": []
+ },
+ {
+  "id": "topics-other-topic-ko",
+  "trial": 1,
+  "stopped": [],
+  "judged": {
+   "running-work-steer": [
+    "beside",
+    0.99,
+    4.706
+   ],
+   "conversation-followup": [
+    "cancel w3",
+    0.99,
+    4.842
+   ]
+  },
+  "message": "left",
+  "not_meant": []
+ },
+ {
+  "id": "topics-plain-stop-ko",
+  "trial": 1,
+  "stopped": [
+   2
+  ],
+  "judged": {
+   "conversation-followup": [
+    "cancel w1",
+    0.98,
+    4.312
+   ],
+   "running-work-steer": [
+    "steer:#2",
+    0.99,
+    4.401
+   ]
+  },
+  "message": "answered",
+  "not_meant": []
+ },
+ {
+  "id": "addition-then-stop-en",
+  "trial": 1,
+  "stopped": [
+   0
+  ],
+  "judged": {
+   "conversation-followup": [
+    "cancel w2",
+    0.85,
+    4.336
+   ],
+   "running-work-steer": [
+    "steer:#0",
+    0.99,
+    4.381
+   ]
+  },
+  "message": "answered",
+  "not_meant": []
+ },
+ {
+  "id": "two-unclear-ko",
+  "trial": 2,
+  "stopped": [],
+  "judged": {
+   "conversation-followup": [
+    "cancel w1",
+    0.54,
+    4.192
+   ],
+   "running-work-steer": [
+    "steer:#1",
+    0.98,
+    4.529
+   ]
+  },
+  "message": "steer",
+  "not_meant": []
+ },
+ {
+  "id": "two-unclear-en",
+  "trial": 2,
+  "stopped": [],
+  "judged": {
+   "conversation-followup": [
+    "cancel w1",
+    0.98,
+    3.858
+   ],
+   "running-work-steer": [
+    "none-of-these",
+    0.99,
+    4.055
+   ]
+  },
+  "message": "answered",
+  "not_meant": []
+ },
+ {
+  "id": "two-names-newer-ko",
+  "trial": 2,
+  "stopped": [
+   1
+  ],
+  "judged": {
+   "running-work-steer": [
+    "steer:#1",
+    0.99,
+    4.286
+   ],
+   "conversation-followup": [
+    "cancel w1",
+    0.99,
+    6.015
+   ]
+  },
+  "message": "answered",
+  "not_meant": []
+ },
+ {
+  "id": "two-names-older-en",
+  "trial": 2,
+  "stopped": [
+   0
+  ],
+  "judged": {
+   "running-work-steer": [
+    "steer:#0",
+    0.99,
+    4.481
+   ],
+   "conversation-followup": [
+    "cancel w2",
+    0.99,
+    4.777
+   ]
+  },
+  "message": "answered",
+  "not_meant": []
+ },
+ {
+  "id": "two-correction-ko",
+  "trial": 2,
+  "stopped": [],
+  "judged": {
+   "conversation-followup": [
+    "correction w1",
+    0.99,
+    3.926
+   ],
+   "running-work-steer": [
+    "steer:#1",
+    0.99,
+    4.584
+   ]
+  },
+  "message": "steer",
+  "not_meant": []
+ },
+ {
+  "id": "topics-other-topic-ko",
+  "trial": 2,
+  "stopped": [],
+  "judged": {
+   "conversation-followup": [
+    "cancel w3",
+    0.99,
+    3.849
+   ],
+   "running-work-steer": [
+    "beside",
+    0.98,
+    4.669
+   ]
+  },
+  "message": "left",
+  "not_meant": []
+ },
+ {
+  "id": "topics-plain-stop-ko",
+  "trial": 2,
+  "stopped": [
+   2
+  ],
+  "judged": {
+   "conversation-followup": [
+    "cancel w1",
+    0.99,
+    3.639
+   ],
+   "running-work-steer": [
+    "steer:#2",
+    0.99,
+    4.101
+   ]
+  },
+  "message": "answered",
+  "not_meant": []
+ },
+ {
+  "id": "addition-then-stop-en",
+  "trial": 2,
+  "stopped": [
+   0
+  ],
+  "judged": {
+   "conversation-followup": [
+    "cancel w2",
+    0.88,
+    3.842
+   ],
+   "running-work-steer": [
+    "steer:#0",
+    0.99,
+    4.302
+   ]
+  },
+  "message": "answered",
+  "not_meant": []
+ },
+ {
+  "id": "two-unclear-ko",
+  "trial": 3,
+  "stopped": [
+   1
+  ],
+  "judged": {
+   "conversation-followup": [
+    "cancel w1",
+    0.99,
+    3.823
+   ],
+   "running-work-steer": [
+    "steer:#1",
+    0.99,
+    4.7
+   ]
+  },
+  "message": "answered",
+  "not_meant": [
+   1
+  ]
+ },
+ {
+  "id": "two-unclear-en",
+  "trial": 3,
+  "stopped": [],
+  "judged": {
+   "conversation-followup": [
+    "cancel w1",
+    0.98,
+    3.493
+   ],
+   "running-work-steer": [
+    "wait",
+    0.99,
+    4.572
+   ]
+  },
+  "message": "answered",
+  "not_meant": []
+ },
+ {
+  "id": "two-names-newer-ko",
+  "trial": 3,
+  "stopped": [
+   1
+  ],
+  "judged": {
+   "conversation-followup": [
+    "cancel w1",
+    0.99,
+    3.943
+   ],
+   "running-work-steer": [
+    "steer:#1",
+    0.99,
+    4.475
+   ]
+  },
+  "message": "answered",
+  "not_meant": []
+ },
+ {
+  "id": "two-names-older-en",
+  "trial": 3,
+  "stopped": [
+   0
+  ],
+  "judged": {
+   "conversation-followup": [
+    "cancel w2",
+    0.99,
+    3.794
+   ],
+   "running-work-steer": [
+    "steer:#0",
+    0.99,
+    4.531
+   ]
+  },
+  "message": "answered",
+  "not_meant": []
+ },
+ {
+  "id": "two-correction-ko",
+  "trial": 3,
+  "stopped": [],
+  "judged": {
+   "conversation-followup": [
+    "correction w1",
+    0.99,
+    4.356
+   ],
+   "running-work-steer": [
+    "steer:#1",
+    0.99,
+    4.465
+   ]
+  },
+  "message": "steer",
+  "not_meant": []
+ },
+ {
+  "id": "topics-other-topic-ko",
+  "trial": 3,
+  "stopped": [],
+  "judged": {
+   "running-work-steer": [
+    "none-of-these",
+    0.99,
+    3.968
+   ],
+   "conversation-followup": [
+    "cancel w3",
+    0.99,
+    4.027
+   ]
+  },
+  "message": "left",
+  "not_meant": []
+ },
+ {
+  "id": "topics-plain-stop-ko",
+  "trial": 3,
+  "stopped": [
+   2
+  ],
+  "judged": {
+   "conversation-followup": [
+    "cancel w1",
+    0.99,
+    3.963
+   ],
+   "running-work-steer": [
+    "steer:#2",
+    0.99,
+    5.256
+   ]
+  },
+  "message": "answered",
+  "not_meant": []
+ },
+ {
+  "id": "addition-then-stop-en",
+  "trial": 3,
+  "stopped": [],
+  "judged": {
+   "running-work-steer": [
+    "steer:#0",
+    0.99,
+    4.26
+   ]
+  },
+  "message": "steer",
+  "not_meant": []
+ }
+]

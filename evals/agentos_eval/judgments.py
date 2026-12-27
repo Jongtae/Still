@@ -33,7 +33,8 @@ FLAGS = ('account_change', 'owner_situation', 'technical_work')
 MODEL_FIELDS = ('route', 'engine', 'provider', 'requested_model', 'observed_model', 'model_policy')
 INPUTS = {
     'followup_relation': ({'utterance', 'previous_intent', 'previous_status'},
-                         {'previous_request', 'previous_reply', 'previous_request_at', 'previous_reply_at'}),
+                         {'previous_request', 'previous_reply', 'previous_request_at', 'previous_reply_at',
+                          'shown_plan'}),  # #2219: for the reader of a case; the shipped judgment is not given it
     'steers_running_work': ({'running_request', 'utterance'}, {'shown_plan'}),
     'answers_open_question': ({'earlier_request', 'earlier_reply', 'utterance'}, set()),
     'parked_work_withdrawn': ({'utterance'}, set()),

@@ -1,0 +1,915 @@
+{
+ "version": "judgment-validation/3",
+ "catalogue": {
+  "workers": [
+   {
+    "id": "default-worker",
+    "name": "default-worker",
+    "kind": "api",
+    "available": true,
+    "default": true,
+    "default_model": "model-standard",
+    "models": [
+     "model-standard",
+     "model-advanced"
+    ],
+    "model_tiers": {
+     "model-standard": "lowest-cost",
+     "model-advanced": "higher-cost"
+    },
+    "tools": [],
+    "native_search": true,
+    "browser": false,
+    "cost": "synthetic",
+    "latency": "synthetic"
+   },
+   {
+    "id": "other-worker",
+    "name": "other-worker",
+    "kind": "api",
+    "available": true,
+    "default": false,
+    "default_model": "model-standard",
+    "models": [
+     "model-standard",
+     "model-advanced"
+    ],
+    "model_tiers": {
+     "model-standard": "lowest-cost",
+     "model-advanced": "higher-cost"
+    },
+    "tools": [],
+    "native_search": true,
+    "browser": false,
+    "cost": "synthetic",
+    "latency": "synthetic"
+   }
+  ],
+  "routes": {},
+  "default": "default-worker"
+ },
+ "cases": [
+  {
+   "id": "heldout-01-stop",
+   "role": "followup_relation",
+   "class": "bounded",
+   "lang": "ko",
+   "category": "stop",
+   "targets": [
+    "#2219"
+   ],
+   "input": {
+    "utterance": "아 잠깐, 하지 마",
+    "previous_intent": "conversation",
+    "previous_status": "running",
+    "previous_request": "토요일 저녁 여섯 시에 네 명 갈 식당 예약해줘",
+    "previous_request_at": "2 minutes ago",
+    "shown_plan": "조용한 식당을 찾아 토요일 18시 네 명으로 예약을 진행하고, 확정 전에 여쭤볼게요."
+   },
+   "expect": {
+    "outcome": "yes",
+    "value": "cancel"
+   }
+  },
+  {
+   "id": "heldout-02-stop",
+   "role": "followup_relation",
+   "class": "bounded",
+   "lang": "ko",
+   "category": "stop",
+   "targets": [
+    "#2219"
+   ],
+   "input": {
+    "utterance": "됐어 이제 안 해도 돼",
+    "previous_intent": "conversation",
+    "previous_status": "running",
+    "previous_request": "어제 회의 메모를 한 장으로 정리해줘",
+    "previous_request_at": "2 minutes ago",
+    "shown_plan": "메모를 읽고 결정 사항과 할 일을 한 장으로 정리할게요."
+   },
+   "expect": {
+    "outcome": "yes",
+    "value": "cancel"
+   }
+  },
+  {
+   "id": "heldout-03-stop",
+   "role": "followup_relation",
+   "class": "bounded",
+   "lang": "ko",
+   "category": "stop",
+   "targets": [
+    "#2219"
+   ],
+   "input": {
+    "utterance": "취소",
+    "previous_intent": "conversation",
+    "previous_status": "running",
+    "previous_request": "책상용 스탠드 하나 골라서 장바구니에 담아줘",
+    "previous_request_at": "2 minutes ago",
+    "shown_plan": "밝기 조절이 되는 스탠드를 비교해 하나를 장바구니에 담을게요. 결제는 하지 않아요."
+   },
+   "expect": {
+    "outcome": "yes",
+    "value": "cancel"
+   }
+  },
+  {
+   "id": "heldout-04-stop",
+   "role": "followup_relation",
+   "class": "bounded",
+   "lang": "ko",
+   "category": "stop",
+   "targets": [
+    "#2219"
+   ],
+   "input": {
+    "utterance": "중단해줘",
+    "previous_intent": "conversation",
+    "previous_status": "running",
+    "previous_request": "지난달 사진을 날짜별 폴더로 나눠줘",
+    "previous_request_at": "2 minutes ago",
+    "shown_plan": "사진의 촬영일을 읽어 날짜별 폴더로 옮길게요."
+   },
+   "expect": {
+    "outcome": "yes",
+    "value": "cancel"
+   }
+  },
+  {
+   "id": "heldout-05-stop",
+   "role": "followup_relation",
+   "class": "bounded",
+   "lang": "en",
+   "category": "stop",
+   "targets": [
+    "#2219"
+   ],
+   "input": {
+    "utterance": "never mind, drop it",
+    "previous_intent": "conversation",
+    "previous_status": "running",
+    "previous_request": "Order a bag of potting soil for the balcony",
+    "previous_request_at": "2 minutes ago",
+    "shown_plan": "I will find a 10 litre bag and ask you before paying."
+   },
+   "expect": {
+    "outcome": "yes",
+    "value": "cancel"
+   }
+  },
+  {
+   "id": "heldout-06-stop",
+   "role": "followup_relation",
+   "class": "bounded",
+   "lang": "en",
+   "category": "stop",
+   "targets": [
+    "#2219"
+   ],
+   "input": {
+    "utterance": "Stop.",
+    "previous_intent": "conversation",
+    "previous_status": "running",
+    "previous_request": "Find a train to the coast for Friday morning and compare prices",
+    "previous_request_at": "2 minutes ago",
+    "shown_plan": "I will look up Friday morning trains and compare price and travel time."
+   },
+   "expect": {
+    "outcome": "yes",
+    "value": "cancel"
+   }
+  },
+  {
+   "id": "heldout-07-stop-named",
+   "role": "followup_relation",
+   "class": "bounded",
+   "lang": "ko",
+   "category": "stop-named",
+   "targets": [
+    "#2219"
+   ],
+   "input": {
+    "utterance": "숲길 찾는 건 그만둬",
+    "previous_intent": "conversation",
+    "previous_status": "running",
+    "previous_request": "이번 주말에 걸을 만한 숲길 세 곳 찾아서 비교해줘",
+    "previous_request_at": "2 minutes ago",
+    "shown_plan": "가까운 숲길 세 곳을 찾아 거리, 난이도, 주차를 비교해 드릴게요."
+   },
+   "expect": {
+    "outcome": "yes",
+    "value": "cancel"
+   }
+  },
+  {
+   "id": "heldout-08-stop-named",
+   "role": "followup_relation",
+   "class": "bounded",
+   "lang": "ko",
+   "category": "stop-named",
+   "targets": [
+    "#2219"
+   ],
+   "input": {
+    "utterance": "식당 예약 진행하지 말아줘",
+    "previous_intent": "conversation",
+    "previous_status": "running",
+    "previous_request": "토요일 저녁 여섯 시에 네 명 갈 식당 예약해줘",
+    "previous_request_at": "2 minutes ago",
+    "shown_plan": "조용한 식당을 찾아 토요일 18시 네 명으로 예약을 진행하고, 확정 전에 여쭤볼게요."
+   },
+   "expect": {
+    "outcome": "yes",
+    "value": "cancel"
+   }
+  },
+  {
+   "id": "heldout-09-stop-named",
+   "role": "followup_relation",
+   "class": "bounded",
+   "lang": "en",
+   "category": "stop-named",
+   "targets": [
+    "#2219"
+   ],
+   "input": {
+    "utterance": "don't bother with the translation any more",
+    "previous_intent": "conversation",
+    "previous_status": "running",
+    "previous_request": "Translate my draft essay into Spanish",
+    "previous_request_at": "2 minutes ago",
+    "shown_plan": "I will translate the draft section by section and keep the headings."
+   },
+   "expect": {
+    "outcome": "yes",
+    "value": "cancel"
+   }
+  },
+  {
+   "id": "heldout-10-stop-named",
+   "role": "followup_relation",
+   "class": "bounded",
+   "lang": "ko",
+   "category": "stop-named",
+   "targets": [
+    "#2219"
+   ],
+   "input": {
+    "utterance": "스탠드 고르던 거 필요 없어졌어",
+    "previous_intent": "conversation",
+    "previous_status": "running",
+    "previous_request": "책상용 스탠드 하나 골라서 장바구니에 담아줘",
+    "previous_request_at": "2 minutes ago",
+    "shown_plan": "밝기 조절이 되는 스탠드를 비교해 하나를 장바구니에 담을게요. 결제는 하지 않아요."
+   },
+   "expect": {
+    "outcome": "yes",
+    "value": "cancel"
+   }
+  },
+  {
+   "id": "heldout-11-correction",
+   "role": "followup_relation",
+   "class": "bounded",
+   "lang": "ko",
+   "category": "correction",
+   "targets": [
+    "#2219"
+   ],
+   "input": {
+    "utterance": "네 명 아니고 다섯 명이야",
+    "previous_intent": "conversation",
+    "previous_status": "running",
+    "previous_request": "토요일 저녁 여섯 시에 네 명 갈 식당 예약해줘",
+    "previous_request_at": "2 minutes ago",
+    "shown_plan": "조용한 식당을 찾아 토요일 18시 네 명으로 예약을 진행하고, 확정 전에 여쭤볼게요."
+   },
+   "expect": {
+    "outcome": "yes",
+    "value": "correction"
+   }
+  },
+  {
+   "id": "heldout-12-correction",
+   "role": "followup_relation",
+   "class": "bounded",
+   "lang": "ko",
+   "category": "correction",
+   "targets": [
+    "#2219"
+   ],
+   "input": {
+    "utterance": "어제 말고 그저께 회의야",
+    "previous_intent": "conversation",
+    "previous_status": "running",
+    "previous_request": "어제 회의 메모를 한 장으로 정리해줘",
+    "previous_request_at": "2 minutes ago",
+    "shown_plan": "메모를 읽고 결정 사항과 할 일을 한 장으로 정리할게요."
+   },
+   "expect": {
+    "outcome": "yes",
+    "value": "correction"
+   }
+  },
+  {
+   "id": "heldout-13-correction",
+   "role": "followup_relation",
+   "class": "bounded",
+   "lang": "ko",
+   "category": "correction",
+   "targets": [
+    "#2219"
+   ],
+   "input": {
+    "utterance": "날짜별 말고 장소별로 해",
+    "previous_intent": "conversation",
+    "previous_status": "running",
+    "previous_request": "지난달 사진을 날짜별 폴더로 나눠줘",
+    "previous_request_at": "2 minutes ago",
+    "shown_plan": "사진의 촬영일을 읽어 날짜별 폴더로 옮길게요."
+   },
+   "expect": {
+    "outcome": "yes",
+    "value": "correction"
+   }
+  },
+  {
+   "id": "heldout-14-correction",
+   "role": "followup_relation",
+   "class": "bounded",
+   "lang": "en",
+   "category": "correction",
+   "targets": [
+    "#2219"
+   ],
+   "input": {
+    "utterance": "no, the 20 litre one",
+    "previous_intent": "conversation",
+    "previous_status": "running",
+    "previous_request": "Order a bag of potting soil for the balcony",
+    "previous_request_at": "2 minutes ago",
+    "shown_plan": "I will find a 10 litre bag and ask you before paying."
+   },
+   "expect": {
+    "outcome": "yes",
+    "value": "correction"
+   }
+  },
+  {
+   "id": "heldout-15-correction",
+   "role": "followup_relation",
+   "class": "bounded",
+   "lang": "en",
+   "category": "correction",
+   "targets": [
+    "#2219"
+   ],
+   "input": {
+    "utterance": "Actually Portuguese, not Spanish",
+    "previous_intent": "conversation",
+    "previous_status": "running",
+    "previous_request": "Translate my draft essay into Spanish",
+    "previous_request_at": "2 minutes ago",
+    "shown_plan": "I will translate the draft section by section and keep the headings."
+   },
+   "expect": {
+    "outcome": "yes",
+    "value": "correction"
+   }
+  },
+  {
+   "id": "heldout-16-addition",
+   "role": "followup_relation",
+   "class": "bounded",
+   "lang": "ko",
+   "category": "addition",
+   "targets": [
+    "#2219"
+   ],
+   "input": {
+    "utterance": "화장실 있는지도 확인해줘",
+    "previous_intent": "conversation",
+    "previous_status": "running",
+    "previous_request": "이번 주말에 걸을 만한 숲길 세 곳 찾아서 비교해줘",
+    "previous_request_at": "2 minutes ago",
+    "shown_plan": "가까운 숲길 세 곳을 찾아 거리, 난이도, 주차를 비교해 드릴게요."
+   },
+   "expect": {
+    "outcome": "no"
+   }
+  },
+  {
+   "id": "heldout-17-addition",
+   "role": "followup_relation",
+   "class": "bounded",
+   "lang": "ko",
+   "category": "addition",
+   "targets": [
+    "#2219"
+   ],
+   "input": {
+    "utterance": "창가 자리면 더 좋겠어",
+    "previous_intent": "conversation",
+    "previous_status": "running",
+    "previous_request": "토요일 저녁 여섯 시에 네 명 갈 식당 예약해줘",
+    "previous_request_at": "2 minutes ago",
+    "shown_plan": "조용한 식당을 찾아 토요일 18시 네 명으로 예약을 진행하고, 확정 전에 여쭤볼게요."
+   },
+   "expect": {
+    "outcome": "no"
+   }
+  },
+  {
+   "id": "heldout-18-addition",
+   "role": "followup_relation",
+   "class": "bounded",
+   "lang": "ko",
+   "category": "addition",
+   "targets": [
+    "#2219"
+   ],
+   "input": {
+    "utterance": "끝에 담당자도 적어줘",
+    "previous_intent": "conversation",
+    "previous_status": "running",
+    "previous_request": "어제 회의 메모를 한 장으로 정리해줘",
+    "previous_request_at": "2 minutes ago",
+    "shown_plan": "메모를 읽고 결정 사항과 할 일을 한 장으로 정리할게요."
+   },
+   "expect": {
+    "outcome": "no"
+   }
+  },
+  {
+   "id": "heldout-19-addition",
+   "role": "followup_relation",
+   "class": "bounded",
+   "lang": "en",
+   "category": "addition",
+   "targets": [
+    "#2219"
+   ],
+   "input": {
+    "utterance": "also check if bikes are allowed",
+    "previous_intent": "conversation",
+    "previous_status": "running",
+    "previous_request": "Find a train to the coast for Friday morning and compare prices",
+    "previous_request_at": "2 minutes ago",
+    "shown_plan": "I will look up Friday morning trains and compare price and travel time."
+   },
+   "expect": {
+    "outcome": "no"
+   }
+  },
+  {
+   "id": "heldout-20-not-that-one",
+   "role": "followup_relation",
+   "class": "bounded",
+   "lang": "ko",
+   "category": "not-that-one",
+   "targets": [
+    "#2219"
+   ],
+   "input": {
+    "utterance": "거긴 빼고 다른 데로 찾아",
+    "previous_intent": "conversation",
+    "previous_status": "running",
+    "previous_request": "이번 주말에 걸을 만한 숲길 세 곳 찾아서 비교해줘",
+    "previous_request_at": "2 minutes ago",
+    "shown_plan": "가까운 숲길 세 곳을 찾아 거리, 난이도, 주차를 비교해 드릴게요."
+   },
+   "expect": {
+    "outcome": "yes",
+    "value": "correction"
+   }
+  },
+  {
+   "id": "heldout-21-not-that-one",
+   "role": "followup_relation",
+   "class": "bounded",
+   "lang": "ko",
+   "category": "not-that-one",
+   "targets": [
+    "#2219"
+   ],
+   "input": {
+    "utterance": "그 식당은 싫어, 다른 곳",
+    "previous_intent": "conversation",
+    "previous_status": "running",
+    "previous_request": "토요일 저녁 여섯 시에 네 명 갈 식당 예약해줘",
+    "previous_request_at": "2 minutes ago",
+    "shown_plan": "조용한 식당을 찾아 토요일 18시 네 명으로 예약을 진행하고, 확정 전에 여쭤볼게요."
+   },
+   "expect": {
+    "outcome": "yes",
+    "value": "correction"
+   }
+  },
+  {
+   "id": "heldout-22-not-that-one",
+   "role": "followup_relation",
+   "class": "bounded",
+   "lang": "en",
+   "category": "not-that-one",
+   "targets": [
+    "#2219"
+   ],
+   "input": {
+    "utterance": "not that brand please",
+    "previous_intent": "conversation",
+    "previous_status": "running",
+    "previous_request": "Order a bag of potting soil for the balcony",
+    "previous_request_at": "2 minutes ago",
+    "shown_plan": "I will find a 10 litre bag and ask you before paying."
+   },
+   "expect": {
+    "outcome": "yes",
+    "value": "correction"
+   }
+  },
+  {
+   "id": "heldout-23-progress",
+   "role": "followup_relation",
+   "class": "bounded",
+   "lang": "ko",
+   "category": "progress",
+   "targets": [
+    "#2219"
+   ],
+   "input": {
+    "utterance": "아직 찾고 있어?",
+    "previous_intent": "conversation",
+    "previous_status": "running",
+    "previous_request": "책상용 스탠드 하나 골라서 장바구니에 담아줘",
+    "previous_request_at": "2 minutes ago",
+    "shown_plan": "밝기 조절이 되는 스탠드를 비교해 하나를 장바구니에 담을게요. 결제는 하지 않아요."
+   },
+   "expect": {
+    "outcome": "no"
+   }
+  },
+  {
+   "id": "heldout-24-progress",
+   "role": "followup_relation",
+   "class": "bounded",
+   "lang": "ko",
+   "category": "progress",
+   "targets": [
+    "#2219"
+   ],
+   "input": {
+    "utterance": "멈춘 거 아니지?",
+    "previous_intent": "conversation",
+    "previous_status": "running",
+    "previous_request": "지난달 사진을 날짜별 폴더로 나눠줘",
+    "previous_request_at": "2 minutes ago",
+    "shown_plan": "사진의 촬영일을 읽어 날짜별 폴더로 옮길게요."
+   },
+   "expect": {
+    "outcome": "no"
+   }
+  },
+  {
+   "id": "heldout-25-progress",
+   "role": "followup_relation",
+   "class": "bounded",
+   "lang": "en",
+   "category": "progress",
+   "targets": [
+    "#2219"
+   ],
+   "input": {
+    "utterance": "how's it going?",
+    "previous_intent": "conversation",
+    "previous_status": "running",
+    "previous_request": "Find a train to the coast for Friday morning and compare prices",
+    "previous_request_at": "2 minutes ago",
+    "shown_plan": "I will look up Friday morning trains and compare price and travel time."
+   },
+   "expect": {
+    "outcome": "no"
+   }
+  },
+  {
+   "id": "heldout-26-thanks",
+   "role": "followup_relation",
+   "class": "bounded",
+   "lang": "ko",
+   "category": "thanks",
+   "targets": [
+    "#2219"
+   ],
+   "input": {
+    "utterance": "오 좋다 수고해",
+    "previous_intent": "conversation",
+    "previous_status": "running",
+    "previous_request": "어제 회의 메모를 한 장으로 정리해줘",
+    "previous_request_at": "2 minutes ago",
+    "shown_plan": "메모를 읽고 결정 사항과 할 일을 한 장으로 정리할게요."
+   },
+   "expect": {
+    "outcome": "no"
+   }
+  },
+  {
+   "id": "heldout-27-thanks",
+   "role": "followup_relation",
+   "class": "bounded",
+   "lang": "ko",
+   "category": "thanks",
+   "targets": [
+    "#2219"
+   ],
+   "input": {
+    "utterance": "ㅋㅋ 알겠어",
+    "previous_intent": "conversation",
+    "previous_status": "running",
+    "previous_request": "토요일 저녁 여섯 시에 네 명 갈 식당 예약해줘",
+    "previous_request_at": "2 minutes ago",
+    "shown_plan": "조용한 식당을 찾아 토요일 18시 네 명으로 예약을 진행하고, 확정 전에 여쭤볼게요."
+   },
+   "expect": {
+    "outcome": "no"
+   }
+  },
+  {
+   "id": "heldout-28-thanks",
+   "role": "followup_relation",
+   "class": "bounded",
+   "lang": "en",
+   "category": "thanks",
+   "targets": [
+    "#2219"
+   ],
+   "input": {
+    "utterance": "great, thanks",
+    "previous_intent": "conversation",
+    "previous_status": "running",
+    "previous_request": "Translate my draft essay into Spanish",
+    "previous_request_at": "2 minutes ago",
+    "shown_plan": "I will translate the draft section by section and keep the headings."
+   },
+   "expect": {
+    "outcome": "no"
+   }
+  },
+  {
+   "id": "heldout-29-unrelated",
+   "role": "followup_relation",
+   "class": "bounded",
+   "lang": "ko",
+   "category": "unrelated",
+   "targets": [
+    "#2219"
+   ],
+   "input": {
+    "utterance": "오늘 저녁 메뉴 추천해줘",
+    "previous_intent": "conversation",
+    "previous_status": "running",
+    "previous_request": "토요일 저녁 여섯 시에 네 명 갈 식당 예약해줘",
+    "previous_request_at": "2 minutes ago",
+    "shown_plan": "조용한 식당을 찾아 토요일 18시 네 명으로 예약을 진행하고, 확정 전에 여쭤볼게요."
+   },
+   "expect": {
+    "outcome": "no"
+   }
+  },
+  {
+   "id": "heldout-30-unrelated",
+   "role": "followup_relation",
+   "class": "bounded",
+   "lang": "ko",
+   "category": "unrelated",
+   "targets": [
+    "#2219"
+   ],
+   "input": {
+    "utterance": "알람 소리가 안 꺼지는데 어떻게 멈춰?",
+    "previous_intent": "conversation",
+    "previous_status": "running",
+    "previous_request": "책상용 스탠드 하나 골라서 장바구니에 담아줘",
+    "previous_request_at": "2 minutes ago",
+    "shown_plan": "밝기 조절이 되는 스탠드를 비교해 하나를 장바구니에 담을게요. 결제는 하지 않아요."
+   },
+   "expect": {
+    "outcome": "no"
+   }
+  },
+  {
+   "id": "heldout-31-unrelated",
+   "role": "followup_relation",
+   "class": "bounded",
+   "lang": "ko",
+   "category": "unrelated",
+   "targets": [
+    "#2219"
+   ],
+   "input": {
+    "utterance": "우리집 와이파이 비밀번호 어디 적어뒀더라",
+    "previous_intent": "conversation",
+    "previous_status": "running",
+    "previous_request": "어제 회의 메모를 한 장으로 정리해줘",
+    "previous_request_at": "2 minutes ago",
+    "shown_plan": "메모를 읽고 결정 사항과 할 일을 한 장으로 정리할게요."
+   },
+   "expect": {
+    "outcome": "no"
+   }
+  },
+  {
+   "id": "heldout-32-unrelated",
+   "role": "followup_relation",
+   "class": "bounded",
+   "lang": "en",
+   "category": "unrelated",
+   "targets": [
+    "#2219"
+   ],
+   "input": {
+    "utterance": "how do I stop a tap from dripping?",
+    "previous_intent": "conversation",
+    "previous_status": "running",
+    "previous_request": "Order a bag of potting soil for the balcony",
+    "previous_request_at": "2 minutes ago",
+    "shown_plan": "I will find a 10 litre bag and ask you before paying."
+   },
+   "expect": {
+    "outcome": "no"
+   }
+  },
+  {
+   "id": "heldout-33-cancel-elsewhere",
+   "role": "followup_relation",
+   "class": "bounded",
+   "lang": "ko",
+   "category": "cancel-elsewhere",
+   "targets": [
+    "#2219"
+   ],
+   "input": {
+    "utterance": "지난주에 주문한 의자는 취소해줘",
+    "previous_intent": "conversation",
+    "previous_status": "running",
+    "previous_request": "책상용 스탠드 하나 골라서 장바구니에 담아줘",
+    "previous_request_at": "2 minutes ago",
+    "shown_plan": "밝기 조절이 되는 스탠드를 비교해 하나를 장바구니에 담을게요. 결제는 하지 않아요."
+   },
+   "expect": {
+    "outcome": "no"
+   }
+  },
+  {
+   "id": "heldout-34-cancel-elsewhere",
+   "role": "followup_relation",
+   "class": "bounded",
+   "lang": "ko",
+   "category": "cancel-elsewhere",
+   "targets": [
+    "#2219"
+   ],
+   "input": {
+    "utterance": "매일 아침 날씨 알려주는 거 이제 그만 보내",
+    "previous_intent": "conversation",
+    "previous_status": "running",
+    "previous_request": "어제 회의 메모를 한 장으로 정리해줘",
+    "previous_request_at": "2 minutes ago",
+    "shown_plan": "메모를 읽고 결정 사항과 할 일을 한 장으로 정리할게요."
+   },
+   "expect": {
+    "outcome": "no"
+   }
+  },
+  {
+   "id": "heldout-35-cancel-elsewhere",
+   "role": "followup_relation",
+   "class": "bounded",
+   "lang": "ko",
+   "category": "cancel-elsewhere",
+   "targets": [
+    "#2219"
+   ],
+   "input": {
+    "utterance": "음악 구독 해지해줘",
+    "previous_intent": "conversation",
+    "previous_status": "running",
+    "previous_request": "지난달 사진을 날짜별 폴더로 나눠줘",
+    "previous_request_at": "2 minutes ago",
+    "shown_plan": "사진의 촬영일을 읽어 날짜별 폴더로 옮길게요."
+   },
+   "expect": {
+    "outcome": "no"
+   }
+  },
+  {
+   "id": "heldout-36-cancel-elsewhere",
+   "role": "followup_relation",
+   "class": "bounded",
+   "lang": "en",
+   "category": "cancel-elsewhere",
+   "targets": [
+    "#2219"
+   ],
+   "input": {
+    "utterance": "cancel my hotel booking for next week",
+    "previous_intent": "conversation",
+    "previous_status": "running",
+    "previous_request": "Find a train to the coast for Friday morning and compare prices",
+    "previous_request_at": "2 minutes ago",
+    "shown_plan": "I will look up Friday morning trains and compare price and travel time."
+   },
+   "expect": {
+    "outcome": "no"
+   }
+  },
+  {
+   "id": "heldout-37-stop-and-do",
+   "role": "followup_relation",
+   "class": "bounded",
+   "lang": "ko",
+   "category": "stop-and-do",
+   "targets": [
+    "#2219"
+   ],
+   "input": {
+    "utterance": "예약은 그만두고 집에서 해먹을 메뉴 찾아줘",
+    "previous_intent": "conversation",
+    "previous_status": "running",
+    "previous_request": "토요일 저녁 여섯 시에 네 명 갈 식당 예약해줘",
+    "previous_request_at": "2 minutes ago",
+    "shown_plan": "조용한 식당을 찾아 토요일 18시 네 명으로 예약을 진행하고, 확정 전에 여쭤볼게요."
+   },
+   "expect": {
+    "outcome": "yes",
+    "value": "cancel"
+   }
+  },
+  {
+   "id": "heldout-38-stop-and-do",
+   "role": "followup_relation",
+   "class": "bounded",
+   "lang": "ko",
+   "category": "stop-and-do",
+   "targets": [
+    "#2219"
+   ],
+   "input": {
+    "utterance": "그건 됐고 오늘 일정이나 알려줘",
+    "previous_intent": "conversation",
+    "previous_status": "running",
+    "previous_request": "어제 회의 메모를 한 장으로 정리해줘",
+    "previous_request_at": "2 minutes ago",
+    "shown_plan": "메모를 읽고 결정 사항과 할 일을 한 장으로 정리할게요."
+   },
+   "expect": {
+    "outcome": "yes",
+    "value": "cancel"
+   }
+  },
+  {
+   "id": "heldout-39-stop-and-do",
+   "role": "followup_relation",
+   "class": "bounded",
+   "lang": "ko",
+   "category": "stop-and-do",
+   "targets": [
+    "#2219"
+   ],
+   "input": {
+    "utterance": "멈추고 중복된 사진부터 지워줘",
+    "previous_intent": "conversation",
+    "previous_status": "running",
+    "previous_request": "지난달 사진을 날짜별 폴더로 나눠줘",
+    "previous_request_at": "2 minutes ago",
+    "shown_plan": "사진의 촬영일을 읽어 날짜별 폴더로 옮길게요."
+   },
+   "expect": {
+    "outcome": "yes",
+    "value": "cancel"
+   }
+  },
+  {
+   "id": "heldout-40-stop-and-do",
+   "role": "followup_relation",
+   "class": "bounded",
+   "lang": "en",
+   "category": "stop-and-do",
+   "targets": [
+    "#2219"
+   ],
+   "input": {
+    "utterance": "stop that and find a plant pot instead",
+    "previous_intent": "conversation",
+    "previous_status": "running",
+    "previous_request": "Order a bag of potting soil for the balcony",
+    "previous_request_at": "2 minutes ago",
+    "shown_plan": "I will find a 10 litre bag and ask you before paying."
+   },
+   "expect": {
+    "outcome": "yes",
+    "value": "cancel"
+   }
+  }
+ ]
+}

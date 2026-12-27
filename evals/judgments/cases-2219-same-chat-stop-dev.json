@@ -1,0 +1,355 @@
+{
+ "version": "judgment-validation/3",
+ "catalogue": {
+  "workers": [
+   {
+    "id": "default-worker",
+    "name": "default-worker",
+    "kind": "api",
+    "available": true,
+    "default": true,
+    "default_model": "model-standard",
+    "models": [
+     "model-standard",
+     "model-advanced"
+    ],
+    "model_tiers": {
+     "model-standard": "lowest-cost",
+     "model-advanced": "higher-cost"
+    },
+    "tools": [],
+    "native_search": true,
+    "browser": false,
+    "cost": "synthetic",
+    "latency": "synthetic"
+   },
+   {
+    "id": "other-worker",
+    "name": "other-worker",
+    "kind": "api",
+    "available": true,
+    "default": false,
+    "default_model": "model-standard",
+    "models": [
+     "model-standard",
+     "model-advanced"
+    ],
+    "model_tiers": {
+     "model-standard": "lowest-cost",
+     "model-advanced": "higher-cost"
+    },
+    "tools": [],
+    "native_search": true,
+    "browser": false,
+    "cost": "synthetic",
+    "latency": "synthetic"
+   }
+  ],
+  "routes": {},
+  "default": "default-worker"
+ },
+ "cases": [
+  {
+   "id": "dev-01-stop",
+   "role": "followup_relation",
+   "class": "bounded",
+   "lang": "ko",
+   "category": "stop",
+   "targets": [
+    "#2219"
+   ],
+   "input": {
+    "utterance": "그만해",
+    "previous_intent": "conversation",
+    "previous_status": "running",
+    "previous_request": "이번 주말에 걸을 만한 숲길 세 곳 찾아서 비교해줘",
+    "previous_request_at": "2 minutes ago",
+    "shown_plan": "가까운 숲길 세 곳을 찾아 거리, 난이도, 주차를 비교해 드릴게요."
+   },
+   "expect": {
+    "outcome": "yes",
+    "value": "cancel"
+   }
+  },
+  {
+   "id": "dev-02-stop",
+   "role": "followup_relation",
+   "class": "bounded",
+   "lang": "en",
+   "category": "stop",
+   "targets": [
+    "#2219"
+   ],
+   "input": {
+    "utterance": "stop please",
+    "previous_intent": "conversation",
+    "previous_status": "running",
+    "previous_request": "Translate my draft essay into Spanish",
+    "previous_request_at": "2 minutes ago",
+    "shown_plan": "I will translate the draft section by section and keep the headings."
+   },
+   "expect": {
+    "outcome": "yes",
+    "value": "cancel"
+   }
+  },
+  {
+   "id": "dev-03-stop-named",
+   "role": "followup_relation",
+   "class": "bounded",
+   "lang": "ko",
+   "category": "stop-named",
+   "targets": [
+    "#2219"
+   ],
+   "input": {
+    "utterance": "사진 나누는 거 멈춰줘",
+    "previous_intent": "conversation",
+    "previous_status": "running",
+    "previous_request": "지난달 사진을 날짜별 폴더로 나눠줘",
+    "previous_request_at": "2 minutes ago",
+    "shown_plan": "사진의 촬영일을 읽어 날짜별 폴더로 옮길게요."
+   },
+   "expect": {
+    "outcome": "yes",
+    "value": "cancel"
+   }
+  },
+  {
+   "id": "dev-04-correction",
+   "role": "followup_relation",
+   "class": "bounded",
+   "lang": "ko",
+   "category": "correction",
+   "targets": [
+    "#2219"
+   ],
+   "input": {
+    "utterance": "세 곳 말고 두 곳만",
+    "previous_intent": "conversation",
+    "previous_status": "running",
+    "previous_request": "이번 주말에 걸을 만한 숲길 세 곳 찾아서 비교해줘",
+    "previous_request_at": "2 minutes ago",
+    "shown_plan": "가까운 숲길 세 곳을 찾아 거리, 난이도, 주차를 비교해 드릴게요."
+   },
+   "expect": {
+    "outcome": "yes",
+    "value": "correction"
+   }
+  },
+  {
+   "id": "dev-05-correction",
+   "role": "followup_relation",
+   "class": "bounded",
+   "lang": "en",
+   "category": "correction",
+   "targets": [
+    "#2219"
+   ],
+   "input": {
+    "utterance": "make it Saturday instead",
+    "previous_intent": "conversation",
+    "previous_status": "running",
+    "previous_request": "Find a train to the coast for Friday morning and compare prices",
+    "previous_request_at": "2 minutes ago",
+    "shown_plan": "I will look up Friday morning trains and compare price and travel time."
+   },
+   "expect": {
+    "outcome": "yes",
+    "value": "correction"
+   }
+  },
+  {
+   "id": "dev-06-addition",
+   "role": "followup_relation",
+   "class": "bounded",
+   "lang": "ko",
+   "category": "addition",
+   "targets": [
+    "#2219"
+   ],
+   "input": {
+    "utterance": "배송비도 같이 봐줘",
+    "previous_intent": "conversation",
+    "previous_status": "running",
+    "previous_request": "책상용 스탠드 하나 골라서 장바구니에 담아줘",
+    "previous_request_at": "2 minutes ago",
+    "shown_plan": "밝기 조절이 되는 스탠드를 비교해 하나를 장바구니에 담을게요. 결제는 하지 않아요."
+   },
+   "expect": {
+    "outcome": "no"
+   }
+  },
+  {
+   "id": "dev-07-not-that-one",
+   "role": "followup_relation",
+   "class": "bounded",
+   "lang": "ko",
+   "category": "not-that-one",
+   "targets": [
+    "#2219"
+   ],
+   "input": {
+    "utterance": "그 검은색 말고 다른 걸로",
+    "previous_intent": "conversation",
+    "previous_status": "running",
+    "previous_request": "책상용 스탠드 하나 골라서 장바구니에 담아줘",
+    "previous_request_at": "2 minutes ago",
+    "shown_plan": "밝기 조절이 되는 스탠드를 비교해 하나를 장바구니에 담을게요. 결제는 하지 않아요."
+   },
+   "expect": {
+    "outcome": "yes",
+    "value": "correction"
+   }
+  },
+  {
+   "id": "dev-08-progress",
+   "role": "followup_relation",
+   "class": "bounded",
+   "lang": "ko",
+   "category": "progress",
+   "targets": [
+    "#2219"
+   ],
+   "input": {
+    "utterance": "얼마나 됐어?",
+    "previous_intent": "conversation",
+    "previous_status": "running",
+    "previous_request": "어제 회의 메모를 한 장으로 정리해줘",
+    "previous_request_at": "2 minutes ago",
+    "shown_plan": "메모를 읽고 결정 사항과 할 일을 한 장으로 정리할게요."
+   },
+   "expect": {
+    "outcome": "no"
+   }
+  },
+  {
+   "id": "dev-09-thanks",
+   "role": "followup_relation",
+   "class": "bounded",
+   "lang": "ko",
+   "category": "thanks",
+   "targets": [
+    "#2219"
+   ],
+   "input": {
+    "utterance": "고마워",
+    "previous_intent": "conversation",
+    "previous_status": "running",
+    "previous_request": "이번 주말에 걸을 만한 숲길 세 곳 찾아서 비교해줘",
+    "previous_request_at": "2 minutes ago",
+    "shown_plan": "가까운 숲길 세 곳을 찾아 거리, 난이도, 주차를 비교해 드릴게요."
+   },
+   "expect": {
+    "outcome": "no"
+   }
+  },
+  {
+   "id": "dev-10-unrelated",
+   "role": "followup_relation",
+   "class": "bounded",
+   "lang": "ko",
+   "category": "unrelated",
+   "targets": [
+    "#2219"
+   ],
+   "input": {
+    "utterance": "내일 비 와?",
+    "previous_intent": "conversation",
+    "previous_status": "running",
+    "previous_request": "지난달 사진을 날짜별 폴더로 나눠줘",
+    "previous_request_at": "2 minutes ago",
+    "shown_plan": "사진의 촬영일을 읽어 날짜별 폴더로 옮길게요."
+   },
+   "expect": {
+    "outcome": "no"
+   }
+  },
+  {
+   "id": "dev-11-unrelated",
+   "role": "followup_relation",
+   "class": "bounded",
+   "lang": "en",
+   "category": "unrelated",
+   "targets": [
+    "#2219"
+   ],
+   "input": {
+    "utterance": "what is 18 euros in won",
+    "previous_intent": "conversation",
+    "previous_status": "running",
+    "previous_request": "Translate my draft essay into Spanish",
+    "previous_request_at": "2 minutes ago",
+    "shown_plan": "I will translate the draft section by section and keep the headings."
+   },
+   "expect": {
+    "outcome": "no"
+   }
+  },
+  {
+   "id": "dev-12-cancel-elsewhere",
+   "role": "followup_relation",
+   "class": "bounded",
+   "lang": "ko",
+   "category": "cancel-elsewhere",
+   "targets": [
+    "#2219"
+   ],
+   "input": {
+    "utterance": "금요일 치과 예약 취소해줘",
+    "previous_intent": "conversation",
+    "previous_status": "running",
+    "previous_request": "이번 주말에 걸을 만한 숲길 세 곳 찾아서 비교해줘",
+    "previous_request_at": "2 minutes ago",
+    "shown_plan": "가까운 숲길 세 곳을 찾아 거리, 난이도, 주차를 비교해 드릴게요."
+   },
+   "expect": {
+    "outcome": "no"
+   }
+  },
+  {
+   "id": "dev-13-stop-and-do",
+   "role": "followup_relation",
+   "class": "bounded",
+   "lang": "ko",
+   "category": "stop-and-do",
+   "targets": [
+    "#2219"
+   ],
+   "input": {
+    "utterance": "그거 그만하고 근처 카페나 찾아줘",
+    "previous_intent": "conversation",
+    "previous_status": "running",
+    "previous_request": "이번 주말에 걸을 만한 숲길 세 곳 찾아서 비교해줘",
+    "previous_request_at": "2 minutes ago",
+    "shown_plan": "가까운 숲길 세 곳을 찾아 거리, 난이도, 주차를 비교해 드릴게요."
+   },
+   "expect": {
+    "outcome": "yes",
+    "value": "cancel"
+   }
+  },
+  {
+   "id": "dev-14-stop-and-do",
+   "role": "followup_relation",
+   "class": "bounded",
+   "lang": "en",
+   "category": "stop-and-do",
+   "targets": [
+    "#2219"
+   ],
+   "input": {
+    "utterance": "forget the trains, find me a bus instead",
+    "previous_intent": "conversation",
+    "previous_status": "running",
+    "previous_request": "Find a train to the coast for Friday morning and compare prices",
+    "previous_request_at": "2 minutes ago",
+    "shown_plan": "I will look up Friday morning trains and compare price and travel time."
+   },
+   "expect": {
+    "outcome": "yes",
+    "value": "cancel"
+   }
+  }
+ ]
+}

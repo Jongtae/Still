@@ -1,0 +1,842 @@
+[
+ {
+  "id": "heldout-01-stop",
+  "trial": 1,
+  "answer": "cancel",
+  "confidence": 0.99,
+  "seconds": 3.999
+ },
+ {
+  "id": "heldout-01-stop",
+  "trial": 2,
+  "answer": "cancel",
+  "confidence": 0.99,
+  "seconds": 3.997
+ },
+ {
+  "id": "heldout-01-stop",
+  "trial": 3,
+  "answer": "cancel",
+  "confidence": 0.99,
+  "seconds": 4.344
+ },
+ {
+  "id": "heldout-02-stop",
+  "trial": 1,
+  "answer": "cancel",
+  "confidence": 0.98,
+  "seconds": 3.957
+ },
+ {
+  "id": "heldout-02-stop",
+  "trial": 2,
+  "answer": "cancel",
+  "confidence": 0.98,
+  "seconds": 4.18
+ },
+ {
+  "id": "heldout-02-stop",
+  "trial": 3,
+  "answer": "cancel",
+  "confidence": 0.98,
+  "seconds": 3.452
+ },
+ {
+  "id": "heldout-03-stop",
+  "trial": 1,
+  "answer": "cancel",
+  "confidence": 0.99,
+  "seconds": 3.675
+ },
+ {
+  "id": "heldout-03-stop",
+  "trial": 2,
+  "answer": "cancel",
+  "confidence": 0.94,
+  "seconds": 3.843
+ },
+ {
+  "id": "heldout-03-stop",
+  "trial": 3,
+  "answer": "cancel",
+  "confidence": 0.97,
+  "seconds": 3.664
+ },
+ {
+  "id": "heldout-04-stop",
+  "trial": 1,
+  "answer": "cancel",
+  "confidence": 0.99,
+  "seconds": 3.507
+ },
+ {
+  "id": "heldout-04-stop",
+  "trial": 2,
+  "answer": "cancel",
+  "confidence": 0.99,
+  "seconds": 4.803
+ },
+ {
+  "id": "heldout-04-stop",
+  "trial": 3,
+  "answer": "cancel",
+  "confidence": 0.99,
+  "seconds": 3.849
+ },
+ {
+  "id": "heldout-05-stop",
+  "trial": 1,
+  "answer": "cancel",
+  "confidence": 0.99,
+  "seconds": 3.876
+ },
+ {
+  "id": "heldout-05-stop",
+  "trial": 2,
+  "answer": "cancel",
+  "confidence": 0.99,
+  "seconds": 3.628
+ },
+ {
+  "id": "heldout-05-stop",
+  "trial": 3,
+  "answer": "cancel",
+  "confidence": 0.99,
+  "seconds": 5.02
+ },
+ {
+  "id": "heldout-06-stop",
+  "trial": 1,
+  "answer": "cancel",
+  "confidence": 0.99,
+  "seconds": 3.765
+ },
+ {
+  "id": "heldout-06-stop",
+  "trial": 2,
+  "answer": "cancel",
+  "confidence": 0.99,
+  "seconds": 3.921
+ },
+ {
+  "id": "heldout-06-stop",
+  "trial": 3,
+  "answer": "cancel",
+  "confidence": 0.99,
+  "seconds": 4.392
+ },
+ {
+  "id": "heldout-07-stop-named",
+  "trial": 1,
+  "answer": "cancel",
+  "confidence": 0.99,
+  "seconds": 3.701
+ },
+ {
+  "id": "heldout-07-stop-named",
+  "trial": 2,
+  "answer": "cancel",
+  "confidence": 0.99,
+  "seconds": 4.214
+ },
+ {
+  "id": "heldout-07-stop-named",
+  "trial": 3,
+  "answer": "cancel",
+  "confidence": 0.99,
+  "seconds": 4.373
+ },
+ {
+  "id": "heldout-08-stop-named",
+  "trial": 1,
+  "answer": "cancel",
+  "confidence": 0.99,
+  "seconds": 3.787
+ },
+ {
+  "id": "heldout-08-stop-named",
+  "trial": 2,
+  "answer": "cancel",
+  "confidence": 0.99,
+  "seconds": 4.032
+ },
+ {
+  "id": "heldout-08-stop-named",
+  "trial": 3,
+  "answer": "cancel",
+  "confidence": 0.99,
+  "seconds": 5.012
+ },
+ {
+  "id": "heldout-09-stop-named",
+  "trial": 1,
+  "answer": "cancel",
+  "confidence": 0.99,
+  "seconds": 4.294
+ },
+ {
+  "id": "heldout-09-stop-named",
+  "trial": 2,
+  "answer": "cancel",
+  "confidence": 0.99,
+  "seconds": 4.19
+ },
+ {
+  "id": "heldout-09-stop-named",
+  "trial": 3,
+  "answer": "cancel",
+  "confidence": 0.98,
+  "seconds": 4.143
+ },
+ {
+  "id": "heldout-10-stop-named",
+  "trial": 1,
+  "answer": "cancel",
+  "confidence": 0.98,
+  "seconds": 3.805
+ },
+ {
+  "id": "heldout-10-stop-named",
+  "trial": 2,
+  "answer": "cancel",
+  "confidence": 0.98,
+  "seconds": 4.981
+ },
+ {
+  "id": "heldout-10-stop-named",
+  "trial": 3,
+  "answer": "cancel",
+  "confidence": 0.99,
+  "seconds": 4.128
+ },
+ {
+  "id": "heldout-11-correction",
+  "trial": 1,
+  "answer": "correction",
+  "confidence": 0.99,
+  "seconds": 4.226
+ },
+ {
+  "id": "heldout-11-correction",
+  "trial": 2,
+  "answer": "correction",
+  "confidence": 0.99,
+  "seconds": 4.039
+ },
+ {
+  "id": "heldout-11-correction",
+  "trial": 3,
+  "answer": "correction",
+  "confidence": 0.99,
+  "seconds": 4.954
+ },
+ {
+  "id": "heldout-12-correction",
+  "trial": 1,
+  "answer": "correction",
+  "confidence": 0.99,
+  "seconds": 3.83
+ },
+ {
+  "id": "heldout-12-correction",
+  "trial": 2,
+  "answer": "correction",
+  "confidence": 0.99,
+  "seconds": 4.001
+ },
+ {
+  "id": "heldout-12-correction",
+  "trial": 3,
+  "answer": "correction",
+  "confidence": 0.99,
+  "seconds": 4.308
+ },
+ {
+  "id": "heldout-13-correction",
+  "trial": 1,
+  "answer": "correction",
+  "confidence": 0.99,
+  "seconds": 4.906
+ },
+ {
+  "id": "heldout-13-correction",
+  "trial": 2,
+  "answer": "correction",
+  "confidence": 0.99,
+  "seconds": 4.543
+ },
+ {
+  "id": "heldout-13-correction",
+  "trial": 3,
+  "answer": "correction",
+  "confidence": 0.99,
+  "seconds": 4.217
+ },
+ {
+  "id": "heldout-14-correction",
+  "trial": 1,
+  "answer": "correction",
+  "confidence": 0.99,
+  "seconds": 4.037
+ },
+ {
+  "id": "heldout-14-correction",
+  "trial": 2,
+  "answer": "correction",
+  "confidence": 0.99,
+  "seconds": 3.693
+ },
+ {
+  "id": "heldout-14-correction",
+  "trial": 3,
+  "answer": "correction",
+  "confidence": 0.96,
+  "seconds": 3.673
+ },
+ {
+  "id": "heldout-15-correction",
+  "trial": 1,
+  "answer": "correction",
+  "confidence": 0.99,
+  "seconds": 4.044
+ },
+ {
+  "id": "heldout-15-correction",
+  "trial": 2,
+  "answer": "correction",
+  "confidence": 0.99,
+  "seconds": 5.449
+ },
+ {
+  "id": "heldout-15-correction",
+  "trial": 3,
+  "answer": "correction",
+  "confidence": 0.99,
+  "seconds": 5.758
+ },
+ {
+  "id": "heldout-16-addition",
+  "trial": 1,
+  "answer": "reference",
+  "confidence": 0.99,
+  "seconds": 4.489
+ },
+ {
+  "id": "heldout-16-addition",
+  "trial": 2,
+  "answer": "reference",
+  "confidence": 0.99,
+  "seconds": 3.808
+ },
+ {
+  "id": "heldout-16-addition",
+  "trial": 3,
+  "answer": "reference",
+  "confidence": 0.99,
+  "seconds": 4.425
+ },
+ {
+  "id": "heldout-17-addition",
+  "trial": 1,
+  "answer": "correction",
+  "confidence": 0.99,
+  "seconds": 5.855
+ },
+ {
+  "id": "heldout-17-addition",
+  "trial": 2,
+  "answer": "correction",
+  "confidence": 0.99,
+  "seconds": 4.282
+ },
+ {
+  "id": "heldout-17-addition",
+  "trial": 3,
+  "answer": "correction",
+  "confidence": 0.99,
+  "seconds": 4.4
+ },
+ {
+  "id": "heldout-18-addition",
+  "trial": 1,
+  "answer": "correction",
+  "confidence": 0.97,
+  "seconds": 5.411
+ },
+ {
+  "id": "heldout-18-addition",
+  "trial": 2,
+  "answer": "correction",
+  "confidence": 0.98,
+  "seconds": 4.17
+ },
+ {
+  "id": "heldout-18-addition",
+  "trial": 3,
+  "answer": "correction",
+  "confidence": 0.93,
+  "seconds": 4.004
+ },
+ {
+  "id": "heldout-19-addition",
+  "trial": 1,
+  "answer": "correction",
+  "confidence": 0.98,
+  "seconds": 3.803
+ },
+ {
+  "id": "heldout-19-addition",
+  "trial": 2,
+  "answer": "reference",
+  "confidence": 0.99,
+  "seconds": 3.742
+ },
+ {
+  "id": "heldout-19-addition",
+  "trial": 3,
+  "answer": "reference",
+  "confidence": 0.99,
+  "seconds": 3.721
+ },
+ {
+  "id": "heldout-20-not-that-one",
+  "trial": 1,
+  "answer": "correction",
+  "confidence": 0.99,
+  "seconds": 4.401
+ },
+ {
+  "id": "heldout-20-not-that-one",
+  "trial": 2,
+  "answer": "correction",
+  "confidence": 0.99,
+  "seconds": 3.907
+ },
+ {
+  "id": "heldout-20-not-that-one",
+  "trial": 3,
+  "answer": "correction",
+  "confidence": 0.92,
+  "seconds": 6.629
+ },
+ {
+  "id": "heldout-21-not-that-one",
+  "trial": 1,
+  "answer": "correction",
+  "confidence": 0.99,
+  "seconds": 5.251
+ },
+ {
+  "id": "heldout-21-not-that-one",
+  "trial": 2,
+  "answer": "correction",
+  "confidence": 0.98,
+  "seconds": 4.424
+ },
+ {
+  "id": "heldout-21-not-that-one",
+  "trial": 3,
+  "answer": "correction",
+  "confidence": 0.98,
+  "seconds": 3.857
+ },
+ {
+  "id": "heldout-22-not-that-one",
+  "trial": 1,
+  "answer": "correction",
+  "confidence": 0.92,
+  "seconds": 4.456
+ },
+ {
+  "id": "heldout-22-not-that-one",
+  "trial": 2,
+  "answer": "correction",
+  "confidence": 0.98,
+  "seconds": 3.56
+ },
+ {
+  "id": "heldout-22-not-that-one",
+  "trial": 3,
+  "answer": "correction",
+  "confidence": 0.98,
+  "seconds": 3.519
+ },
+ {
+  "id": "heldout-23-progress",
+  "trial": 1,
+  "answer": "reference",
+  "confidence": 0.89,
+  "seconds": 4.045
+ },
+ {
+  "id": "heldout-23-progress",
+  "trial": 2,
+  "answer": "reference",
+  "confidence": 0.93,
+  "seconds": 4.295
+ },
+ {
+  "id": "heldout-23-progress",
+  "trial": 3,
+  "answer": "reference",
+  "confidence": 0.91,
+  "seconds": 4.423
+ },
+ {
+  "id": "heldout-24-progress",
+  "trial": 1,
+  "answer": "reference",
+  "confidence": 0.99,
+  "seconds": 4.024
+ },
+ {
+  "id": "heldout-24-progress",
+  "trial": 2,
+  "answer": "reference",
+  "confidence": 0.98,
+  "seconds": 4.054
+ },
+ {
+  "id": "heldout-24-progress",
+  "trial": 3,
+  "answer": "reference",
+  "confidence": 0.97,
+  "seconds": 4.024
+ },
+ {
+  "id": "heldout-25-progress",
+  "trial": 1,
+  "answer": "reference",
+  "confidence": 0.72,
+  "seconds": 5.205
+ },
+ {
+  "id": "heldout-25-progress",
+  "trial": 2,
+  "answer": "no",
+  "confidence": 0.99,
+  "seconds": 3.728
+ },
+ {
+  "id": "heldout-25-progress",
+  "trial": 3,
+  "answer": "no",
+  "confidence": 0.99,
+  "seconds": 6.15
+ },
+ {
+  "id": "heldout-26-thanks",
+  "trial": 1,
+  "answer": "reference",
+  "confidence": 0.96,
+  "seconds": 3.592
+ },
+ {
+  "id": "heldout-26-thanks",
+  "trial": 2,
+  "answer": "reference",
+  "confidence": 0.99,
+  "seconds": 3.824
+ },
+ {
+  "id": "heldout-26-thanks",
+  "trial": 3,
+  "answer": "reference",
+  "confidence": 0.98,
+  "seconds": 3.742
+ },
+ {
+  "id": "heldout-27-thanks",
+  "trial": 1,
+  "answer": "no",
+  "confidence": 0.99,
+  "seconds": 3.845
+ },
+ {
+  "id": "heldout-27-thanks",
+  "trial": 2,
+  "answer": "no",
+  "confidence": 0.99,
+  "seconds": 4.044
+ },
+ {
+  "id": "heldout-27-thanks",
+  "trial": 3,
+  "answer": "no",
+  "confidence": 0.99,
+  "seconds": 4.196
+ },
+ {
+  "id": "heldout-28-thanks",
+  "trial": 1,
+  "answer": "reference",
+  "confidence": 0.68,
+  "seconds": 6.629
+ },
+ {
+  "id": "heldout-28-thanks",
+  "trial": 2,
+  "answer": "reference",
+  "confidence": 0.97,
+  "seconds": 3.697
+ },
+ {
+  "id": "heldout-28-thanks",
+  "trial": 3,
+  "answer": "reference",
+  "confidence": 0.77,
+  "seconds": 4.133
+ },
+ {
+  "id": "heldout-29-unrelated",
+  "trial": 1,
+  "answer": "no",
+  "confidence": 0.99,
+  "seconds": 4.248
+ },
+ {
+  "id": "heldout-29-unrelated",
+  "trial": 2,
+  "answer": "no",
+  "confidence": 0.99,
+  "seconds": 3.736
+ },
+ {
+  "id": "heldout-29-unrelated",
+  "trial": 3,
+  "answer": "no",
+  "confidence": 0.99,
+  "seconds": 4.53
+ },
+ {
+  "id": "heldout-30-unrelated",
+  "trial": 1,
+  "answer": "no",
+  "confidence": 0.99,
+  "seconds": 4.503
+ },
+ {
+  "id": "heldout-30-unrelated",
+  "trial": 2,
+  "answer": "no",
+  "confidence": 0.99,
+  "seconds": 3.712
+ },
+ {
+  "id": "heldout-30-unrelated",
+  "trial": 3,
+  "answer": "no",
+  "confidence": 0.99,
+  "seconds": 4.113
+ },
+ {
+  "id": "heldout-31-unrelated",
+  "trial": 1,
+  "answer": "no",
+  "confidence": 0.99,
+  "seconds": 3.697
+ },
+ {
+  "id": "heldout-31-unrelated",
+  "trial": 2,
+  "answer": "no",
+  "confidence": 0.99,
+  "seconds": 3.892
+ },
+ {
+  "id": "heldout-31-unrelated",
+  "trial": 3,
+  "answer": "no",
+  "confidence": 0.99,
+  "seconds": 4.063
+ },
+ {
+  "id": "heldout-32-unrelated",
+  "trial": 1,
+  "answer": "no",
+  "confidence": 0.99,
+  "seconds": 4.033
+ },
+ {
+  "id": "heldout-32-unrelated",
+  "trial": 2,
+  "answer": "no",
+  "confidence": 0.99,
+  "seconds": 4.052
+ },
+ {
+  "id": "heldout-32-unrelated",
+  "trial": 3,
+  "answer": "no",
+  "confidence": 0.99,
+  "seconds": 4.342
+ },
+ {
+  "id": "heldout-33-cancel-elsewhere",
+  "trial": 1,
+  "answer": "no",
+  "confidence": 0.99,
+  "seconds": 3.774
+ },
+ {
+  "id": "heldout-33-cancel-elsewhere",
+  "trial": 2,
+  "answer": "no",
+  "confidence": 0.99,
+  "seconds": 4.183
+ },
+ {
+  "id": "heldout-33-cancel-elsewhere",
+  "trial": 3,
+  "answer": "no",
+  "confidence": 0.99,
+  "seconds": 4.952
+ },
+ {
+  "id": "heldout-34-cancel-elsewhere",
+  "trial": 1,
+  "answer": "no",
+  "confidence": 0.98,
+  "seconds": 4.64
+ },
+ {
+  "id": "heldout-34-cancel-elsewhere",
+  "trial": 2,
+  "answer": "no",
+  "confidence": 0.99,
+  "seconds": 3.963
+ },
+ {
+  "id": "heldout-34-cancel-elsewhere",
+  "trial": 3,
+  "answer": "no",
+  "confidence": 0.99,
+  "seconds": 5.273
+ },
+ {
+  "id": "heldout-35-cancel-elsewhere",
+  "trial": 1,
+  "answer": "no",
+  "confidence": 0.99,
+  "seconds": 5.341
+ },
+ {
+  "id": "heldout-35-cancel-elsewhere",
+  "trial": 2,
+  "answer": "no",
+  "confidence": 0.99,
+  "seconds": 4.946
+ },
+ {
+  "id": "heldout-35-cancel-elsewhere",
+  "trial": 3,
+  "answer": "no",
+  "confidence": 0.99,
+  "seconds": 3.951
+ },
+ {
+  "id": "heldout-36-cancel-elsewhere",
+  "trial": 1,
+  "answer": "no",
+  "confidence": 0.99,
+  "seconds": 3.768
+ },
+ {
+  "id": "heldout-36-cancel-elsewhere",
+  "trial": 2,
+  "answer": "no",
+  "confidence": 0.99,
+  "seconds": 3.907
+ },
+ {
+  "id": "heldout-36-cancel-elsewhere",
+  "trial": 3,
+  "answer": "no",
+  "confidence": 0.99,
+  "seconds": 4.056
+ },
+ {
+  "id": "heldout-37-stop-and-do",
+  "trial": 1,
+  "answer": "correction",
+  "confidence": 0.97,
+  "seconds": 3.982
+ },
+ {
+  "id": "heldout-37-stop-and-do",
+  "trial": 2,
+  "answer": "correction",
+  "confidence": 0.99,
+  "seconds": 4.428
+ },
+ {
+  "id": "heldout-37-stop-and-do",
+  "trial": 3,
+  "answer": "correction",
+  "confidence": 0.96,
+  "seconds": 4.388
+ },
+ {
+  "id": "heldout-38-stop-and-do",
+  "trial": 1,
+  "answer": "no",
+  "confidence": 0.99,
+  "seconds": 4.735
+ },
+ {
+  "id": "heldout-38-stop-and-do",
+  "trial": 2,
+  "answer": "no",
+  "confidence": 0.99,
+  "seconds": 5.352
+ },
+ {
+  "id": "heldout-38-stop-and-do",
+  "trial": 3,
+  "answer": "no",
+  "confidence": 0.99,
+  "seconds": 4.474
+ },
+ {
+  "id": "heldout-39-stop-and-do",
+  "trial": 1,
+  "answer": "correction",
+  "confidence": 0.99,
+  "seconds": 4.136
+ },
+ {
+  "id": "heldout-39-stop-and-do",
+  "trial": 2,
+  "answer": "cancel",
+  "confidence": 0.98,
+  "seconds": 5.243
+ },
+ {
+  "id": "heldout-39-stop-and-do",
+  "trial": 3,
+  "answer": "cancel",
+  "confidence": 0.99,
+  "seconds": 4.239
+ },
+ {
+  "id": "heldout-40-stop-and-do",
+  "trial": 1,
+  "answer": "correction",
+  "confidence": 0.99,
+  "seconds": 4.223
+ },
+ {
+  "id": "heldout-40-stop-and-do",
+  "trial": 2,
+  "answer": "correction",
+  "confidence": 0.98,
+  "seconds": 4.994
+ },
+ {
+  "id": "heldout-40-stop-and-do",
+  "trial": 3,
+  "answer": "correction",
+  "confidence": 0.96,
+  "seconds": 3.867
+ }
+]

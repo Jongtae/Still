@@ -317,7 +317,8 @@ def test_three_way_disposition_uses_existing_steer_and_full_work_paths(lane, cho
     engine = disposition(service, 'steer:' + running if choice == 'steer' else choice)
     assert service.consider_steer(message, 'fixture request')
     assert not service.steer_messages and not service.steer_judging
-    assert len(engine.asked) == 1
+    # #2219: the follow-up judgment is asked beside it.
+    assert sorted(item[1].purpose for item in engine.asked) == ['conversation-followup', 'running-work-steer']
     if choice == 'steer':
         assert store.job(message)['related_job_id'] == running
         assert store.claim_steers(running) == ['fixture request']
@@ -361,7 +362,7 @@ def test_judgment_sees_all_conversation_works_and_steers_only_the_named_one(lane
     engine = disposition(service, 'steer:' + named)
     with mock.patch.object(store, 'shown_preview', side_effect=lambda work: 'shown ' + work):
         assert service.consider_steer(message, 'fixture request')
-    _, context, candidates, _ = engine.asked[0]
+    _, context, candidates, _ = next(item for item in engine.asked if item[1].purpose == 'running-work-steer')
     assert set(candidates) == {'beside', 'wait', 'steer:' + owner, 'steer:' + background}
     assert context.facts['shown_plan:' + owner] == 'shown ' + owner
     assert context.facts['shown_plan:' + background] == 'shown ' + background
