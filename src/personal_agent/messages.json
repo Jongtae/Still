@@ -15512,10 +15512,10 @@
   "zh": "停止前已完成的更改仍然保留。"
  },
  "stop_choice.ask": {
-  "ko": "지금 하고 있는 일이에요.\n{works}\n어느 일을 멈출까요? 아래 버튼으로 골라 주세요. 고르기 전에는 아무것도 멈추지 않아요. 목록에 없는 일은 따로 말해 주세요.",
-  "en": "These are the tasks I'm working on.\n{works}\nWhich one should I stop? Please choose with the buttons below. Nothing stops until you do. If you mean something that isn't listed, please tell me what it is.",
-  "ja": "いま進めている作業です。\n{works}\nどれを止めましょうか。下のボタンで選んでください。選ぶまでは何も止めません。一覧にない作業は、別に教えてください。",
-  "zh": "这些是我正在做的事。\n{works}\n要停止哪一件？请用下面的按钮选择。选择之前不会停止任何一件。如果指的是列表以外的事，请另外告诉我。"
+  "ko": "지금 하고 있는 일이에요.\n{works}\n어느 일을 멈출까요? 아래 버튼으로 골라 주세요. 목록에 없는 일은 따로 말해 주세요.",
+  "en": "These are the tasks I'm working on.\n{works}\nWhich one should I stop? Please choose with the buttons below. If you mean something that isn't listed, please tell me what it is.",
+  "ja": "いま進めている作業です。\n{works}\nどれを止めましょうか。下のボタンで選んでください。一覧にない作業は、別に教えてください。",
+  "zh": "这些是我正在做的事。\n{works}\n要停止哪一件？请用下面的按钮选择。如果指的是列表以外的事，请另外告诉我。"
  },
  "stop_choice.button_all": {
   "ko": "모두 멈추기",

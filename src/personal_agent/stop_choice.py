@@ -45,10 +45,11 @@ class StopChoices:
         """Whether the chat ``message`` was typed in can show the buttons."""
         return getattr(self.service.surface_of(message), 'asks_which_to_stop', False)
 
-    def consider(self, work_id, message):
+    def consider(self, work_id, message, steered=None):
         """``message`` was read as a stop of ``work_id``: ask when another could be meant; whether it was asked.
 
         A run Still started in the same chat counts, though it is not offered: stopping it is not this stop's to do.
+        ``steered``: the Work the steer judgment gave the message to; it gets the words too, before its next change.
         """
         works = [work['id'] for work in self.candidates(message)] if self.asks(message) else ()
         if work_id not in works:
@@ -56,13 +57,15 @@ class StopChoices:
         with self.service.store.db() as db:
             here = db.execute("SELECT id FROM jobs WHERE status='running' AND channel=? AND chat_id IS ? AND id!=?",
                               (message['channel'], message['chat_id'], message['id'])).fetchall()
-        return len({*works, *(row['id'] for row in here)}) > 1 and self.ask(message, works)
+        return len({*works, *(row['id'] for row in here)}) > 1 and self.ask(message, works, steered)
 
-    def ask(self, message, listed):
+    def ask(self, message, listed, steered):
         """Answer ``message`` with the question, in one transaction; an open one is replaced.  False when it was handled meanwhile."""
         service, surface = self.service, self.service.surface_of(message)
         with service.lock, service.store.db() as db:
             db.execute('BEGIN IMMEDIATE')
+            if steered:
+                service.steer_service.record_steer(db, steered, message['id'], message['message'])
             if not service.continuity.answer_message(message, self.text(listed), db):
                 return False
             db.execute(f"UPDATE telegram_notifications SET state='replaced' WHERE kind='{KIND}' AND state IN ('queued','sending','sent')")

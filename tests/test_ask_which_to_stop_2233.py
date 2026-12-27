@@ -356,8 +356,73 @@ class WhileTheQuestionIsOpen(Asked):
         return out[0]
 
     def test_a_listed_works_next_call(self):
-        """Nothing waits for the press.  On main a stop the steer judgment gave to this Work held its next change once."""
+        """As on main, row by row: the Work the steer judgment gave the stop to reads it before its next change."""
         for steer in ('wait', 'steer'):
             for call in self.CALLS:
                 with self.subTest(steer=steer, call=call):
-                    self.assertFalse(self.held(steer, call))
+                    self.assertEqual(self.held(steer, call), steer == 'steer' and call != 'read')
+
+
+class TheWordsReachTheWorkToo(Asked):
+    """The steer judgment gave the stop to TASK: it is handed the words, and the question is still the message's one answer."""
+
+    def run_it(self, answer=None, when='during', goals=(True, True, True)):
+        self.setUp()
+        self.answering(*goals, steer='steer')
+        buttons = {}
+
+        def step(tools):
+            self.other_running()
+            self.typed()
+            buttons.update(self.question()[1])
+            if answer and when == 'during':
+                self.press(buttons[answer])
+        self.during(step)
+        task = self.in_telegram(TASK)
+        self.deliver()
+        if answer and when == 'after':
+            self.press(buttons[answer])
+        said = self.said()
+        self.finish()
+        return task, said
+
+    def once(self):
+        stop = self.job(STOP)
+        with self.store.db() as db:
+            replies = [row['content'] for row in db.execute("SELECT content FROM messages WHERE job_id=? AND role='assistant'", (stop['id'],))]
+        self.assertEqual((stop['status'], stop['response'], replies, self.owner_rows(STOP)), ('succeeded', QUESTION, [QUESTION], 1))
+        self.assertEqual((self.told().count(QUESTION), self.stop_turns), (1, 0))
+
+    def test_the_message_has_one_answer_whenever_the_work_ends(self):
+        for answer, when in ((None, ''), ('1', 'after'), ('2', 'after'), ('1', 'during'), ('2', 'during'), ('none', 'during')):
+            with self.subTest(answer=answer, when=when):
+                task, said = self.run_it(answer, when)
+                self.once()
+                self.assertEqual(task['status'], 'cancelled' if (answer, when) == ('1', 'during') else 'succeeded')
+                if (answer, when) == ('1', 'after'):
+                    self.assertEqual(said, msg('stop_choice.ended') + f'\n· {TASK}')
+
+    def test_the_worker_reads_the_words(self):
+        self.run_it()
+        self.assertIn(STOP, str([turn['prompt'] for turn in self.engine.turns]))
+
+    def test_a_work_that_obeyed_goes_on_when_the_owner_meant_the_other(self):
+        """Its answer is judged short, so it is attempted again, as on main."""
+        for answer in ('2', 'none'):
+            with self.subTest(answer=answer):
+                task, _said = self.run_it(answer, goals=(False, True, True))
+                self.assertEqual((task['status'], len(self.engine.turns) > 1), ('succeeded', True))
+                self.assertIn('Here is the whole route.', ' '.join(self.told()))
+                self.once()
+
+    def test_a_work_whose_reply_is_decided_is_not_handed_them(self):
+        def step(tools):
+            self.other_running()
+            self.service.steer_closed.add(tools.capabilities.job_id)
+            self.typed()
+        self.answering(True, steer='steer')
+        self.during(step)
+        self.in_telegram(TASK)
+        self.assertEqual(self.steers(STOP), [])
+        self.deliver()
+        self.once()
