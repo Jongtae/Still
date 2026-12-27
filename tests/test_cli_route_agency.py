@@ -609,6 +609,28 @@ class BrowserThroughTheBridge(_BridgeHarness):
                                     ('browser_click', 'running', 'mutate'), ('browser_click', 'failed', 'mutate'),
                                     ('browser_open', 'running', 'payment'), ('browser_open', 'failed', 'payment')])
 
+    def test_an_open_without_a_declared_effect_loads_the_page_and_is_recorded_as_navigate(self):
+        """#2251: the bridge fills in what an address open does; a press still declares its own effect."""
+        replies = self.wire(_call(2, 'browser_open', url=ORIGIN + '/product'),
+                            _call(3, 'browser_click', target='장바구니'),
+                            _call(4, 'browser_open', url=ORIGIN + '/product', effect='look'))
+        self.assertFalse(replies[2]['result'].get('isError'), replies[2])
+        self.assertIn('missing required fields: effect', replies[3]['result']['content'][0]['text'])
+        self.assertEqual(replies[4]['result']['structuredContent']['code'], 'invalid_arguments')
+        ended = [(tool, status, detail.get('declared_effect')) for tool, status, detail in self.events()
+                 if tool in BROWSER_ACTIONS and status != 'running']
+        self.assertEqual(ended, [('browser_open', 'succeeded', 'navigate'), ('browser_click', 'failed', None),
+                                 ('browser_open', 'failed', None)])
+        self.assertEqual(self.drivers[0].posts, [])
+        self.assertEqual([entry for entry in self.driver_log if entry[0] == 'click'], [])
+
+    def test_an_open_without_a_declared_effect_does_not_loosen_the_payment_guard(self):
+        """#2251: a payment field behind such an open still waits for the owner."""
+        replies = self.wire(_call(2, 'browser_open', url=ORIGIN + '/checkout'),
+                            _call(3, 'browser_type', target='카드번호', text=CARD, effect='navigate', approval_note='이 단계가 하는 일'))
+        self.assertEqual(replies[3]['result']['structuredContent']['code'], 'approval_required')
+        self.assertEqual([entry for entry in self.driver_log if entry[0] == 'type'], [], 'nothing was typed')
+
     def test_mediation_never_returns_credentials_or_saved_values(self):
         replies = self.wire(_call(2, 'browser_open', url=ORIGIN + '/account', effect='read'))
         account = _value(replies[2])

@@ -555,6 +555,17 @@ def split_status(args):
  if not isinstance(args,dict) or STATUS_ARGUMENT not in args:return args,None
  return {key:value for key,value in args.items() if key!=STATUS_ARGUMENT},args[STATUS_ARGUMENT]
 
+def with_page_load_effect(action,args):
+ """The arguments, with the ``effect`` an address open left out filled in as ``navigate`` (#2251).
+
+ Opening an address loads a page: it submits and presses nothing (``page_load_only``), and the browser's
+ payment and credential guard never reads the declaration.  Applied before validation on every route, so
+ the records, the fence and the repeat guard see one value.  A value that was given is never replaced, and
+ a press, typing or an API call still declares its own.
+ """
+ if action!='browser_open' or not isinstance(args,dict) or 'effect' in args:return args
+ return {**args,'effect':'navigate'}
+
 def _bounded_text(value,limit,redact=None):
  """One line of display text: printable, redacted, then cut to ``limit`` characters."""
  if not isinstance(value,str):return None
@@ -2075,7 +2086,7 @@ def _planned_call(capabilities, function):
  try:args=json.loads(function.get('arguments') or '{}')
  except (TypeError,ValueError):return None
  if not isinstance(args,dict):return None
- return tool['host_action'],split_status(args)[0]
+ return tool['host_action'],with_page_load_effect(tool['host_action'],split_status(args)[0])
 
 
 def steer_first_result(call_id=None):
@@ -6034,6 +6045,7 @@ def run_agent(adapter,config,key,history,system,capabilities,record,scope='main'
      args,status=split_status(args)
      spec=specs.get(name)
      if not spec:raise ValueError(msg('agent_runtime.invalid_tool_arguments'))
+     args=with_page_load_effect((capabilities.tools.get(name) or {}).get('host_action'),args)
      check_arguments(spec,args)
      validated=True
      action=capabilities.tools[name]['host_action']
