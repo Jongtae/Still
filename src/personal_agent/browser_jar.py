@@ -34,6 +34,7 @@ import base64
 import binascii
 import hashlib
 import json
+import math
 import os
 import secrets
 import subprocess
@@ -69,10 +70,11 @@ def token_expiry(value):
     payload = value.split('.')[1]
     try:
         claims = json.loads(base64.urlsafe_b64decode(payload + '=' * (-len(payload) % 4)))
-    except (binascii.Error, ValueError, UnicodeDecodeError):
-        return None
-    exp = claims.get('exp') if isinstance(claims, dict) else None
-    return float(exp) if isinstance(exp, (int, float)) and not isinstance(exp, bool) and exp > 0 else None
+        exp = claims.get('exp') if isinstance(claims, dict) else None
+        exp = float(exp) if isinstance(exp, (int, float)) and not isinstance(exp, bool) else None
+    except (binascii.Error, ValueError, UnicodeDecodeError, OverflowError, RecursionError):
+        return None   # #2241: the value is the site's; one no time can hold is no expiry
+    return exp if exp is not None and 0 < exp < math.inf else None
 
 
 def effective_expiry(row):

@@ -57,6 +57,15 @@ class TokenExpiryTests(unittest.TestCase):
                       jwt({'exp': -1}), jwt(['exp']), None, '', 'x.' + 'A' * 9000 + '.y'):
             self.assertIsNone(token_expiry(value), value)
 
+    def test_a_token_no_time_can_hold_has_no_expiry(self):
+        """#2241: the cookie is the site's; it never raises."""
+        def raw(payload):
+            return 'x.' + base64.urlsafe_b64encode(payload.encode()).rstrip(b'=').decode() + '.y'
+        for payload in ('{"exp":' + '9' * 400 + '}', '{"exp":1e999}', '{"exp":Infinity}', '{"exp":NaN}', '[' * 6000):
+            with self.subTest(payload=payload[:12]):
+                self.assertIsNone(token_expiry(raw(payload)))
+        self.assertEqual(effective_expiry({'value': raw('{"exp":' + '9' * 400 + '}'), 'expires': NOW + 5}), NOW + 5)
+
     def test_the_effective_expiry_is_the_earlier_of_cookie_and_token(self):
         self.assertEqual(effective_expiry(cookie('.shop.test', value=jwt({'exp': NOW + 60}))), NOW + 60)
         self.assertEqual(effective_expiry(cookie('.shop.test', value=jwt({'exp': NOW + 600}), expires=NOW + 60)), NOW + 60)
