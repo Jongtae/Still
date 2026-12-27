@@ -100,6 +100,36 @@ class _SavedPlaceCase(unittest.TestCase):
         return self.context.resolve_location(self.job, self.ref)
 
 
+class PassedOverPlaces(_SavedPlaceCase):
+    """#2238: one large place among places of the same name is picked, and the others are named."""
+    city = {**place('Hilltop', 'Northland', 'Hilltop City', 10.0, 10.0), 'population': 900000}
+    county = {**place('Hilltop', 'Southland', 'Homecounty', 1.0, 1.0), 'population': 40000}
+
+    def test_the_pick_names_the_places_it_passed_over(self):
+        tools, forecasts = tools_with({'Hilltop': [self.city, self.county]})
+        result = tools.weather('Hilltop')
+        self.assertEqual(forecasts, [(10.0, 10.0)])
+        self.assertEqual(result['other_places'], ['Hilltop Homecounty Southland Testland'])
+        self.assertIn('other_places', result['other_places_note'])
+        again = tools.weather('Hilltop Southland')
+        self.assertEqual(forecasts[-1], (1.0, 1.0))
+        self.assertNotIn('other_places', again)
+
+    def test_one_place_names_no_other(self):
+        tools, _ = tools_with({'Hilltop': [self.city, dict(self.city)]})
+        self.assertNotIn('other_places', tools.weather('Hilltop'))
+
+    def test_such_a_pick_is_not_kept_for_a_saved_place(self):
+        self.save('Hilltop')
+        tools, _ = tools_with({'Hilltop': [self.city, self.county]})
+        self.caps.network = tools
+        for _ in range(2):
+            result = self.weather()
+            self.assertEqual(result['other_places'], ['Hilltop Homecounty Southland Testland'])
+        with self.store.db() as db:
+            self.assertEqual(db.execute('SELECT count(*) FROM place_resolutions').fetchone()[0], 0)
+
+
 class SavedPlaceResolutionTests(_SavedPlaceCase):
     def test_first_lookup_keeps_region_match_and_second_uses_direct_forecast(self):
         revision = self.context.ref_revision(self.ref)

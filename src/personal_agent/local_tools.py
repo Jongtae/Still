@@ -651,7 +651,10 @@ def _check_coordinates(latitude, longitude):
 #: Where ``weather`` sends a city (and country code) to find its coordinates (#167: named in the information-use audit).
 GEOCODING_SEARCH='https://geocoding-api.open-meteo.com/v1/search'
 #: #1514: the revision of the name-to-place rule below; a saved place's kept geocode from an older one is resolved again.
-PLACE_RESOLVER_REVISION=2
+PLACE_RESOLVER_REVISION=3
+#: #2238: read with ``other_places`` when one of several places of the asked name was picked.
+OTHER_PLACES_NOTE=('Other places have this name. This forecast is for the one in location. If the owner more likely means one '
+                   'of other_places, call weather again with that name followed by its region.')
 #: Extra geocoding requests with a shortened name when a multi-word place matches nothing (#1125).
 GEOCODING_RETRIES=3
 
@@ -757,7 +760,14 @@ class LocalTools:
         # #233: the city already went to the geocoding host, so a refusal of its coordinates is not "not sent".
         location={k:place.get(k) for k in ('name','country','country_code','admin1','admin2','admin3','admin4',
                                            'latitude','longitude')}
-        return self._forecast(place['latitude'],place['longitude'],{**location,'searched_text':asked})
+        result=self._forecast(place['latitude'],place['longitude'],{**location,'searched_text':asked})
+        # #2238: the places of that name passed over above are named, in the geocoder's order: the owner's AI
+        # knows where the owner is, this code does not.
+        spot=lambda p:tuple(p.get(k) for k in ('country_code','admin1','admin2'))
+        others=list(dict.fromkeys(' '.join(str(p.get(k)) for k in ('name','admin2','admin1','country') if p.get(k))
+                                  for p in ranked if spot(p)!=spot(place)))[:5]
+        if others:result.update(other_places=others,other_places_note=OTHER_PLACES_NOTE)
+        return result
 
     def forecast(self, latitude, longitude, location=None):
         """The forecast for a caller's own coordinates (a resolved location ref, #627).
