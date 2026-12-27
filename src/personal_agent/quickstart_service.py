@@ -4313,6 +4313,7 @@ class AgentService:
         # lens can name a fitting method; the early plan and the Work's own plan read the same one.
         binding=self.skill_binding()
         skills={'skills':binding.catalogue_text()} if binding is not None else {}
+        shown_preview=self.store.shown_preview(job['id'])
         orchestration = Orchestration(self.decision_judge,catalogue,request=request,conversation=conversation,
                              linked_turns=linked_turns,
                              continues='\n'.join(part for part in (self.continued_exchange(job),
@@ -4328,11 +4329,13 @@ class AgentService:
                              # #1760: the state changes Still recorded for this Work, for its outcome judgment.
                              recorded_changes=lambda:self.work_recorded_changes(job),
                              # #407: computed here so the early plan and the Work's own plan ask the same question.
-                             can_preview=self.can_preview(job) and 'read_checkpoint_resume' not in job,
+                             # #2242: a Work that goes on after an approval said its first line already.
+                             can_preview=self.can_preview(job) and not shown_preview and 'read_checkpoint_resume' not in job,
                              # #240: what waits for the owner, for the plan call and this Work's goal judgment.
                              awaiting_conversation=self.awaiting_in_conversation(job),
                              awaiting_work=lambda:om.awaiting_owner_text(om.work_awaiting_owner(self.store,job['id'])))
         orchestration.read_snapshot = read_snapshot
+        orchestration.shown_preview = shown_preview
         # #1830: a routine line run plans on the pace the owner stated for its line (never authority).
         try:orchestration.pace=self.preparations_service.line_pace_for(job)
         except Exception:orchestration.pace=None
