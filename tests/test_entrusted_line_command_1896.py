@@ -43,6 +43,8 @@ def owner_judge(c, end='until_stopped', until=''):
             data['requested'] = False
         if 'line_today' in schema['properties']:
             data['line_today'] = False
+        if 'orders_work' in schema['properties']:   # #2258: these first terms wait for the owner's confirmation
+            data.update({name: '' if kind['type'] == 'string' else False for name, kind in schema['properties'].items()})
         if 'commanded' in schema['properties']:
             data.update(command_answer(commanded(facts), end, until))
         return StructuredDecision(OUTCOME_DECIDED, data, fixture_confidence())
