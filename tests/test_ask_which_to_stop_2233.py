@@ -108,10 +108,12 @@ class TheQuestion(Asked):
                     self.typed(slack=slack)
                     if slack:
                         self.beside()
-                    seen.update(question=self.question(slack), stops=self.stops())
+                    seen.update(question=self.question(slack), stops=self.stops(), stop=self.job(STOP),
+                                sent=(self.slack.posted() if slack else self.told()).count(QUESTION))
                 self.during(step)
                 task = self.in_telegram(TASK)
                 text, buttons = seen['question']
+                self.assertEqual((seen['sent'], seen['stop']['response'], seen['stop']['delivery']), (1, QUESTION, 'none'))
                 self.assertEqual((text, list(buttons)), (QUESTION, ['1', '2', 'all', 'none']))
                 self.assertEqual((seen['stops'], task['status'], self.job(OTHER)['status']), ([], 'succeeded', 'running'))
                 self.assertEqual((self.steers(STOP), self.owner_rows(STOP), self.stop_turns), ([], 1, 0))
@@ -205,6 +207,28 @@ class ThePress(Asked):
             with self.subTest(slack=slack):
                 out = self.pressed('2', slack, ends)
                 self.assertEqual((out['stops'], out['said']), ([], msg('stop_choice.ended') + f'\n· {OTHER}'))
+
+    def test_a_repeated_press_settles_nothing_in_either_messenger(self):
+        for slack in (False, True):
+            with self.subTest(slack=slack):
+                self.setUp()
+                out = {}
+
+                def step(tools):
+                    self.other_running()
+                    self.typed(slack=slack)
+                    if slack:
+                        self.beside()
+                    buttons = self.question(slack)[1]
+                    for answer in ('none', '2'):
+                        self.press(buttons[answer], slack)
+                    out.update(stops=self.stops(), said=self.said(slack))
+                self.during(step)
+                self.in_telegram(TASK)
+                self.assertEqual(out, {'stops': [], 'said': msg('stop_choice.stale' if slack else 'stop_choice.none')})
+
+    def test_a_press_on_another_message_settles_nothing(self):
+        self.assertEqual(self.pressed('none', before=lambda button: self.press((button[0] + 500, {'callback_data': button[1]['callback_data'].replace(':none', ':2')})))['stops'], [])
 
     def test_a_repeated_a_foreign_and_a_late_press_settle_nothing(self):
         def foreign(button):
