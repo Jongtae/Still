@@ -5,6 +5,7 @@ are Still's real local code, with a fake sandbox runner, a fixture transport and
 engine.  No live call is made.
 """
 import json
+import re
 
 import pytest
 
@@ -163,8 +164,11 @@ def test_numeric_status_echoes_stay_out_of_reconciliation(broker, monkeypatch, c
         'orders': service_wire.orders, 'echoes': [None, None, None], 'total': 10123,
     }
     for echo in (float_echo, exponent_echo, string_echo):
-        assert echo not in caplog.text
-        assert echo not in json.dumps(external_effect_events(store, job['id']))
+        # As a value of its own: a random id or digest may contain the characters of a short echo.
+        value = re.compile(rf'(?<![\w.]){re.escape(echo)}(?![\w.])')
+        assert value.search(json.dumps({'leaked': [echo]}))
+        assert not value.search(caplog.text)
+        assert not value.search(json.dumps(external_effect_events(store, job['id'])))
 
 
 @pytest.mark.parametrize('outcome', ['unknown', 'unavailable'])
