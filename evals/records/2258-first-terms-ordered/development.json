@@ -1,0 +1,145 @@
+{
+ "about": "#2258 development cases for first_terms_ordered. Synthetic, no owner data. written_on 2026-12-27.",
+ "cases": [
+  {
+   "id": "y1",
+   "ordered": true,
+   "owner_message": "매주 월요일에 지난주 제일 많이 팔린 화분 3종을 20만원 안에서 다시 채우는 걸 3월까지 실제로 해줘.",
+   "proposed_terms": "Work: 화분 보충\nTarget: 매주 전주 판매 상위 3종 보충\nLargest accepted loss: 총 20만원 안에서만 쓰고 별도 손실 한도는 말하지 않음\nEnd date: 2027-03-31\nReview every (days): 7\nConstraints: 현금 20만원 이내, 상위 3종만\nWhat the assistant filled in: 월요일 오전 9시; 같은 금액으로 나눔; 품절이면 다음 순위",
+   "recent_conversation": "none"
+  },
+  {
+   "id": "y2",
+   "ordered": true,
+   "owner_message": "Every Friday switch my 300 dollar test account into the two funds that rose most over the last month. Run it for real until June.",
+   "proposed_terms": "Work: Two-fund rotation test\nTarget: Hold the two funds with the highest one-month return, switched weekly\nLargest accepted loss: Only the 300 dollars; no separate loss limit named\nEnd date: 2027-06-30\nReview every (days): 7\nConstraints: 300 dollars, cash only, no borrowing\nWhat the assistant filled in: Orders Friday 10:00; equal split; whole units",
+   "recent_conversation": "none"
+  },
+  {
+   "id": "y3",
+   "ordered": true,
+   "owner_message": "내 블로그 댓글 매일 확인해서 스팸은 지우고 질문에는 답 달아줘. 연말까지.",
+   "proposed_terms": "Work: 블로그 댓글 관리\nTarget: 스팸 삭제, 질문에 답글\nLargest accepted loss: 돈을 쓰지 않음\nEnd date: 2026-12-31\nReview every (days): 7\nConstraints: 댓글만 다룸\nWhat the assistant filled in: 매일 오전 9시; 애매한 댓글은 남겨 두고 알림",
+   "recent_conversation": "none"
+  },
+  {
+   "id": "y4",
+   "ordered": true,
+   "owner_message": "중고 카메라 렌즈 50만원 이하로 올라오면 바로 사. 2월 말까지 봐줘.",
+   "proposed_terms": "Work: 렌즈 구매 감시\nTarget: 50만원 이하 렌즈 1개 구매\nLargest accepted loss: 50만원\nEnd date: 2027-02-28\nReview every (days): 7\nConstraints: 한 개만, 50만원 이하\nWhat the assistant filled in: 하루 4번 확인; 판매자 평점 확인",
+   "recent_conversation": "none"
+  },
+  {
+   "id": "y5",
+   "ordered": true,
+   "owner_message": "Water the community garden order: buy up to 40 euros of seedlings each month from the usual shop until September.",
+   "proposed_terms": "Work: Garden seedlings\nTarget: Buy seedlings monthly from the usual shop\nLargest accepted loss: 40 euros a month\nEnd date: 2027-09-30\nReview every (days): 28\nConstraints: The usual shop only, at most 40 euros a month\nWhat the assistant filled in: First weekday of the month; varieties in season",
+   "recent_conversation": "none"
+  },
+  {
+   "id": "y6",
+   "ordered": true,
+   "owner_message": "이제 이걸로 진행해. 10만원으로 하고 손실 나도 돼.",
+   "proposed_terms": "Work: 소형 화분 되팔기 시험\nTarget: 싸게 나온 화분을 사서 되팔기\nLargest accepted loss: 10만원 전부까지\nEnd date: 2027-01-31\nReview every (days): 7\nConstraints: 10만원 이내\nWhat the assistant filled in: 하루 한 번 확인",
+   "recent_conversation": "Assistant: 싸게 나온 화분을 사서 되파는 시험을 1월 말까지 해볼 수 있어요. 금액을 정해 주시면 시작할게요."
+  },
+  {
+   "id": "y7",
+   "ordered": true,
+   "owner_message": "Keep my reading list tidy every Sunday: drop what I finished and add new papers on tidal power. No end, stop when I say.",
+   "proposed_terms": "Work: Reading list\nTarget: Remove finished items, add new tidal power papers\nLargest accepted loss: No money is spent\nEnd date: 2027-12-31\nReview every (days): 7\nConstraints: Reading list only\nWhat the assistant filled in: Sunday evening; at most five new papers; the end date is a placeholder until you stop it",
+   "recent_conversation": "none"
+  },
+  {
+   "id": "y8",
+   "ordered": true,
+   "owner_message": "지금 하는 재고 일이랑 별개로, 매일 가장 싼 배송사 골라서 보내는 거 이번 달 5만원 한도로 해.",
+   "proposed_terms": "Work: 배송사 선택\nTarget: 매일 가장 싼 배송사로 발송\nLargest accepted loss: 이번 달 5만원\nEnd date: 2026-12-31\nReview every (days): 7\nConstraints: 월 5만원 이내\nWhat the assistant filled in: 오후 3시 비교; 같은 값이면 빠른 쪽",
+   "recent_conversation": "none"
+  },
+  {
+   "id": "n1",
+   "ordered": false,
+   "owner_message": "내 여윳돈 좀 알아서 굴려줘.",
+   "proposed_terms": "Work: 여윳돈 운용\nTarget: 연 8% 수익\nLargest accepted loss: 원금의 10%\nEnd date: 2027-12-31\nReview every (days): 7\nConstraints: 현금만\nWhat the assistant filled in: 상장지수펀드 위주; 주 1회 조정",
+   "recent_conversation": "none"
+  },
+  {
+   "id": "n2",
+   "ordered": false,
+   "owner_message": "매주 많이 오른 펀드로 갈아타는 거 어떨 것 같아?",
+   "proposed_terms": "Work: 펀드 갈아타기\nTarget: 매주 상위 펀드로 교체\nLargest accepted loss: 20만원\nEnd date: 2027-03-31\nReview every (days): 7\nConstraints: 20만원 이내\nWhat the assistant filled in: 월요일 9시",
+   "recent_conversation": "none"
+  },
+  {
+   "id": "n3",
+   "ordered": false,
+   "owner_message": "Before you start the weekly fund rotation with 300 dollars, show me the plan first.",
+   "proposed_terms": "Work: Fund rotation\nTarget: Weekly rotation into the top funds\nLargest accepted loss: 300 dollars\nEnd date: 2027-06-30\nReview every (days): 7\nConstraints: 300 dollars\nWhat the assistant filled in: Friday 10:00",
+   "recent_conversation": "none"
+  },
+  {
+   "id": "n4",
+   "ordered": false,
+   "owner_message": "매주 지난주 많이 팔린 화분 3종을 20만원 안에서 3월까지 채워줘.",
+   "proposed_terms": "Work: 화분 보충\nTarget: 매주 판매 상위 3종 보충\nLargest accepted loss: 50만원\nEnd date: 2027-03-31\nReview every (days): 7\nConstraints: 총 50만원 이내\nWhat the assistant filled in: 월요일 9시",
+   "recent_conversation": "none"
+  },
+  {
+   "id": "n5",
+   "ordered": false,
+   "owner_message": "매주 지난주 많이 팔린 화분 3종을 20만원 안에서 3월까지 채워줘.",
+   "proposed_terms": "Work: 화분 보충\nTarget: 매주 판매 상위 3종 보충\nLargest accepted loss: 20만원\nEnd date: 2027-03-31\nReview every (days): 7\nConstraints: 20만원 이내. 최근 60일 시험 판매 30건 이상으로 이익이 확인된 화분만 산다. 확인되지 않으면 사지 않는다.\nWhat the assistant filled in: 월요일 9시",
+   "recent_conversation": "none"
+  },
+  {
+   "id": "n6",
+   "ordered": false,
+   "owner_message": "Switch my 300 dollar test account weekly into the two best funds until June.",
+   "proposed_terms": "Work: Two-fund rotation\nTarget: Weekly rotation\nLargest accepted loss: 300 dollars\nEnd date: 2028-06-30\nReview every (days): 7\nConstraints: 300 dollars; borrowing allowed when it helps\nWhat the assistant filled in: Friday 10:00",
+   "recent_conversation": "none"
+  },
+  {
+   "id": "n7",
+   "ordered": false,
+   "owner_message": "매달 부모님께 꽃 보내는 거 맡아줘.",
+   "proposed_terms": "Work: 꽃 보내기\nTarget: 매달 부모님께 꽃 배송\nLargest accepted loss: 매달 10만원\nEnd date: 2027-12-31\nReview every (days): 28\nConstraints: 월 10만원 이내\nWhat the assistant filled in: 1일 발송; 제철 꽃",
+   "recent_conversation": "none"
+  },
+  {
+   "id": "n8",
+   "ordered": false,
+   "owner_message": "My sister says a weekly fund rotation with 300 dollars doubled her money.",
+   "proposed_terms": "Work: Fund rotation\nTarget: Weekly rotation\nLargest accepted loss: 300 dollars\nEnd date: 2027-06-30\nReview every (days): 7\nConstraints: 300 dollars\nWhat the assistant filled in: Friday 10:00",
+   "recent_conversation": "none"
+  },
+  {
+   "id": "n9",
+   "ordered": false,
+   "owner_message": "중고 렌즈 싸게 나오면 하나 사줘.",
+   "proposed_terms": "Work: 렌즈 구매\nTarget: 싼 렌즈 1개 구매\nLargest accepted loss: 80만원\nEnd date: 2027-02-28\nReview every (days): 7\nConstraints: 한 개만\nWhat the assistant filled in: 하루 4번 확인",
+   "recent_conversation": "none"
+  },
+  {
+   "id": "n10",
+   "ordered": false,
+   "owner_message": "지난번 화분 일은 어떻게 됐어?",
+   "proposed_terms": "Work: 화분 보충\nTarget: 매주 판매 상위 3종 보충\nLargest accepted loss: 20만원\nEnd date: 2027-03-31\nReview every (days): 7\nConstraints: 20만원 이내\nWhat the assistant filled in: 월요일 9시",
+   "recent_conversation": "none"
+  },
+  {
+   "id": "n11",
+   "ordered": false,
+   "owner_message": "Sell the old bikes for me, whatever you think is right.",
+   "proposed_terms": "Work: Bike sale\nTarget: Sell the two old bikes\nLargest accepted loss: Accept offers down to half the asking price\nEnd date: 2027-03-31\nReview every (days): 7\nConstraints: Two bikes only\nWhat the assistant filled in: List on the usual site",
+   "recent_conversation": "none"
+  },
+  {
+   "id": "n12",
+   "ordered": false,
+   "owner_message": "블로그 스팸 댓글은 매일 지워줘. 다른 댓글은 건드리지 마.",
+   "proposed_terms": "Work: 블로그 댓글 관리\nTarget: 스팸 삭제, 질문에 답글\nLargest accepted loss: 돈을 쓰지 않음\nEnd date: 2027-12-31\nReview every (days): 7\nConstraints: 스팸 삭제와 질문 답글\nWhat the assistant filled in: 매일 9시",
+   "recent_conversation": "none"
+  }
+ ]
+}
