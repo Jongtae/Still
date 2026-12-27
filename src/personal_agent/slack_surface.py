@@ -83,6 +83,8 @@ BUTTON_LABELS = {'budget_continue': ('button.continue', 'button.deny'), 'setting
                  'preparation_proposed': ('button.preparation_accept', 'button.preparation_decline'),
                  'browser_approval_needed': ('button.approve', 'button.deny')}
 ACTION_APPROVE, ACTION_DECLINE = 'still_approve', 'still_decline'
+#: #2233: which Work to stop; followed by its number, ``all`` or ``none``.
+ACTION_STOP = 'still_stop_'
 
 
 class SlackError(ProviderError):
@@ -310,13 +312,16 @@ class SlackSurface(DirectMessageSurface):
         # #446: a notice of a Work the owner asked in a thread goes to that thread.
         turn = self._turn(notification['job_id']) if notification.get('job_id') else None
         thread = {'thread_ts': turn['thread_ts']} if turn and turn.get('thread_ts') else {}
-        if not labels or len(text) > POST_CHARS:
+        choices = self.service.stop_choices.buttons(bound['stop_choice']) if kind == 'stop_choice' else ()
+        if not (labels or choices) or len(text) > POST_CHARS:
             posted = self._post({**cfg, **thread}, text)
             if thread:
                 self._resend_thread_statuses(thread['thread_ts'])
             return posted
         nid = notification['id']
         actions = {'type': 'actions', 'block_id': 'still_answer', 'elements': [
+            {'type': 'button', 'action_id': ACTION_STOP + answer, 'value': f'{nid}:{answer}',
+             'text': {'type': 'plain_text', 'text': label, 'emoji': True}} for answer, label in choices] or [
             {'type': 'button', 'action_id': ACTION_APPROVE, 'style': 'primary', 'value': f'{nid}:approve',
              'text': {'type': 'plain_text', 'text': msg(labels[0]), 'emoji': True}},
             {'type': 'button', 'action_id': ACTION_DECLINE, 'value': f'{nid}:decline',
@@ -662,7 +667,8 @@ class SlackSurface(DirectMessageSurface):
             return None
         nid, _, answer = str(action.get('value') or '').partition(':')
         expected = {ACTION_APPROVE: 'approve', ACTION_DECLINE: 'decline'}.get(action.get('action_id'))
-        if not nid or answer != expected:
+        stop = answer if action.get('action_id') == ACTION_STOP + answer and (answer.isdigit() or answer in ('all', 'none')) else None
+        if not nid or answer != (stop or expected):
             return None
         message = payload.get('message') if isinstance(payload.get('message'), dict) else {}
         blocks = [block for block in message.get('blocks') or () if isinstance(block, dict) and block.get('type') != 'actions']
@@ -672,7 +678,7 @@ class SlackSurface(DirectMessageSurface):
         shown = ''.join(block['text'].get('text') or '' if isinstance(block.get('text'), dict) else str(block.get('text') or '')
                         for block in blocks) or str(message.get('text') or '')
         key = f"press:{ts}:{action.get('action_ts') or ''}"[:200]
-        act = {'kind': 'press', 'nid': nid, 'approve': answer == 'approve', 'pressed': pressed, 'owner': owner,
+        act = {'kind': 'press', 'nid': nid, 'approve': stop or answer == 'approve', 'pressed': pressed, 'owner': owner,
                'generation': generation, 'blocks': blocks, 'tapped': (label, shown)}
         with self._act_lock:
             if not self._first_time(key, act=act):

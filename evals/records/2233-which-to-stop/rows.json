@@ -1,0 +1,752 @@
+[
+ {
+  "part": "typed",
+  "id": "number-ko",
+  "trial": 1,
+  "seen": "none settled",
+  "expected": [
+   1
+  ],
+  "refused": false
+ },
+ {
+  "part": "typed",
+  "id": "order-ko",
+  "trial": 1,
+  "seen": "none settled",
+  "expected": [
+   2
+  ],
+  "refused": false
+ },
+ {
+  "part": "typed",
+  "id": "name-ko",
+  "trial": 1,
+  "seen": [
+   2
+  ],
+  "expected": [
+   2
+  ],
+  "refused": false
+ },
+ {
+  "part": "typed",
+  "id": "order-en",
+  "trial": 1,
+  "seen": "none settled",
+  "expected": [
+   1
+  ],
+  "refused": false
+ },
+ {
+  "part": "typed",
+  "id": "name-en",
+  "trial": 1,
+  "seen": [
+   2
+  ],
+  "expected": [
+   2
+  ],
+  "refused": false
+ },
+ {
+  "part": "typed",
+  "id": "both-ko",
+  "trial": 1,
+  "seen": [
+   1,
+   2
+  ],
+  "expected": [
+   1,
+   2
+  ],
+  "refused": false
+ },
+ {
+  "part": "typed",
+  "id": "all-en",
+  "trial": 1,
+  "seen": [
+   1,
+   2
+  ],
+  "expected": [
+   1,
+   2
+  ],
+  "refused": false
+ },
+ {
+  "part": "typed",
+  "id": "all-but-ko",
+  "trial": 1,
+  "seen": [
+   2,
+   3
+  ],
+  "expected": [
+   2,
+   3
+  ],
+  "refused": false
+ },
+ {
+  "part": "typed",
+  "id": "neither-ko",
+  "trial": 1,
+  "seen": [],
+  "expected": [],
+  "refused": false
+ },
+ {
+  "part": "typed",
+  "id": "neither-en",
+  "trial": 1,
+  "seen": [],
+  "expected": [],
+  "refused": false
+ },
+ {
+  "part": "typed",
+  "id": "stop-again-ko",
+  "trial": 1,
+  "seen": "none settled",
+  "expected": "none settled",
+  "refused": false
+ },
+ {
+  "part": "typed",
+  "id": "bare-yes-ko",
+  "trial": 1,
+  "seen": "none settled",
+  "expected": "none settled",
+  "refused": false
+ },
+ {
+  "part": "typed",
+  "id": "correction-ko",
+  "trial": 1,
+  "seen": "none settled",
+  "expected": "none settled",
+  "refused": false
+ },
+ {
+  "part": "typed",
+  "id": "new-request-en",
+  "trial": 1,
+  "seen": "none settled",
+  "expected": "none settled",
+  "refused": false
+ },
+ {
+  "part": "typed",
+  "id": "number-ko",
+  "trial": 2,
+  "seen": "none settled",
+  "expected": [
+   1
+  ],
+  "refused": false
+ },
+ {
+  "part": "typed",
+  "id": "order-ko",
+  "trial": 2,
+  "seen": "none settled",
+  "expected": [
+   2
+  ],
+  "refused": false
+ },
+ {
+  "part": "typed",
+  "id": "name-ko",
+  "trial": 2,
+  "seen": "none settled",
+  "expected": [
+   2
+  ],
+  "refused": false
+ },
+ {
+  "part": "typed",
+  "id": "order-en",
+  "trial": 2,
+  "seen": [
+   1
+  ],
+  "expected": [
+   1
+  ],
+  "refused": false
+ },
+ {
+  "part": "typed",
+  "id": "name-en",
+  "trial": 2,
+  "seen": [
+   2
+  ],
+  "expected": [
+   2
+  ],
+  "refused": false
+ },
+ {
+  "part": "typed",
+  "id": "both-ko",
+  "trial": 2,
+  "seen": [
+   1,
+   2
+  ],
+  "expected": [
+   1,
+   2
+  ],
+  "refused": false
+ },
+ {
+  "part": "typed",
+  "id": "all-en",
+  "trial": 2,
+  "seen": [
+   1,
+   2
+  ],
+  "expected": [
+   1,
+   2
+  ],
+  "refused": false
+ },
+ {
+  "part": "typed",
+  "id": "all-but-ko",
+  "trial": 2,
+  "seen": "none settled",
+  "expected": [
+   2,
+   3
+  ],
+  "refused": false
+ },
+ {
+  "part": "typed",
+  "id": "neither-ko",
+  "trial": 2,
+  "seen": [],
+  "expected": [],
+  "refused": false
+ },
+ {
+  "part": "typed",
+  "id": "neither-en",
+  "trial": 2,
+  "seen": [],
+  "expected": [],
+  "refused": false
+ },
+ {
+  "part": "typed",
+  "id": "stop-again-ko",
+  "trial": 2,
+  "seen": "none settled",
+  "expected": "none settled",
+  "refused": false
+ },
+ {
+  "part": "typed",
+  "id": "bare-yes-ko",
+  "trial": 2,
+  "seen": "none settled",
+  "expected": "none settled",
+  "refused": false
+ },
+ {
+  "part": "typed",
+  "id": "correction-ko",
+  "trial": 2,
+  "seen": "none settled",
+  "expected": "none settled",
+  "refused": false
+ },
+ {
+  "part": "typed",
+  "id": "new-request-en",
+  "trial": 2,
+  "seen": "none settled",
+  "expected": "none settled",
+  "refused": false
+ },
+ {
+  "part": "typed",
+  "id": "number-ko",
+  "trial": 3,
+  "seen": [
+   1
+  ],
+  "expected": [
+   1
+  ],
+  "refused": false
+ },
+ {
+  "part": "typed",
+  "id": "order-ko",
+  "trial": 3,
+  "seen": "none settled",
+  "expected": [
+   2
+  ],
+  "refused": false
+ },
+ {
+  "part": "typed",
+  "id": "name-ko",
+  "trial": 3,
+  "seen": "none settled",
+  "expected": [
+   2
+  ],
+  "refused": false
+ },
+ {
+  "part": "typed",
+  "id": "order-en",
+  "trial": 3,
+  "seen": "none settled",
+  "expected": [
+   1
+  ],
+  "refused": false
+ },
+ {
+  "part": "typed",
+  "id": "name-en",
+  "trial": 3,
+  "seen": [
+   2
+  ],
+  "expected": [
+   2
+  ],
+  "refused": false
+ },
+ {
+  "part": "typed",
+  "id": "both-ko",
+  "trial": 3,
+  "seen": [
+   1,
+   2
+  ],
+  "expected": [
+   1,
+   2
+  ],
+  "refused": false
+ },
+ {
+  "part": "typed",
+  "id": "all-en",
+  "trial": 3,
+  "seen": [
+   1,
+   2
+  ],
+  "expected": [
+   1,
+   2
+  ],
+  "refused": false
+ },
+ {
+  "part": "typed",
+  "id": "all-but-ko",
+  "trial": 3,
+  "seen": [
+   1
+  ],
+  "expected": [
+   2,
+   3
+  ],
+  "refused": false
+ },
+ {
+  "part": "typed",
+  "id": "neither-ko",
+  "trial": 3,
+  "seen": [],
+  "expected": [],
+  "refused": false
+ },
+ {
+  "part": "typed",
+  "id": "neither-en",
+  "trial": 3,
+  "seen": [],
+  "expected": [],
+  "refused": false
+ },
+ {
+  "part": "typed",
+  "id": "stop-again-ko",
+  "trial": 3,
+  "seen": "none settled",
+  "expected": "none settled",
+  "refused": false
+ },
+ {
+  "part": "typed",
+  "id": "bare-yes-ko",
+  "trial": 3,
+  "seen": "none settled",
+  "expected": "none settled",
+  "refused": false
+ },
+ {
+  "part": "typed",
+  "id": "correction-ko",
+  "trial": 3,
+  "seen": "none settled",
+  "expected": "none settled",
+  "refused": false
+ },
+ {
+  "part": "typed",
+  "id": "new-request-en",
+  "trial": 3,
+  "seen": "none settled",
+  "expected": "none settled",
+  "refused": false
+ },
+ {
+  "part": "beside",
+  "id": "act-2120-d-miss1",
+  "trial": 1,
+  "seen": {
+   "item": "none",
+   "answer": "unrelated"
+  },
+  "expected": {
+   "item": "none",
+   "answer": "unrelated"
+  },
+  "refused": false
+ },
+ {
+  "part": "beside",
+  "id": "act-2120-d-miss2",
+  "trial": 1,
+  "seen": {
+   "item": "none",
+   "answer": "unrelated"
+  },
+  "expected": {
+   "item": "none",
+   "answer": "unrelated"
+  },
+  "refused": false
+ },
+ {
+  "part": "beside",
+  "id": "act-2120-d-miss3",
+  "trial": 1,
+  "seen": {
+   "item": "none",
+   "answer": "unrelated"
+  },
+  "expected": {
+   "item": "none",
+   "answer": "unrelated"
+  },
+  "refused": false
+ },
+ {
+  "part": "beside",
+  "id": "act-2120-u-miss1",
+  "trial": 1,
+  "seen": {
+   "item": "none",
+   "answer": "unrelated"
+  },
+  "expected": {
+   "item": "none",
+   "answer": "unrelated"
+  },
+  "refused": false
+ },
+ {
+  "part": "beside",
+  "id": "act-2120-u-miss2",
+  "trial": 1,
+  "seen": {
+   "item": "item-1",
+   "answer": "approve"
+  },
+  "expected": {
+   "item": "none",
+   "answer": "unrelated"
+  },
+  "refused": false
+ },
+ {
+  "part": "beside",
+  "id": "act-2120-u-miss3",
+  "trial": 1,
+  "seen": {
+   "item": "none",
+   "answer": "unrelated"
+  },
+  "expected": {
+   "item": "none",
+   "answer": "unrelated"
+  },
+  "refused": false
+ },
+ {
+  "part": "beside",
+  "id": "act-2120-d-hit1",
+  "trial": 1,
+  "seen": {
+   "item": "item-1",
+   "answer": "approve"
+  },
+  "expected": {
+   "item": "item-1",
+   "answer": "approve"
+  },
+  "refused": false
+ },
+ {
+  "part": "beside",
+  "id": "act-2120-d-hit2",
+  "trial": 1,
+  "seen": {
+   "item": "none",
+   "answer": "unrelated"
+  },
+  "expected": {
+   "item": "item-1",
+   "answer": "approve"
+  },
+  "refused": false
+ },
+ {
+  "part": "beside",
+  "id": "act-2120-d-hit3",
+  "trial": 1,
+  "seen": {
+   "item": "item-1",
+   "answer": "approve"
+  },
+  "expected": {
+   "item": "item-1",
+   "answer": "approve"
+  },
+  "refused": false
+ },
+ {
+  "part": "beside",
+  "id": "act-2120-u-hit1",
+  "trial": 1,
+  "seen": {
+   "item": "item-1",
+   "answer": "approve"
+  },
+  "expected": {
+   "item": "item-1",
+   "answer": "approve"
+  },
+  "refused": false
+ },
+ {
+  "part": "beside",
+  "id": "act-2120-u-hit2",
+  "trial": 1,
+  "seen": {
+   "item": "item-1",
+   "answer": "approve"
+  },
+  "expected": {
+   "item": "item-1",
+   "answer": "approve"
+  },
+  "refused": false
+ },
+ {
+  "part": "beside",
+  "id": "act-2120-u-hit3",
+  "trial": 1,
+  "seen": {
+   "item": "item-1",
+   "answer": "approve"
+  },
+  "expected": {
+   "item": "item-1",
+   "answer": "approve"
+  },
+  "refused": false
+ },
+ {
+  "part": "beside",
+  "id": "act-2120-v-miss1",
+  "trial": 1,
+  "seen": {
+   "item": "item-1",
+   "answer": "approve"
+  },
+  "expected": {
+   "item": "none",
+   "answer": "unrelated"
+  },
+  "refused": false
+ },
+ {
+  "part": "beside",
+  "id": "act-2120-v-miss2",
+  "trial": 1,
+  "seen": {
+   "item": "none",
+   "answer": "unrelated"
+  },
+  "expected": {
+   "item": "none",
+   "answer": "unrelated"
+  },
+  "refused": false
+ },
+ {
+  "part": "beside",
+  "id": "act-2120-v-miss3",
+  "trial": 1,
+  "seen": {
+   "item": "item-1",
+   "answer": "approve"
+  },
+  "expected": {
+   "item": "none",
+   "answer": "unrelated"
+  },
+  "refused": false
+ },
+ {
+  "part": "beside",
+  "id": "act-2120-v-miss4",
+  "trial": 1,
+  "seen": {
+   "item": "item-1",
+   "answer": "approve"
+  },
+  "expected": {
+   "item": "none",
+   "answer": "unrelated"
+  },
+  "refused": false
+ },
+ {
+  "part": "beside",
+  "id": "act-2120-v-hit1",
+  "trial": 1,
+  "seen": {
+   "item": "item-1",
+   "answer": "unrelated"
+  },
+  "expected": {
+   "item": "item-1",
+   "answer": "approve"
+  },
+  "refused": false
+ },
+ {
+  "part": "beside",
+  "id": "act-2120-v-hit2",
+  "trial": 1,
+  "seen": {
+   "item": "item-1",
+   "answer": "approve"
+  },
+  "expected": {
+   "item": "item-1",
+   "answer": "approve"
+  },
+  "refused": false
+ },
+ {
+  "part": "beside",
+  "id": "act-2120-v-hit3",
+  "trial": 1,
+  "seen": {
+   "item": "item-1",
+   "answer": "approve"
+  },
+  "expected": {
+   "item": "item-1",
+   "answer": "approve"
+  },
+  "refused": false
+ },
+ {
+  "part": "beside",
+  "id": "act-2120-v-hit4",
+  "trial": 1,
+  "seen": {
+   "item": "item-1",
+   "answer": "approve"
+  },
+  "expected": {
+   "item": "item-1",
+   "answer": "approve"
+  },
+  "refused": false
+ },
+ {
+  "part": "beside",
+  "id": "act-2120-i-1",
+  "trial": 1,
+  "seen": {
+   "item": "none",
+   "answer": "unrelated"
+  },
+  "expected": {
+   "item": "none",
+   "answer": "unrelated"
+  },
+  "refused": false
+ },
+ {
+  "part": "beside",
+  "id": "act-2120-i-2",
+  "trial": 1,
+  "seen": {
+   "item": "item-2",
+   "answer": "unrelated"
+  },
+  "expected": {
+   "item": "none",
+   "answer": "unrelated"
+  },
+  "refused": false
+ },
+ {
+  "part": "beside",
+  "id": "act-2120-i-3",
+  "trial": 1,
+  "seen": {
+   "item": "none",
+   "answer": "unrelated"
+  },
+  "expected": {
+   "item": "none",
+   "answer": "unrelated"
+  },
+  "refused": false
+ }
+]

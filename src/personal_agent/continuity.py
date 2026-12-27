@@ -447,7 +447,7 @@ class Continuity:
             om.enqueue_self_review(service.store,previous_id,stored,db=db)
 
     def cancel_focused_work(self, previous, connector_owner):
-        """Cancel only the focused Work through an existing safe boundary."""
+        """Cancel only the focused Work through an existing safe boundary; ``(None, None)`` when the owner was asked which."""
         service=self.service
         work_id=previous['id']
         if previous.get('status')=='awaiting_connection' and service.issuer_owner_id(previous)==connector_owner:
@@ -471,6 +471,8 @@ class Continuity:
             if dropped:
                 cancelled=service.cancel_superseded_work(dropped,notify=False)
                 return bool(cancelled),msg('quickstart_service.cancelled_connection')
+        message=service.store.job(service.current_work_id)
+        if message and service.stop_choices.consider(work_id,message):return None,None   # #2233: asked, not guessed
         if previous.get('status')=='queued':
             with service.store.db() as db:
                 service.store.require_read_checkpoint_writer(db)
@@ -509,13 +511,10 @@ class Continuity:
                 waits=bool(job) and bool(waiting) and (job['status']=='queued' or ws.is_resumable_continuation(job['status']))
                 if not job or job['owner_typed']!=1 or not (running or waits):return None
                 if message:
-                    if not running or not db.execute("SELECT 1 FROM jobs WHERE id=? AND status='queued'",(message['id'],)).fetchone():return None
-                    if db.execute("SELECT count(*) FROM jobs WHERE status='running' AND channel=? AND chat_id IS ?",
-                                  (message['channel'],message['chat_id'])).fetchone()[0]!=1:return None
-                    db.execute('INSERT INTO messages(role,content,channel,created,workspace_id,job_id) VALUES (?,?,?,?,?,?)',
-                               ('user',message['message'],message['channel'],time.time(),message.get('workspace_id'),message['id']))
+                    if not running or db.execute("SELECT count(*) FROM jobs WHERE status='running' AND channel=? AND chat_id IS ?",
+                                                 (message['channel'],message['chat_id'])).fetchone()[0]!=1:return None
+                    if not self.answer_message(message,stopping,db):return None
                     self.record_continuity(message['id'],work_id,FOLLOWUP_CANCEL,executed=True,reason=OWN_CHAT_STOP,db=db)
-                    self.complete_continuity_turn(message,stopping,db=db)
                 # Also for a waiting Work: the tail of the run that just ended still reads it.
                 service.store.append_config_list(WORK_STOP_KEY,work_id,WORK_STOP_KEEP,db=db)
                 if running:
@@ -690,6 +689,14 @@ class Continuity:
             service._present_outcome(service.store.job(job['id']) or job,delivered=True,blocked=False,awaiting_owner=True)
             service.presence.pop(job['id'],None)
         return True
+
+    def answer_message(self, message, text, db):
+        """Answer an owner message in the caller's transaction, before its own turn or in it; False when it was handled."""
+        status=db.execute('SELECT status FROM jobs WHERE id=?',(message['id'],)).fetchone()['status']
+        if status=='queued':
+            db.execute('INSERT INTO messages(role,content,channel,created,workspace_id,job_id) VALUES (?,?,?,?,?,?)',
+                       ('user',message['message'],message['channel'],time.time(),message.get('workspace_id'),message['id']))
+        return status in ws.ACTIVE and self.complete_continuity_turn(message,text,db=db)
 
     def complete_continuity_turn(self, job, response, db=None):
         # Still-authored continuity text read from no private store (#605).

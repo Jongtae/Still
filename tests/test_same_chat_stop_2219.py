@@ -24,10 +24,6 @@ STOPPING = msg('continuity.stopping_work')
 FAILS = 'fails'
 
 
-class Named(str):
-    """A Work the steer judgment names by its id."""
-
-
 class SameChat(stop_2214.TwoMessengers):
     """One chat; ``steer`` and ``relation`` are what the two judgments answer for the message typed mid-run."""
 
@@ -62,8 +58,6 @@ class SameChat(stop_2214.TwoMessengers):
                 answer = f'{answer} w{work}' if work else 'none-of-these'
             elif answer == 'steer':
                 answer = 'steer:' + self.job(TASK)['id']
-            elif isinstance(answer, Named):
-                answer = 'steer:' + answer
             elif answer == 'other':
                 answer = 'steer:' + self.job(OTHER)['id']
             return SelectionDecision(OUTCOME_DECIDED, answer, candidates, fixture_confidence())
@@ -104,16 +98,6 @@ class SameChat(stop_2214.TwoMessengers):
     def owner_rows(self, message):
         with self.store.db() as db:
             return db.execute("SELECT count(*) FROM messages WHERE role='user' AND job_id=?", (self.job(message)['id'],)).fetchone()[0]
-
-    def in_slack_unclaimed(self, text):
-        """The owner's latest Work, running in the other messenger."""
-        self.typed(text, slack=True)
-        with self.store.db() as db:
-            db.execute("UPDATE jobs SET status='running' WHERE message=?", (text,))
-        work = self.job(text)
-        self.service.conversation_focus.record(
-            type('Seen', (), {'intent': 'conversation', 'authority': 'owner', 'argument': None})(), work['id'])
-        return work
 
     def slow(self, kind):
         """``kind`` answers only once ``late`` is set (or the test is long over)."""
@@ -241,17 +225,6 @@ class WhenTheJudgmentsDisagreeOrFail(SameChat):
         task = self.in_telegram(TASK)
         self.assertEqual((task['status'], self.steers(STOP)), ('succeeded', [task['id']]))
 
-    def test_a_cancel_of_a_work_running_in_another_chat_is_left_to_the_messages_own_turn(self):
-        def step(tools):
-            self.in_slack_unclaimed(OTHER)
-            self.typed()
-        self.answering(True, steer='wait', about=OTHER)
-        self.during(step)
-        self.in_telegram(TASK)
-        self.assertEqual((self.job(OTHER)['status'], self.job(STOP)['status']), ('running', 'queued'))
-        self.assertFalse(self.store.config(stop_2214.WORK_STOP_KEY, []))
-        self.assertEqual(self.count('conversation-followup'), 1)
-
     def test_a_failed_steer_judgment_leaves_the_message_its_own_turn(self):
         task = self.outcome(steer=FAILS)
         self.assertEqual((task['status'], self.job(STOP)['status']), ('succeeded', 'queued'))
@@ -260,35 +233,7 @@ class WhenTheJudgmentsDisagreeOrFail(SameChat):
 
 
 class SeveralRunning(SameChat):
-    """Two of the owner's Works run in the chat: which one is meant would be a guess, so nothing changes."""
-
-    def test_a_stop_goes_the_way_it_went(self):
-        """Passes on main too: what each steer answer led to there, and still does."""
-        for steer in ('steer', 'other', 'wait', 'beside'):
-            with self.subTest(steer=steer):
-                self.setUp()
-                self.answering(steer=steer)
-                seen = {}
-
-                def step(tools):
-                    self.second_running()
-                    self.typed()
-                    seen.update(asked=self.count('conversation-followup'), stopped=self.store.config(stop_2214.WORK_STOP_KEY, []))
-                    if steer == 'beside':       # its own lane, beside the two
-                        thread = threading.Thread(target=self.service.run_one)
-                        thread.start()
-                        thread.join(30)
-                self.during(step)
-                task = self.in_telegram(TASK)
-                self.assertEqual(seen, {'asked': 0, 'stopped': []})
-                self.assertEqual(self.steers(STOP), {'steer': [task['id']], 'other': [self.job(OTHER)['id']]}.get(steer, []))
-                # Beside them its own turn stops the one the follow-up judgment names; otherwise both run on.
-                self.assertEqual(task['status'], 'cancelled' if steer == 'beside' else 'succeeded')
-                self.assertEqual(self.job(OTHER)['status'], 'running')
-                if steer == 'beside':
-                    self.deliver()
-                    self.assertEqual(sorted(self.told()), sorted([STOPPING, msg('continuity.stopped_here')]),
-                                     'the stopped one still says so itself')
+    """Another Work runs in the chat: nothing is stopped on a guess (what is asked instead: test_ask_which_to_stop_2233)."""
 
     def test_a_second_work_that_starts_during_either_judgment_is_seen(self):
         for last in ('running-work-steer', 'conversation-followup'):
@@ -305,7 +250,7 @@ class SeveralRunning(SameChat):
                 self.during(lambda tools: self.typed())
                 task = self.in_telegram(TASK)
                 self.assertFalse(self.store.config(stop_2214.WORK_STOP_KEY, []))
-                self.assertEqual((task['status'], self.job(OTHER)['status'], self.steers(STOP)), ('succeeded', 'running', [task['id']]))
+                self.assertEqual((task['status'], self.job(OTHER)['status']), ('succeeded', 'running'))
 
     def test_a_work_the_owner_did_not_type_counts_too(self):
         """A scheduled run, or a Work the Retry button started."""
@@ -321,23 +266,12 @@ class SeveralRunning(SameChat):
                     self.typed()
                 self.during(step)
                 task = self.in_telegram(TASK)
-                self.assertEqual((task['status'], self.store.job(run)['status'], self.steers(STOP)), ('succeeded', 'running', [task['id']]))
-                self.assertEqual(self.count('conversation-followup'), 0)
+                self.assertEqual((task['status'], self.store.job(run)['status']), ('succeeded', 'running'))
+                self.service.consider_steer = lambda *args: False
                 stop = self.in_telegram('stop now', run=False)
                 with self.store.db() as db:
                     db.execute("UPDATE jobs SET status='running' WHERE id=?", (task['id'],))
                 self.assertIsNone(self.service.continuity._stop_owner_work(task['id'], message=stop), 'counted in the transaction too')
-
-    def test_a_message_steered_to_a_scheduled_run_stops_nothing(self):
-        run = self.store.enqueue('check the weather', f"{prep.REQUEST_KEY_PREFIX}{self.reservation()}:1", f'telegram:{GENERATION}', CHAT)
-        self.answering(steer=Named(run))
-
-        def step(tools):
-            with self.store.db() as db:
-                db.execute("UPDATE jobs SET status='running' WHERE id=?", (run,))
-            self.typed()
-        self.during(step)
-        self.assertEqual((self.in_telegram(TASK)['status'], self.steers(STOP)), ('succeeded', [run]))
 
 
 class Races(SameChat):
@@ -433,6 +367,7 @@ class Races(SameChat):
         self.during(change)
         task = self.in_telegram(TASK)
         self.second_running()
+        self.service.consider_steer = lambda *args: False
         stop = self.in_telegram(STOP, run=False)
         self.assertIsNone(self.service.continuity._stop_owner_work(task['id'], message=stop))
         self.assertEqual((self.job(STOP)['status'], self.service._browser_request(task['id'])['state']), ('queued', 'requested'))

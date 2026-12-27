@@ -15510,5 +15510,59 @@
   "en": "Changes made before the stop are still in place.",
   "ja": "止める前に終わった変更はそのまま残っています。",
   "zh": "停止前已完成的更改仍然保留。"
+ },
+ "stop_choice.ask": {
+  "ko": "지금 하고 있는 일이에요.\n{works}\n어느 일을 멈출까요? 번호나 이름으로 답해 주세요. \"모두\"라고 하면 다 멈추고, \"계속해\"라고 하면 그대로 해요. 목록에 없는 일은 따로 말해 주세요.",
+  "en": "These are the tasks I'm working on.\n{works}\nWhich one should I stop? Answer with its number or name. Say \"all\" to stop everything, or \"keep going\" to leave them. If you mean something that isn't listed, please tell me what it is.",
+  "ja": "いま進めている作業です。\n{works}\nどれを止めましょうか。番号か名前で答えてください。「全部」ならすべて止め、「続けて」ならそのまま進めます。一覧にない作業は、別に教えてください。",
+  "zh": "这些是我正在做的事。\n{works}\n要停止哪一件？请回答编号或名称。说“全部”就都停止，说“继续”就照常进行。如果指的是列表以外的事，请另外告诉我。"
+ },
+ "stop_choice.button_all": {
+  "ko": "모두 멈추기",
+  "en": "Stop all",
+  "ja": "すべて止める",
+  "zh": "全部停止"
+ },
+ "stop_choice.button_none": {
+  "ko": "계속하기",
+  "en": "Keep going",
+  "ja": "続ける",
+  "zh": "继续"
+ },
+ "stop_choice.stopped": {
+  "ko": "멈췄어요. 이미 실행 중인 단계만 끝나요.",
+  "en": "Stopped. Only a step already running will finish.",
+  "ja": "止めました。すでに実行中の手順だけが終わります。",
+  "zh": "已停止。只有已在执行的步骤会结束。"
+ },
+ "stop_choice.ended": {
+  "ko": "그 전에 이미 끝난 일이에요.",
+  "en": "Already finished before that.",
+  "ja": "その前にすでに終わっていました。",
+  "zh": "在那之前就已经结束了。"
+ },
+ "stop_choice.none": {
+  "ko": "알겠어요. 모두 계속할게요.",
+  "en": "All right. I'll keep going with all of them.",
+  "ja": "分かりました。すべて続けます。",
+  "zh": "好的，我会全部继续。"
+ },
+ "stop_choice.stale": {
+  "ko": "이 질문은 더 이상 유효하지 않아요. 멈출 일이 있으면 다시 말해 주세요.",
+  "en": "This question is no longer open. If you want to stop something, please tell me again.",
+  "ja": "この質問はもう有効ではありません。止めたい作業があれば、もう一度教えてください。",
+  "zh": "这个问题已失效。如果要停止某件事，请再告诉我一次。"
+ },
+ "stop_choice.rest": {
+  "ko": "함께 부탁하신 다른 일은 다시 말해 주세요.",
+  "en": "Please tell me again about the other thing you asked for.",
+  "ja": "一緒にご依頼いただいた別の件は、もう一度教えてください。",
+  "zh": "一起提到的另一件事，请再告诉我一次。"
+ },
+ "stop_choice.forgotten": {
+  "ko": "(지운 요청)",
+  "en": "(a request you deleted)",
+  "ja": "（削除した依頼）",
+  "zh": "（已删除的请求）"
  }
 }

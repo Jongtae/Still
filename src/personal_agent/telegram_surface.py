@@ -219,6 +219,9 @@ class TelegramSurface(ConversationSurface):
         if kind=='settings_change_proposed':
             return {'inline_keyboard':[[{'text':msg('button.apply'),'callback_data':f"p7s:{nid}:confirm"},
                                         {'text':msg('button.keep'),'callback_data':f"p7s:{nid}:cancel"}]]}
+        if kind=='stop_choice':
+            return {'inline_keyboard':[[{'text':label,'callback_data':f'p7t:{nid}:{answer}'}]
+                                       for answer,label in service.stop_choices.buttons(bound['stop_choice'])]}
         if kind==prep.NOTIFY_KIND:
             return {'inline_keyboard':[[{'text':msg('button.stop_watching'),'callback_data':f"p7q:{nid}:stop"}]]}
         # #798: a line's announcement carries its stop control; a standing rule's restatement its undo.
@@ -641,6 +644,16 @@ class TelegramSurface(ConversationSurface):
                         try:service.telegram.edit_message_text(sender,notification['message_id'],said,{'inline_keyboard':[]})
                         except ProviderError:pass
                         changed=True
+            elif authorized and isinstance(data,str) and data.startswith('p7t:'):
+                # #2233: which Work to stop.  Exact: this notification, sent, this chat and message.
+                _prefix,nid,answer=(data.split(':')+['',''])[:3]
+                notification=service.store.notification(nid)
+                if (notification and notification['kind']=='stop_choice' and notification['state']=='sent' and notification['generation']==generation
+                        and notification['chat_id']==sender and notification['message_id']==message.get('message_id')):
+                    said=service.stop_choices.settle(nid,None if answer=='none' else () if answer=='all' else (int(answer),))
+                    try:service.telegram.edit_message_text(sender,notification['message_id'],said,{'inline_keyboard':[]})
+                    except ProviderError:pass
+                    changed=True
             elif authorized and isinstance(data,str) and data.startswith('p7b:'):
                 parts=data.split(':')
                 notification=service.store.notification(parts[1]) if len(parts)==3 and parts[2]=='resume' else None

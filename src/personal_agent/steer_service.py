@@ -74,13 +74,14 @@ class SteerService:
                 running=[job for work_id in running_id if (job:=service.store.job(work_id)) and job['status']=='running']
                 if not running:return False
                 started=time.monotonic()
-                # #2219: only while one Work runs in the chat, the owner's; with several everything goes on as without it.
+                # #2219: beside a Work of the owner; #2233: an answer to "which one should I stop?" does not wait for them.
+                answered=service.start_early_judgment(task_id,service.stop_choices.read,task_id,text)
                 relation=(service.start_early_judgment(task_id,service.continuity_relation,text,current_work_id=task_id,keep=True)
-                          if len(running)==1 and running[0].get('owner_typed')==1 else None)
+                          if any(job.get('owner_typed')==1 for job in running) else None)
                 judged=service.decision_judge.steers_running_work([
                     {'id':job['id'],'message':job['message'],'shown_plan':service.store.shown_preview(job['id'])}
                     for job in running],text)
-                if relation and self.stop_in_chat(relation,running[0]['id'],task_id,text,started):return True
+                if self.stop_in_chat(answered,relation,[job['id'] for job in running],task_id,text,started):return True
                 if judged.outcome=='beside':
                     with service.store.db() as db:
                         db.execute('BEGIN IMMEDIATE')
@@ -117,23 +118,28 @@ class SteerService:
             LOG.warning('owner steer judgment failed (%s)',type(exc).__name__)
             return False
 
-    def stop_in_chat(self, relation, running_id, task_id, text, started):
-        """#2219: whether the message stops the one running Work of its chat; then it is answered and is not a steer.
+    def stop_in_chat(self, answered, relation, running, task_id, text, started):
+        """#2219: whether the message is about stopping a Work; then it is answered here and is not a steer.
 
-        The follow-up judgment names that Work itself, as for a stop from another chat (#2214).  A message that answers
+        The follow-up judgment names a Work, as for a stop from another chat (#2214): it ends when it is the only one that
+        could be meant, else the owner is asked which (#2233).  A message that answers
         something waiting for the owner is that answer.  Otherwise nothing changes, also when the follow-up judgment
         fails or takes longer than the finish guard leaves to record a steer.
         """
         service=self.service
-        until=min(started+STEER_JUDGMENT_WAIT_SECONDS,service.steer_waits.get(running_id,math.inf))
-        try:found=relation.result(timeout=max(0,until-1-time.monotonic())) or {}
-        except Exception:return False
-        if found.get('relation')!=FOLLOWUP_CANCEL or found['previous']['id']!=running_id:return False
+        until=min([started+STEER_JUDGMENT_WAIT_SECONDS,*(service.steer_waits.get(work,math.inf) for work in running)])
+        def within(future):
+            try:return future and future.result(timeout=max(0,until-1-time.monotonic()))
+            except Exception:return None
+        if answer:=within(answered):return service.stop_choices.answer(task_id,answer)
+        found=within(relation)
+        if not found or found['relation']!=FOLLOWUP_CANCEL:return False
+        work_id=found['previous']['id']
         job=service.store.job(task_id)
         surface=service.surface_of(job)
         if service.owner_acts.read(job,text,target=surface.reply_to(task_id) if surface else None,
                                    before=job.get('source_at') or job.get('created')):return False
-        return bool(service.continuity._stop_owner_work(running_id,message=job))
+        return service.stop_choices.consider(work_id,job) or running==[work_id] and bool(service.continuity._stop_owner_work(work_id,message=job))
 
     def start_side_answer(self, running, task_id):
         """Reserve one queued, independent owner turn on the single-lane rollback path."""
