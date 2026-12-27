@@ -707,13 +707,13 @@ class WorkExecutor:
                     cancelled,run.response=service.cancel_focused_work(previous,run.connector_owner)
                 service.record_continuity(job['id'],previous['id'],relation,
                                        executed=cancelled,
-                                       reason=run.response if cancelled is False else None)
-                if cancelled is not False:
+                                       reason=None if cancelled else run.response)
+                if cancelled:
                     # The turn ends here: its unused plan is settled first, so its charge is in the record.
                     service.settle_early_judgment(run.early_plan)
                     run.early_plan=None
                     service.settle_early_judgment(run.early_intent)
-                    return True if cancelled is None else service.complete_continuity_turn(job,run.response)   # #2233: None - asked
+                    return service.stop_choices.stopped(job,previous['id'],run.response)
                 # #1506 (live 2026-10-14): "cancel the reserved order and buy at 25,800" was read
                 # as withdrawing a Work that had already finished, so nothing ran.  #1261 (live
                 # 2026-11-27): "cancel the running scheduled run and start it again" was answered

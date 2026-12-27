@@ -49,7 +49,13 @@ class SteerService:
             with service.steer_judged:
                 for work_id in running:service.steer_judging[work_id]+=1
         def judge():
-            try:service.judge_steer(running if service.work_lanes>1 else running[0],task_id,text)
+            try:
+                started=time.monotonic()
+                # #2233: with several here the message goes its way first, exactly as without this; then the owner is asked.
+                relation=(service.start_early_judgment(task_id,service.continuity_relation,text,current_work_id=task_id,keep=True)
+                          if len(running)>1 and service.stop_choices.asks(job) else None)
+                service.judge_steer(running if service.work_lanes>1 else running[0],task_id,text)
+                if relation and 'beside' not in service._steer_events(task_id):self.stop_in_chat(relation,running,task_id,text,started)
             finally:
                 with service.side_answer_lock:service.steer_messages.discard(task_id)
                 for work_id in running:service._steer_judgment_done(work_id)
@@ -74,14 +80,13 @@ class SteerService:
                 running=[job for work_id in running_id if (job:=service.store.job(work_id)) and job['status']=='running']
                 if not running:return False
                 started=time.monotonic()
-                # #2219: beside the one Work running in the chat, the owner's; beside several where the owner can be asked (#2233).
+                # #2219: only while one Work runs in the chat, the owner's; with several everything goes on as without it.
                 relation=(service.start_early_judgment(task_id,service.continuity_relation,text,current_work_id=task_id,keep=True)
-                          if any(job.get('owner_typed')==1 for job in running)
-                          and (len(running)==1 or service.stop_choices.asks(service.store.job(task_id))) else None)
+                          if len(running)==1 and running[0].get('owner_typed')==1 else None)
                 judged=service.decision_judge.steers_running_work([
                     {'id':job['id'],'message':job['message'],'shown_plan':service.store.shown_preview(job['id'])}
                     for job in running],text)
-                if relation and self.stop_in_chat(relation,judged,[job['id'] for job in running],task_id,text,started):return True
+                if relation and self.stop_in_chat(relation,[running[0]['id']],task_id,text,started):return True
                 if judged.outcome=='beside':
                     with service.store.db() as db:
                         db.execute('BEGIN IMMEDIATE')
@@ -102,33 +107,27 @@ class SteerService:
                 if judged.outcome!=JUDGMENT_YES:return False
             with service.store.db() as db:
                 db.execute('BEGIN IMMEDIATE')
-                if not self.record_steer(db,running_id,task_id,text):return False
+                # #308 S1: read under the write lock the finish guard closes with, so a steer is
+                # either seen by the guard or refused and run as its own Work, never lost.
+                if running_id in service.steer_closed:
+                    # #308 S4: judged to steer it, but its reply was already decided.
+                    db.execute('INSERT INTO tool_events(job_id,tool,status,detail,created) VALUES (?,?,?,?,?)',
+                               (task_id,STEER_EVENT,STEER_NOT_APPLIED,json.dumps({'reason':'finished'}),time.time()))
+                    return False
+                if not service.store.add_steer(running_id,task_id,text,db=db):return False
+                db.execute('INSERT INTO tool_events(job_id,tool,status,detail,created) VALUES (?,?,?,?,?)',
+                           (running_id,STEER_EVENT,'received',json.dumps({'source_work_id':task_id}),time.time()))
             LOG.info('owner steer recorded work=%s source=%s',running_id,task_id)
             return True
         except Exception as exc:
             LOG.warning('owner steer judgment failed (%s)',type(exc).__name__)
             return False
 
-    def record_steer(self, db, running_id, task_id, text):
-        """Hand the message to the running Work in the caller's transaction; False when that Work takes no more."""
-        service=self.service
-        # #308 S1: read under the write lock the finish guard closes with, so a steer is
-        # either seen by the guard or refused and run as its own Work, never lost.
-        if running_id in service.steer_closed:
-            # #308 S4: judged to steer it, but its reply was already decided.
-            db.execute('INSERT INTO tool_events(job_id,tool,status,detail,created) VALUES (?,?,?,?,?)',
-                       (task_id,STEER_EVENT,STEER_NOT_APPLIED,json.dumps({'reason':'finished'}),time.time()))
-            return False
-        if not service.store.add_steer(running_id,task_id,text,db=db):return False
-        db.execute('INSERT INTO tool_events(job_id,tool,status,detail,created) VALUES (?,?,?,?,?)',
-                   (running_id,STEER_EVENT,'received',json.dumps({'source_work_id':task_id}),time.time()))
-        return True
+    def stop_in_chat(self, relation, running, task_id, text, started):
+        """#2219: whether the message stops the one running Work of its chat; then it is answered and is not a steer.
+        #2233: with several ``running`` nothing is ended here, so the owner is asked which one.
 
-    def stop_in_chat(self, relation, steered, running, task_id, text, started):
-        """#2219: whether the message stops a Work; then it is answered and is not a steer.
-
-        The follow-up judgment names a Work itself, as for a stop from another chat (#2214): the one running here ends,
-        or the owner is asked which one while another could be meant (#2233).  A message that answers
+        The follow-up judgment names that Work itself, as for a stop from another chat (#2214).  A message that answers
         something waiting for the owner is that answer.  Otherwise nothing changes, also when the follow-up judgment
         fails or takes longer than the finish guard leaves to record a steer.
         """
@@ -136,13 +135,13 @@ class SteerService:
         until=min([started+STEER_JUDGMENT_WAIT_SECONDS,*(service.steer_waits.get(work,math.inf) for work in running)])
         try:found=relation.result(timeout=max(0,until-1-time.monotonic())) or {}
         except Exception:return False
-        if found.get('relation')!=FOLLOWUP_CANCEL:return False
-        work_id=found['previous']['id']
+        if found.get('relation')!=FOLLOWUP_CANCEL or len(running)==1 and found['previous']['id']!=running[0]:return False
         job=service.store.job(task_id)
         surface=service.surface_of(job)
         if service.owner_acts.read(job,text,target=surface.reply_to(task_id) if surface else None,
                                    before=job.get('source_at') or job.get('created')):return False
-        return service.stop_choices.consider(work_id,job,steered.value if steered.outcome=='steer' else None) or running==[work_id] and bool(service.continuity._stop_owner_work(work_id,message=job))
+        if len(running)>1:return service.stop_choices.ask(job,found['previous']['id'])
+        return bool(service.continuity._stop_owner_work(running[0],message=job))
 
     def start_side_answer(self, running, task_id):
         """Reserve one queued, independent owner turn on the single-lane rollback path."""

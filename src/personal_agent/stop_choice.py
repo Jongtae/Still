@@ -1,8 +1,10 @@
-"""#2233: a stop that could mean more than one Work is asked about with buttons, never guessed.
+"""#2233: buttons for the Works a stop could also have meant.
 
-The question is one ``telegram_notifications`` row (kind ``stop_choice``) on the owner's stop message; ``fingerprint`` holds
-the listed Works in the order shown.  Only a press settles it: a typed answer was measured and read wrongly too often
-(``evals/records/2233-which-to-stop``), so it stays an ordinary message.  A chat without these buttons is not asked.
+A stop that ends a Work ends it at once; the answer names it and offers the others.  Where nothing is ended, because several
+Works run in the chat the stop was typed in, the same buttons ask which one.  Both are one ``telegram_notifications`` row
+(kind ``stop_choice``) on the stop message; ``fingerprint`` holds ``works``, in the order shown, and ``base``, what was
+already said ('' for a question).  Only a press settles it: a typed answer was measured and read wrongly too often
+(``evals/records/2233-which-to-stop``).
 """
 import json
 import time
@@ -14,7 +16,7 @@ from .messages import msg
 from .quickstart_service import BROWSER_REQUESTS_KEY, LANE_COMMAND
 
 KIND = 'stop_choice'
-#: How long the question can be answered; the Works run on meanwhile.
+#: How long the buttons can be pressed.
 OPEN_SECONDS = 600
 
 
@@ -45,59 +47,88 @@ class StopChoices:
         """Whether the chat ``message`` was typed in can show the buttons."""
         return getattr(self.service.surface_of(message), 'asks_which_to_stop', False)
 
-    def consider(self, work_id, message, steered=None):
-        """``message`` was read as a stop of ``work_id``: ask when another could be meant; whether it was asked.
+    def after(self, message, ended, text):
+        """``(works, base)`` to answer a stop that ended ``ended`` with: ``text`` alone when nothing else could be meant."""
+        others = [work['id'] for work in self.candidates(message) if work['id'] != ended] if self.asks(message) else []
+        return others, text + (f"\n\n{msg('stop_choice.which', ended=self.name(ended))}" if others else '')
 
-        A run Still started in the same chat counts, though it is not offered: stopping it is not this stop's to do.
-        ``steered``: the Work the steer judgment gave the message to; it gets the words too, before its next change.
-        """
-        works = [work['id'] for work in self.candidates(message)] if self.asks(message) else ()
+    def stopped(self, message, ended, text):
+        """End the turn of a stop that was carried out."""
+        works, base = self.after(message, ended, text)
+        if not works:
+            return self.service.complete_continuity_turn(message, text)
+        with self.service.lock, self.service.store.db() as db:
+            db.execute('BEGIN IMMEDIATE')
+            return self.say(db, message, works, base)
+
+    def ask(self, message, work_id):
+        """``message`` was read as a stop of ``work_id`` while several Works run in its chat; whether the owner was asked."""
+        works = [work['id'] for work in self.candidates(message)]
         if work_id not in works:
             return False
-        with self.service.store.db() as db:
-            here = db.execute("SELECT id FROM jobs WHERE status='running' AND channel=? AND chat_id IS ? AND id!=?",
-                              (message['channel'], message['chat_id'], message['id'])).fetchall()
-        return len({*works, *(row['id'] for row in here)}) > 1 and self.ask(message, works, steered)
-
-    def ask(self, message, listed, steered):
-        """Answer ``message`` with the question, in one transaction; an open one is replaced.  False when it was handled meanwhile."""
-        service, surface = self.service, self.service.surface_of(message)
-        with service.lock, service.store.db() as db:
+        with self.service.lock, self.service.store.db() as db:
             db.execute('BEGIN IMMEDIATE')
-            if steered:
-                service.steer_service.record_steer(db, steered, message['id'], message['message'])
-            if not service.continuity.answer_message(message, self.text(listed), db):
-                return False
-            db.execute(f"UPDATE telegram_notifications SET state='cancelled' WHERE kind='{KIND}' AND state IN ('queued','sending','sent')")
+            return self.say(db, message, works, '')
+
+    def say(self, db, message, works, base):
+        """Answer ``message`` in the caller's transaction, with buttons when ``works``; False when it was handled meanwhile."""
+        service, text = self.service, self.text(works, base)
+        if not service.continuity.answer_message(message, text, db):
+            return False
+        if works:
+            # One set of buttons is open.  What a carried-out stop still has to say is sent, without its buttons.
+            db.execute(f"UPDATE telegram_notifications SET fingerprint=json_set(fingerprint,'$.works',json('[]')) WHERE kind='{KIND}' "
+                       "AND state IN ('queued','sending') AND json_extract(fingerprint,'$.base')!=''")
+            db.execute(f"UPDATE telegram_notifications SET state='cancelled' WHERE kind='{KIND}' AND (state IN ('sent','unknown') "
+                       "OR state IN ('queued','sending') AND json_extract(fingerprint,'$.base')='')")
+            surface = service.surface_of(message)
             service.store.telegram.queue_notification(message['id'], message['chat_id'], surface.owner_generation(), KIND,
-                                                      json.dumps(listed), surface.name, db=db)
-            db.execute("UPDATE jobs SET delivery='none' WHERE id=?", (message['id'],))      # the notice carries the question
-        service._clear_queued_presence(message)
+                                                      json.dumps({'works': works, 'base': base}), surface.name, db=db)
+            db.execute("UPDATE jobs SET delivery='none' WHERE id=?", (message['id'],))      # the notice carries the answer
         return True
 
-    def buttons(self, listed):
-        """``(answer, label)`` per button: one per Work, all of them, none."""
-        return [*((str(number), f'{number}. {self.name(work)}') for number, work in enumerate(listed, 1)),
-                *([('all', msg('stop_choice.button_all'))] if len(listed) > 1 else []), ('none', msg('stop_choice.button_none'))]
+    def text(self, works, base):
+        listed = '\n'.join(f'{number}. {self.name(work)}' for number, work in enumerate(works, 1))
+        if not base:
+            return msg('stop_choice.ask', works=listed) if works else msg('stop_choice.unsent')
+        return base + (f"\n\n{msg('stop_choice.also', works=listed)}" if works else '')
 
-    def text(self, listed):
-        return msg('stop_choice.ask', works='\n'.join(f'{number}. {self.name(work)}' for number, work in enumerate(listed, 1)))
+    def read(self, notification):
+        """``(works, base)`` of the row now; no works once they can no longer be chosen."""
+        row = json.loads(notification['fingerprint'])
+        return row['works'] if time.time() < notification['created'] + OPEN_SECONDS else [], row['base']
 
-    def open(self, notification):
-        """The Works ``notification`` lists while it can still be answered, else None."""
-        return json.loads(notification['fingerprint']) if time.time() < notification['created'] + OPEN_SECONDS else None
+    def buttons(self, works, base):
+        """``(answer, label)`` per button: one per Work, all of them, and for a question none."""
+        return [*((str(number), f'{number}. {self.name(work)}') for number, work in enumerate(works, 1)),
+                *([('all', msg('stop_choice.button_all'))] if len(works) > 1 else []),
+                *([('none', msg('stop_choice.button_none'))] if works and not base else [])]
+
+    def end(self, work_id):
+        """End a listed Work, also one that is queued or parked for the owner; False only when it has ended."""
+        service, job = self.service, self.service.store.job(work_id)
+        if service.continuity.cancel_focused_work(job, service.issuer_owner_id(job))[0]:
+            return True
+        login = (service._browser_login(work_id) or {}).get('state') in ('requested', 'opening', 'offered', 'closing')
+        if not (ws.is_waiting_prerequisite(job['status']) or ws.is_resumable_interrupted(job['status']) and (
+                login or service.work_waits_for_owner(job) or service.budget_continue_current(job, service.budget_continue_offer(work_id)))):
+            return False
+        with service.store.db() as db:      # every way to continue it refuses a cancelled Work
+            return db.execute("UPDATE jobs SET status='cancelled',error=? WHERE id=? AND status=?",
+                              (msg('quickstart_service.cancelled_followup'), work_id, job['status'])).rowcount == 1
 
     def settle(self, notification_id, answer):
         """A press: end exactly the Work numbered ``answer``, ``all`` listed or ``none``, once; what the owner is told."""
         service = self.service
         with service.lock:
             notification = service.store.notification(notification_id)
-            if notification['state'] != 'sent' or time.time() >= notification['created'] + OPEN_SECONDS:
+            works, _base = self.read(notification)
+            if notification['state'] not in ('sent', 'unknown') or not works:
                 return msg('stop_choice.stale')
-            listed, stopped, ended = json.loads(notification['fingerprint']), [], []
-            for number, work in enumerate(listed, 1):
+            stopped, ended = [], []
+            for number, work in enumerate(works, 1):
                 if answer in ('all', str(number)):
-                    (stopped if service.continuity._stop_owner_work(work) else ended).append('· ' + self.name(work))
+                    (stopped if self.end(work) else ended).append('· ' + self.name(work))
             # Last: a press cut off before every stop was kept can be pressed again, and a repeated stop changes nothing.
             service.store.update_notification(notification_id, 'stop_choice_answered')
         if answer == 'none':

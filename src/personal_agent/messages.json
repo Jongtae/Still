@@ -15511,6 +15511,24 @@
   "ja": "止める前に終わった変更はそのまま残っています。",
   "zh": "停止前已完成的更改仍然保留。"
  },
+ "stop_choice.which": {
+  "ko": "멈춘 일은 \"{ended}\"이에요. 다른 일을 말씀하신 거였다면 이 일을 다시 해 달라고 말해 주세요.",
+  "en": "What I stopped is \"{ended}\". If you meant something else, just ask me to do it again.",
+  "ja": "止めたのは「{ended}」です。別の作業のことでしたら、もう一度するようにお伝えください。",
+  "zh": "我停止的是“{ended}”。如果您指的是别的事，请让我重新做这件事。"
+ },
+ "stop_choice.also": {
+  "ko": "지금 하고 있는 다른 일이에요. 함께 멈추려면 아래 버튼을 눌러 주세요.\n{works}",
+  "en": "These are also running. To stop one too, press its button below.\n{works}",
+  "ja": "ほかに進めている作業です。一緒に止めるには、下のボタンを押してください。\n{works}",
+  "zh": "这些事也在进行。如果也要停止，请按下面的按钮。\n{works}"
+ },
+ "stop_choice.unsent": {
+  "ko": "아직 아무 일도 멈추지 않았어요. 멈출 일을 다시 말해 주세요.",
+  "en": "I haven't stopped anything. Please tell me again what to stop.",
+  "ja": "まだ何も止めていません。止める作業をもう一度教えてください。",
+  "zh": "还没有停止任何事。请再告诉我要停止哪一件。"
+ },
  "stop_choice.ask": {
   "ko": "지금 하고 있는 일이에요.\n{works}\n어느 일을 멈출까요? 아래 버튼으로 골라 주세요. 목록에 없는 일은 따로 말해 주세요.",
   "en": "These are the tasks I'm working on.\n{works}\nWhich one should I stop? Please choose with the buttons below. If you mean something that isn't listed, please tell me what it is.",
@@ -15524,10 +15542,10 @@
   "zh": "全部停止"
  },
  "stop_choice.button_none": {
-  "ko": "하던 일 모두 계속",
-  "en": "Keep them running",
-  "ja": "どれも止めずに続ける",
-  "zh": "都不停，继续进行"
+  "ko": "멈출 일 없음",
+  "en": "Nothing to stop",
+  "ja": "止める作業はない",
+  "zh": "没有要停止的"
  },
  "stop_choice.stopped": {
   "ko": "멈췄어요. 이미 실행 중인 단계만 끝나요.",
@@ -15542,10 +15560,10 @@
   "zh": "在那之前就已经结束了。"
  },
  "stop_choice.none": {
-  "ko": "알겠어요. 모두 계속할게요.",
-  "en": "All right. I'll keep going with all of them.",
-  "ja": "分かりました。すべて続けます。",
-  "zh": "好的，我会全部继续。"
+  "ko": "알겠어요. 따로 멈추지 않을게요.",
+  "en": "All right. I won't stop any of them.",
+  "ja": "分かりました。こちらからは止めません。",
+  "zh": "好的，我不会另外停止它们。"
  },
  "stop_choice.stale": {
   "ko": "이 질문은 더 이상 유효하지 않아요. 멈출 일이 있으면 다시 말해 주세요.",

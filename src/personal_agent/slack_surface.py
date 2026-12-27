@@ -313,7 +313,7 @@ class SlackSurface(DirectMessageSurface):
         # #446: a notice of a Work the owner asked in a thread goes to that thread.
         turn = self._turn(notification['job_id']) if notification.get('job_id') else None
         thread = {'thread_ts': turn['thread_ts']} if turn and turn.get('thread_ts') else {}
-        choices = self.service.stop_choices.buttons(bound['stop_choice']) if kind == 'stop_choice' else ()
+        choices = self.service.stop_choices.buttons(*bound['stop_choice']) if kind == 'stop_choice' else ()
         if not (labels or choices) or len(text) > POST_CHARS:
             posted = self._post({**cfg, **thread}, text)
             if thread:
@@ -698,7 +698,8 @@ class SlackSurface(DirectMessageSurface):
         with self._button_lock:
             notification = service.store.notification(nid)
             exact = (notification and notification.get('surface') == self.name and notification['generation'] == generation
-                     and notification['chat_id'] == owner and notification.get('message_id') == pressed
+                     and notification['chat_id'] == owner and (notification.get('message_id') == pressed or (
+                         notification['kind'], notification['state'], notification['message_id']) == ('stop_choice', 'unknown', None))
                      and self.owner_generation() == generation and self.usable())
             kind = None
             if exact:

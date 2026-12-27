@@ -447,7 +447,7 @@ class Continuity:
             om.enqueue_self_review(service.store,previous_id,stored,db=db)
 
     def cancel_focused_work(self, previous, connector_owner):
-        """Cancel only the focused Work through an existing safe boundary; ``(None, None)`` when the owner was asked which."""
+        """Cancel only the focused Work through an existing safe boundary."""
         service=self.service
         work_id=previous['id']
         if previous.get('status')=='awaiting_connection' and service.issuer_owner_id(previous)==connector_owner:
@@ -471,8 +471,6 @@ class Continuity:
             if dropped:
                 cancelled=service.cancel_superseded_work(dropped,notify=False)
                 return bool(cancelled),msg('quickstart_service.cancelled_connection')
-        message=service.store.job(service.current_work_id)
-        if message and service.stop_choices.consider(work_id,message):return None,None   # #2233: asked, not guessed
         if previous.get('status')=='queued':
             with service.store.db() as db:
                 service.store.require_read_checkpoint_writer(db)
@@ -503,6 +501,7 @@ class Continuity:
         with service.lock:
             waiting,ended=service._browser_request(work_id) or {},self.stopped_text(work_id)
             stopping=msg('continuity.stopping_work')+(ended.removeprefix(msg('continuity.stopped_here')) if message else self.changes_stay(work_id))
+            said=service.stop_choices.after(message,work_id,stopping) if message else None   # #2233
             with service.store.db() as db:
                 db.execute('BEGIN IMMEDIATE')
                 job=db.execute('SELECT status,owner_typed,delivery FROM jobs WHERE id=?',(work_id,)).fetchone()
@@ -513,7 +512,7 @@ class Continuity:
                 if message:
                     if not running or db.execute("SELECT count(*) FROM jobs WHERE status='running' AND channel=? AND chat_id IS ?",
                                                  (message['channel'],message['chat_id'])).fetchone()[0]!=1:return None
-                    if not self.answer_message(message,stopping,db):return None
+                    if not service.stop_choices.say(db,message,*said):return None
                     self.record_continuity(message['id'],work_id,FOLLOWUP_CANCEL,executed=True,reason=OWN_CHAT_STOP,db=db)
                 # Also for a waiting Work: the tail of the run that just ended still reads it.
                 service.store.append_config_list(WORK_STOP_KEY,work_id,WORK_STOP_KEEP,db=db)
