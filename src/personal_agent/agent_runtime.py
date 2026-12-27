@@ -782,12 +782,13 @@ SCHEDULE_PREPARATION_ARGUMENTS={
 #: #798: one continuing responsibility the owner entrusted, with an identity of its own.
 ENTRUSTED_LINE_DESCRIPTION=(
  'Keep continuing work in one line across schedules. Open it with the task in the owner’s words, report promise and standing rules. '
- 'When the owner entrusts work, read its existing line or open one, then call draft_terms with entrust=yes in the '
- 'same Work. Propose missing terms as defaults for confirmation. Use method_rule to propose replacing a conflicting '
- 'method rule in that draft. Draft standing delegations separately with settings_change. Schedule with schedule_preparation line. '
+ 'When the owner entrusts work, continue that work\'s line, or open one for work with its own purpose, method, money or '
+ 'end, without another line\'s conditions. Then call draft_terms with entrust=yes in the same Work. '
+ 'Propose missing terms as defaults. Use method_rule to replace a conflicting '
+ 'rule in that draft. Draft standing delegations separately with settings_change. Schedule with schedule_preparation line. '
  'Revise with rule_scope=today for session-specific or unclear duration corrections '
  'unless the owner says to keep them. Revise and undo can use the version last read in this Work. '
- 'Record completion and its reason in open_matters. Use stop with scope work for current work or unclear scope, '
+ 'Record completion and why in open_matters. Use stop with scope work for current or unclear scope, '
  'and scope line to end the line. Use decide with claim, expectation and settle_after, settle once after checking '
  'a pending decision, and learn from settled decisions. Use read_back to recheck a sent change at its source.')
 ENTRUSTED_LINE_ARGUMENTS={
