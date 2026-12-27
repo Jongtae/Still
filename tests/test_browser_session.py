@@ -723,6 +723,21 @@ class PaymentGuardTests(unittest.TestCase):
         self.refused(self.sess.click, {'target': '쿠폰 적용', 'effect': 'payment', 'approval_note': 'What this step does on the page.'})
         self.refused(self.sess.open, {'url': ORIGIN + '/pay', 'effect': 'payment'})
 
+    def test_a_refused_approval_request_reaches_the_worker_as_it_is(self):
+        """#2239: never "waiting for approval" when nobody was asked."""
+        step = {'target': '카드번호', 'text': '4111', 'effect': 'payment', 'approval_note': 'What this step does on the page.'}
+        for error, code in ((ToolError('no approval in this run', 'unattended_run', ran=False), 'unattended_run'),
+                            (ToolError('stopped', 'stopped', ran=False), 'stopped')):
+            with self.subTest(code=code):
+                class Refusing(Approvals):
+                    def request(self, binding, description):
+                        raise error
+                sess, driver = session(FakeDriver(PAGES), approvals=Refusing())
+                sess.open({'url': ORIGIN + '/checkout', 'effect': 'navigate'})
+                with self.assertRaises(ToolError) as caught:
+                    sess.type(step)
+                self.assertEqual((caught.exception.code, caught.exception.ran), (code, False))
+
     def refused_binding(self, pages, action, args):
         """The binding a fresh session is refused on (what the owner then approves)."""
         probe = Approvals()

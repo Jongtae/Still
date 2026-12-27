@@ -1813,10 +1813,9 @@ class BrowserSession:
             description = '\n\n'.join([approval_summary(words, description), *held, f'{APPROVAL_EXACT_LABEL} {exact}'])
         elif held:
             description = '\n\n'.join([description, *held])
-        try:
-            self.approvals.request(binding, description)
-        except Exception:
-            pass
+        # #2239: a request that is refused (a scheduled run, the owner's stop) or not recorded says so itself, as on
+        # the API and code-run paths; only a recorded one is waited for.
+        self.approvals.request(binding, description)
         raise ToolError(APPROVAL_TEXT, 'approval_required', requires='browser-step-approval')
 
     def _redacted(self, text):
