@@ -17,6 +17,8 @@ from personal_agent.agent_runtime import ToolError, newer_words_before_effect, s
 from personal_agent.conversation_handoff import FOLLOWUP_CORRECTION, FOLLOWUP_REFERENCE, ConversationJudgments
 from personal_agent.decision import OUTCOME_UNAVAILABLE, StructuredDecision
 from personal_agent.messages import msg
+from personal_agent.telegram_presence import CLEAR_REACTION, RECEIVED_REACTION, WaitState
+from personal_agent.quickstart_service import PRESENCE_REACT
 import test_same_chat_stop_2219 as chat_2219
 from test_same_chat_stop_2219 import CHAT, GENERATION, OTHER, STOP, STOPPING, TASK, change
 from test_stop_ends_running_work_2214 import CHANGE as change_args, DM, OWNER, WORK_STOP_KEY, FakeSocket
@@ -648,29 +650,72 @@ class WhatDoesNotChange(Asked):
 
 
 class WhileTheQuestionIsOpen(Asked):
-    """What a listed Work's next call does after a stop typed in its own chat."""
-    CALLS = {'approval request': ('api_request', dict(change_args)), 'change on its own': ('save_memory', {'memory_key': 'k', 'content': 'v'}),
-             'read': ('list_notes', {})}
-
-    def held(self, steer, call):
-        self.setUp()
-        self.answering(steer=steer)
+    def test_a_read_goes_on_also_for_the_work_that_was_given_the_stop(self):
+        self.answering(True, True, steer='steer')
         out = []
 
         def step(tools):
             self.other_running()
             self.typed()
-            out.append(steer_before_effect(self.store, tools.capabilities.job_id, *self.CALLS[call]) is not None)
+            out.append(steer_before_effect(self.store, tools.capabilities.job_id, 'list_notes', {}))
         self.during(step)
         self.in_telegram(TASK)
-        return out[0]
+        self.assertEqual(out, [None])
 
-    def test_a_listed_works_next_call(self):
-        """As on main, row by row: the Work the steer judgment gave the stop to reads it before its next change."""
-        for steer in ('wait', 'steer'):
-            for call in self.CALLS:
-                with self.subTest(steer=steer, call=call):
-                    self.assertEqual(self.held(steer, call), steer == 'steer' and call != 'read')
+    def test_an_approval_the_named_work_ends_with_stays_open_until_its_button_is_pressed(self):
+        """Accepted: on main the stop's own turn, which comes after both Works, withdraws this request."""
+        self.answering(False)
+        buttons = {}
+
+        def step(tools):
+            self.other_running()
+            self.typed()
+            buttons.update(self.question()[1])
+            change(tools)
+        self.during(step)
+        task = self.in_telegram(TASK)
+        self.deliver()
+        self.assertEqual((task['status'], self.service._browser_request(task['id'])['state']), ('partial', 'requested'))
+        self.press(buttons['1'])
+        self.assertEqual((self.job(TASK)['status'], self.service._browser_request(task['id']), self.stops()), ('cancelled', None, [TASK]))
+        self.assertTrue(self.said().endswith(stopped(TASK)))
+
+
+class TheWaitingReaction(Asked):
+    def test_it_leaves_the_stop_message_when_the_answer_has_buttons(self):
+        """Also when the notice is never sent; asked beside the Works, and in the message's own turn."""
+        for slack, sent in ((False, True), (False, False), (True, True), (True, False)):
+            for own_turn in (False, True):
+                with self.subTest(slack=slack, sent=sent, own_turn=own_turn):
+                    self.setUp()
+                    seen = []
+                    present = self.service._presence_call
+
+                    def call(surface, action, *args):
+                        if action == PRESENCE_REACT:
+                            seen.append((surface.name, args[-1]))
+                        return present(surface, action, *args)
+
+                    def waiting(kind):
+                        stop = self.job(STOP)
+                        self.service._react_received(stop, self.service.presence.setdefault(stop['id'], WaitState()))
+                    self.answering(True, True, before=waiting)
+
+                    def step(tools):
+                        # Its own turn comes at once when the Works run in the other messenger.
+                        self.other_running(slack != own_turn)
+                        with mock.patch.object(self.service, '_presence_call', call):
+                            self.typed(slack=slack)
+                            if self.job(STOP)['status'] == 'queued':
+                                self.beside()
+                            if sent:
+                                self.question(slack)
+                    self.during(step)
+                    self.run_task(slack != own_turn)
+                    name = 'slack' if slack else 'telegram'
+                    mine = [emoji for surface, emoji in seen if surface == name]
+                    self.assertEqual((mine[:1], mine[-1:]), ([RECEIVED_REACTION], [CLEAR_REACTION]), seen)
+                    self.assertNotIn(self.job(STOP)['id'], self.service.presence)
 
 
 class TheWordsReachTheWorkToo(Asked):

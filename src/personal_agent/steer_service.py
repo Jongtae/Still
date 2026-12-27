@@ -53,7 +53,7 @@ class SteerService:
                 started=time.monotonic()
                 # #2233: with several here the message goes its way first, exactly as without this; then the owner is asked.
                 relation=(service.start_early_judgment(task_id,service.continuity_relation,text,current_work_id=task_id,keep=True)
-                          if len(running)>1 and service.stop_choices.asks(job) else None)
+                          if len(running)>1 and service.stop_choices.candidates(job) else None)
                 service.judge_steer(running if service.work_lanes>1 else running[0],task_id,text)
                 if relation and 'beside' not in service._steer_events(task_id):self.stop_in_chat(relation,running,task_id,text,started)
             finally:

@@ -529,6 +529,7 @@ class Continuity:
                                    "WHERE job_id=? AND role='assistant' AND COALESCE(delivery_projection,'') IN ('','system','blocked-turn'))",
                                    (ended,work_id))
             if waiting:service._put_browser_request(work_id,None,expected=waiting)
+        if message and said[0]:service._clear_queued_presence(message)
         return stopping if running else msg('continuity.stopped_waiting_work')+self.changes_stay(work_id)
 
     def changes_stay(self, work_id):
@@ -688,14 +689,6 @@ class Continuity:
             service._present_outcome(service.store.job(job['id']) or job,delivered=True,blocked=False,awaiting_owner=True)
             service.presence.pop(job['id'],None)
         return True
-
-    def answer_message(self, message, text, db):
-        """Answer an owner message in the caller's transaction, before its own turn or in it; False when it was handled."""
-        status=db.execute('SELECT status FROM jobs WHERE id=?',(message['id'],)).fetchone()['status']
-        if status=='queued':
-            db.execute('INSERT INTO messages(role,content,channel,created,workspace_id,job_id) VALUES (?,?,?,?,?,?)',
-                       ('user',message['message'],message['channel'],time.time(),message.get('workspace_id'),message['id']))
-        return status in ws.ACTIVE and self.complete_continuity_turn(message,text,db=db)
 
     def complete_continuity_turn(self, job, response, db=None):
         # Still-authored continuity text read from no private store (#605).

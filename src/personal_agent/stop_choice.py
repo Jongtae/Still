@@ -25,7 +25,10 @@ class StopChoices:
         self.service = service
 
     def candidates(self, message):
-        """The Works a stop typed as ``message`` could mean, oldest first: the owner's own, running or waiting for an approval."""
+        """The Works a stop typed as ``message`` could mean, oldest first: the owner's own, running or waiting for an approval;
+        none in a chat that cannot show the buttons."""
+        if not getattr(self.service.surface_of(message), 'asks_which_to_stop', False):
+            return []
         service, waiting = self.service, list(self.service.store.config(BROWSER_REQUESTS_KEY, {}) or {})
         with service.store.db() as db:
             rows = [dict(row) for row in db.execute(
@@ -43,13 +46,9 @@ class StopChoices:
         return (msg('stop_choice.forgotten') if store.work_request_forgotten(work_id)
                 else excerpt(self.service._redact_known_secrets(store.job(work_id)['message']), 60))
 
-    def asks(self, message):
-        """Whether the chat ``message`` was typed in can show the buttons."""
-        return getattr(self.service.surface_of(message), 'asks_which_to_stop', False)
-
     def after(self, message, ended, text):
         """``(works, base)`` to answer a stop that ended ``ended`` with: ``text`` alone when nothing else could be meant."""
-        others = [work['id'] for work in self.candidates(message) if work['id'] != ended] if self.asks(message) else []
+        others = [work['id'] for work in self.candidates(message) if work['id'] != ended]
         return others, text + (f"\n\n{msg('stop_choice.which', ended=self.name(ended))}" if others else '')
 
     def stopped(self, message, ended, text):
@@ -57,24 +56,31 @@ class StopChoices:
         works, base = self.after(message, ended, text)
         if not works:
             return self.service.complete_continuity_turn(message, text)
-        with self.service.lock, self.service.store.db() as db:
-            db.execute('BEGIN IMMEDIATE')
-            return self.say(db, message, works, base)
+        return self.answer(message, works, base)
 
     def ask(self, message, work_id):
         """``message`` was read as a stop of ``work_id`` while several Works run in its chat; whether the owner was asked."""
         works = [work['id'] for work in self.candidates(message)]
-        if work_id not in works:
-            return False
+        return work_id in works and self.answer(message, works, '')
+
+    def answer(self, message, works, base):
         with self.service.lock, self.service.store.db() as db:
             db.execute('BEGIN IMMEDIATE')
-            return self.say(db, message, works, '')
+            said = self.say(db, message, works, base)
+        if said:    # the notice, sent or not, never clears the waiting reaction as a reply does
+            self.service._clear_queued_presence(message)
+        return said
 
     def say(self, db, message, works, base):
         """Answer ``message`` in the caller's transaction, with buttons when ``works``; False when it was handled meanwhile."""
         service, text = self.service, self.text(works, base)
-        if not service.continuity.answer_message(message, text, db):
+        status = db.execute('SELECT status FROM jobs WHERE id=?', (message['id'],)).fetchone()['status']
+        if not ws.is_active(status):
             return False
+        if status == 'queued':      # answered before its own turn, which would have kept the owner's words
+            db.execute('INSERT INTO messages(role,content,channel,created,workspace_id,job_id) VALUES (?,?,?,?,?,?)',
+                       ('user', message['message'], message['channel'], time.time(), message.get('workspace_id'), message['id']))
+        service.continuity.complete_continuity_turn(message, text, db=db)
         if works:
             # One set of buttons is open.  What a carried-out stop still has to say is sent, without its buttons.
             db.execute(f"UPDATE telegram_notifications SET fingerprint=json_set(fingerprint,'$.works',json('[]')) WHERE kind='{KIND}' "
