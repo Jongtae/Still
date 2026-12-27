@@ -2875,10 +2875,12 @@ class AgentOSMcpTools:
         definition = self._offered().get(name) if isinstance(name, str) else None
         if definition is None:
             raise ExecutionError('허용하지 않은 Still MCP 도구 또는 인수입니다.')
-        from .agent_runtime import check_arguments, split_status
+        from .agent_runtime import check_arguments, split_status, with_page_load_effect
         # #718: the optional status is display text; the bridge records it on
         # the running event and nothing here reads it.
         arguments, _status = split_status(arguments)
+        tool = (getattr(self.capabilities, 'tools', {}) or {}).get(name) or {}
+        arguments = with_page_load_effect(tool.get('host_action'), arguments)
         parameters = definition['function']['parameters']
         if name == 'search_conversation':
             # Search can use the supported hints even when the worker sends an extra option.

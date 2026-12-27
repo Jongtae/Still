@@ -19,7 +19,7 @@ from mcp_types.version import HANDSHAKE_PROTOCOL_VERSIONS, LATEST_HANDSHAKE_VERS
 from .agent_runtime import (CONNECTOR_APPROVAL_NOTE, CONNECTOR_APPROVAL_NOTE_DEFINITION, ENGINE_UNMEDIATED, OWNER_STATE_ACTIONS,
                             Capabilities, LedgerSuperseded, ToolError, WorkBudget, WorkLedger, attempted_outbound, classify_failure, declared_effect,
                             STEER_EVENT, call_operation_field, call_target_field, claim_newer_owner_words, claim_owner_steers, evidence_summary, newer_words_before_effect, steer_before_effect, steer_first_result, lookup_sources, outbound_evidence, executed_field, observed_field, progress_step, ran_field, worker_result,
-                            recorded_private_sources, split_status, work_source_records,
+                            recorded_private_sources, split_status, with_page_load_effect, work_source_records,
                             work_stop_requested)
 from .current_context import redact_known_secrets
 from .providers import ProviderError
@@ -640,6 +640,7 @@ def serve(data, job_id, provenance=(), native_search=False, profile=BOUNDED_PROF
                     raise ToolError(WORK_NOT_RUNNING, 'stopped', ran=False)
                 capabilities.private_provenance.update(_recorded_private_sources(store, job_id, capabilities.tools))
                 arguments, status = split_status(params.get('arguments', {}))
+                arguments = with_page_load_effect(action, arguments)
                 declared = declared_effect(action, arguments)
                 # #1801: an owner steer waiting before a call that may change state reaches the worker
                 # instead of that call; the worker decides whether to make it.

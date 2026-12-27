@@ -81,6 +81,19 @@ def test_a_later_run_may_open_a_page_declared_read_or_navigate(case, effect):
     assert driver.posts == []
 
 
+def test_a_later_run_may_open_a_page_without_declaring_an_effect(case):
+    """#2251: on the direct route too, an omitted effect is the page load the call is; it is recorded as such."""
+    _line, _job, _receipt, later = later_run(case)
+    driver = FakeDriver(pages=LATER, origin='https://notes.test')
+    loop(case, later, [tool_call('again', 'browser_open', url='https://notes.test/items'),
+                       lambda body: {'tool_calls': [tool_call('step', 'browser_click', target=element(body, 'Send note'))]}],
+         browser=lambda: driver)
+    assert outcomes(case, later, 'browser_open') == [('succeeded', None)]
+    assert [json.loads(row['detail'])['declared_effect'] for row in browser_rows(case, later, 'browser_open')] == ['navigate']
+    assert outcomes(case, later, 'browser_click') == [('failed', 'invalid_arguments')], 'a press declares its own'
+    assert driver.posts == [] and [entry for entry in driver.log if entry[0] == 'click'] == []
+
+
 @pytest.mark.parametrize('effect', ['mutate', 'payment'])
 def test_a_later_run_may_not_open_a_page_declared_to_change_or_pay(case, effect):
     """The pair of the case above: the same open, declared to change or pay, is held and never reaches the page."""
