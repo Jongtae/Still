@@ -73,6 +73,7 @@ class TelegramSurface(ConversationSurface):
     name = 'telegram'
     channel_prefix = 'telegram:'
     capabilities = SurfaceCapabilities(reactions=True, typing=True, buttons=True, action_approvals=True)
+    asks_which_to_stop = True   # #2233
 
     #: The Bot API client method behind each presence action.
     PRESENCE_METHODS = {PRESENCE_REACT: 'set_message_reaction', PRESENCE_TYPING: 'send_chat_action'}
@@ -219,6 +220,9 @@ class TelegramSurface(ConversationSurface):
         if kind=='settings_change_proposed':
             return {'inline_keyboard':[[{'text':msg('button.apply'),'callback_data':f"p7s:{nid}:confirm"},
                                         {'text':msg('button.keep'),'callback_data':f"p7s:{nid}:cancel"}]]}
+        if kind=='stop_choice':
+            return {'inline_keyboard':[[{'text':label,'callback_data':f'p7t:{nid}:{answer}'}]
+                                       for answer,label in service.stop_choices.buttons(*bound['stop_choice'])]}
         if kind==prep.NOTIFY_KIND:
             return {'inline_keyboard':[[{'text':msg('button.stop_watching'),'callback_data':f"p7q:{nid}:stop"}]]}
         # #798: a line's announcement carries its stop control; a standing rule's restatement its undo.
@@ -641,6 +645,17 @@ class TelegramSurface(ConversationSurface):
                         try:service.telegram.edit_message_text(sender,notification['message_id'],said,{'inline_keyboard':[]})
                         except ProviderError:pass
                         changed=True
+            elif authorized and isinstance(data,str) and data.startswith('p7t:'):
+                # #2233: which Work to stop.  Exact: this notification, sent, this chat and message.
+                _prefix,nid,answer=(data.split(':')+['',''])[:3]
+                notification=service.store.notification(nid)
+                if (notification and notification['kind']=='stop_choice' and notification['generation']==generation and notification['chat_id']==sender
+                        # An unknown delivery has no message id; the press on this row's own button shows it arrived.
+                        and (notification['state'],notification['message_id']) in (('sent',message.get('message_id')),('unknown',None))):
+                    said='\n\n'.join(filter(None,(service.stop_choices.read(notification)[1],service.stop_choices.settle(nid,answer))))
+                    try:service.telegram.edit_message_text(sender,message.get('message_id'),said,{'inline_keyboard':[]})
+                    except ProviderError:pass
+                    changed=True
             elif authorized and isinstance(data,str) and data.startswith('p7b:'):
                 parts=data.split(':')
                 notification=service.store.notification(parts[1]) if len(parts)==3 and parts[2]=='resume' else None

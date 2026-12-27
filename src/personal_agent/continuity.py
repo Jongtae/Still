@@ -501,6 +501,7 @@ class Continuity:
         with service.lock:
             waiting,ended=service._browser_request(work_id) or {},self.stopped_text(work_id)
             stopping=msg('continuity.stopping_work')+(ended.removeprefix(msg('continuity.stopped_here')) if message else self.changes_stay(work_id))
+            said=service.stop_choices.after(message,work_id,stopping) if message else None   # #2233
             with service.store.db() as db:
                 db.execute('BEGIN IMMEDIATE')
                 job=db.execute('SELECT status,owner_typed,delivery FROM jobs WHERE id=?',(work_id,)).fetchone()
@@ -509,13 +510,10 @@ class Continuity:
                 waits=bool(job) and bool(waiting) and (job['status']=='queued' or ws.is_resumable_continuation(job['status']))
                 if not job or job['owner_typed']!=1 or not (running or waits):return None
                 if message:
-                    if not running or not db.execute("SELECT 1 FROM jobs WHERE id=? AND status='queued'",(message['id'],)).fetchone():return None
-                    if db.execute("SELECT count(*) FROM jobs WHERE status='running' AND channel=? AND chat_id IS ?",
-                                  (message['channel'],message['chat_id'])).fetchone()[0]!=1:return None
-                    db.execute('INSERT INTO messages(role,content,channel,created,workspace_id,job_id) VALUES (?,?,?,?,?,?)',
-                               ('user',message['message'],message['channel'],time.time(),message.get('workspace_id'),message['id']))
+                    if not running or db.execute("SELECT count(*) FROM jobs WHERE status='running' AND channel=? AND chat_id IS ?",
+                                                 (message['channel'],message['chat_id'])).fetchone()[0]!=1:return None
+                    if not service.stop_choices.say(db,message,*said):return None
                     self.record_continuity(message['id'],work_id,FOLLOWUP_CANCEL,executed=True,reason=OWN_CHAT_STOP,db=db)
-                    self.complete_continuity_turn(message,stopping,db=db)
                 # Also for a waiting Work: the tail of the run that just ended still reads it.
                 service.store.append_config_list(WORK_STOP_KEY,work_id,WORK_STOP_KEEP,db=db)
                 if running:
@@ -531,6 +529,7 @@ class Continuity:
                                    "WHERE job_id=? AND role='assistant' AND COALESCE(delivery_projection,'') IN ('','system','blocked-turn'))",
                                    (ended,work_id))
             if waiting:service._put_browser_request(work_id,None,expected=waiting)
+        if message and said[0]:service._clear_queued_presence(message)
         return stopping if running else msg('continuity.stopped_waiting_work')+self.changes_stay(work_id)
 
     def changes_stay(self, work_id):

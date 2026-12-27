@@ -313,6 +313,8 @@ def notice_binding(service, notification):
         return {'memory_prompt': memory_prompt} if memory_prompt else None
     if kind in RETIRED_NOTICE_KINDS:
         return None
+    if kind == 'stop_choice':
+        return {'stop_choice': service.stop_choices.read(notification)}
     if kind == 'settings_change_proposed':
         # #814: the exact drafts of one Work; changed or expired since -> not offered.
         drafts = service.offered_settings_drafts(notification)
@@ -346,6 +348,8 @@ def notice_text(service, notification, bound):
         return prep.proposal_text(bound['proposals'], bound['remaining'], service.home_zone())
     if kind == 'preparation_scheduled':
         return bound['scheduled_text']
+    if kind == 'stop_choice':
+        return service.stop_choices.text(*bound['stop_choice'])
     if kind in MEMORY_PROMPT_KINDS:
         return service.memory_prompt_text(notification['job_id'], bound['memory_prompt'])
     if kind == 'settings_change_proposed':

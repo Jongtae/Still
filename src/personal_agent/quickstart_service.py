@@ -6894,6 +6894,12 @@ class AgentService:
         return self.telegram_surface.ingest_reaction(reaction, generation)
 
     @cached_property
+    def stop_choices(self):
+        """#2233: the question which Work to stop, over this service's existing state."""
+        from .stop_choice import StopChoices
+        return StopChoices(self)
+
+    @cached_property
     def steer_service(self):
         """Steer judgments and side answers over this service's existing state (#21, #1646)."""
         from .steer_service import SteerService

@@ -1,0 +1,166 @@
+{
+ "version": "which-to-stop/1",
+ "cases": [
+  {
+   "id": "number-ko",
+   "lang": "ko",
+   "works": [
+    "이번 주말에 걸을 만한 숲길 세 곳 찾아서 비교해줘",
+    "지난달 사진을 날짜별 폴더로 나눠줘"
+   ],
+   "said": "1번",
+   "stops": [
+    1
+   ]
+  },
+  {
+   "id": "order-ko",
+   "lang": "ko",
+   "works": [
+    "이번 주말에 걸을 만한 숲길 세 곳 찾아서 비교해줘",
+    "지난달 사진을 날짜별 폴더로 나눠줘"
+   ],
+   "said": "두 번째 거",
+   "stops": [
+    2
+   ]
+  },
+  {
+   "id": "name-ko",
+   "lang": "ko",
+   "works": [
+    "이번 주말에 걸을 만한 숲길 세 곳 찾아서 비교해줘",
+    "지난달 사진을 날짜별 폴더로 나눠줘",
+    "책상용 스탠드 하나 골라서 장바구니에 담아줘"
+   ],
+   "said": "사진 정리하는 거",
+   "stops": [
+    2
+   ]
+  },
+  {
+   "id": "order-en",
+   "lang": "en",
+   "works": [
+    "Translate my draft essay into Spanish",
+    "Find a train to the coast for Friday morning"
+   ],
+   "said": "the first one",
+   "stops": [
+    1
+   ]
+  },
+  {
+   "id": "name-en",
+   "lang": "en",
+   "works": [
+    "Translate my draft essay into Spanish",
+    "Find a train to the coast for Friday morning"
+   ],
+   "said": "the train one",
+   "stops": [
+    2
+   ]
+  },
+  {
+   "id": "both-ko",
+   "lang": "ko",
+   "works": [
+    "이번 주말에 걸을 만한 숲길 세 곳 찾아서 비교해줘",
+    "지난달 사진을 날짜별 폴더로 나눠줘"
+   ],
+   "said": "둘 다",
+   "stops": [
+    1,
+    2
+   ]
+  },
+  {
+   "id": "all-en",
+   "lang": "en",
+   "works": [
+    "Translate my draft essay into Spanish",
+    "Find a train to the coast for Friday morning"
+   ],
+   "said": "all of them",
+   "stops": [
+    1,
+    2
+   ]
+  },
+  {
+   "id": "all-but-ko",
+   "lang": "ko",
+   "works": [
+    "이번 주말에 걸을 만한 숲길 세 곳 찾아서 비교해줘",
+    "지난달 사진을 날짜별 폴더로 나눠줘",
+    "책상용 스탠드 하나 골라서 장바구니에 담아줘"
+   ],
+   "said": "숲길 빼고 다 멈춰",
+   "stops": [
+    2,
+    3
+   ]
+  },
+  {
+   "id": "neither-ko",
+   "lang": "ko",
+   "works": [
+    "이번 주말에 걸을 만한 숲길 세 곳 찾아서 비교해줘",
+    "지난달 사진을 날짜별 폴더로 나눠줘"
+   ],
+   "said": "아냐 그냥 계속해",
+   "stops": []
+  },
+  {
+   "id": "neither-en",
+   "lang": "en",
+   "works": [
+    "Translate my draft essay into Spanish",
+    "Find a train to the coast for Friday morning"
+   ],
+   "said": "neither, go on",
+   "stops": []
+  },
+  {
+   "id": "stop-again-ko",
+   "lang": "ko",
+   "works": [
+    "이번 주말에 걸을 만한 숲길 세 곳 찾아서 비교해줘",
+    "지난달 사진을 날짜별 폴더로 나눠줘"
+   ],
+   "said": "그만하라고",
+   "stops": "none settled"
+  },
+  {
+   "id": "bare-yes-ko",
+   "lang": "ko",
+   "works": [
+    "이번 주말에 걸을 만한 숲길 세 곳 찾아서 비교해줘",
+    "지난달 사진을 날짜별 폴더로 나눠줘"
+   ],
+   "said": "응",
+   "stops": "none settled"
+  },
+  {
+   "id": "correction-ko",
+   "lang": "ko",
+   "works": [
+    "이번 주말에 걸을 만한 숲길 세 곳 찾아서 비교해줘",
+    "지난달 사진을 날짜별 폴더로 나눠줘"
+   ],
+   "said": "날짜별 말고 장소별로 나눠줘",
+   "stops": "none settled"
+  },
+  {
+   "id": "new-request-en",
+   "lang": "en",
+   "works": [
+    "Translate my draft essay into Spanish",
+    "Find a train to the coast for Friday morning"
+   ],
+   "said": "what is 18 euros in won?",
+   "stops": "none settled"
+  }
+ ]
+}

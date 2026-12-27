@@ -83,6 +83,8 @@ BUTTON_LABELS = {'budget_continue': ('button.continue', 'button.deny'), 'setting
                  'preparation_proposed': ('button.preparation_accept', 'button.preparation_decline'),
                  'browser_approval_needed': ('button.approve', 'button.deny')}
 ACTION_APPROVE, ACTION_DECLINE = 'still_approve', 'still_decline'
+#: #2233: which Work to stop; followed by its number, ``all`` or ``none``.
+ACTION_STOP = 'still_stop_'
 
 
 class SlackError(ProviderError):
@@ -181,6 +183,7 @@ class SlackSurface(DirectMessageSurface):
     #: Reactions and buttons; exact action approvals (owner decision 2026-10-25 on #214).  Slack has no
     #: typing indicator for an app's bot, and replies are not edited as live drafts.
     capabilities = SurfaceCapabilities(reactions=True, buttons=True, action_approvals=True, wait_status=True)
+    asks_which_to_stop = True   # #2233
     poll_seconds = POLL_SECONDS
     CONFIG_KEY, STATUS_KEY, TURNS_TABLE, SECRET_KEYS = CONFIG_KEY, STATUS_KEY, TURNS_TABLE, (BOT_SECRET, APP_SECRET)
     REQUEST_KEY_PREFIX, MESSAGES = 'sl', 'slack'
@@ -310,13 +313,16 @@ class SlackSurface(DirectMessageSurface):
         # #446: a notice of a Work the owner asked in a thread goes to that thread.
         turn = self._turn(notification['job_id']) if notification.get('job_id') else None
         thread = {'thread_ts': turn['thread_ts']} if turn and turn.get('thread_ts') else {}
-        if not labels or len(text) > POST_CHARS:
+        choices = self.service.stop_choices.buttons(*bound['stop_choice']) if kind == 'stop_choice' else ()
+        if not (labels or choices) or len(text) > POST_CHARS:
             posted = self._post({**cfg, **thread}, text)
             if thread:
                 self._resend_thread_statuses(thread['thread_ts'])
             return posted
         nid = notification['id']
         actions = {'type': 'actions', 'block_id': 'still_answer', 'elements': [
+            {'type': 'button', 'action_id': ACTION_STOP + answer, 'value': f'{nid}:{answer}',
+             'text': {'type': 'plain_text', 'text': label, 'emoji': True}} for answer, label in choices] or [
             {'type': 'button', 'action_id': ACTION_APPROVE, 'style': 'primary', 'value': f'{nid}:approve',
              'text': {'type': 'plain_text', 'text': msg(labels[0]), 'emoji': True}},
             {'type': 'button', 'action_id': ACTION_DECLINE, 'value': f'{nid}:decline',
@@ -662,7 +668,8 @@ class SlackSurface(DirectMessageSurface):
             return None
         nid, _, answer = str(action.get('value') or '').partition(':')
         expected = {ACTION_APPROVE: 'approve', ACTION_DECLINE: 'decline'}.get(action.get('action_id'))
-        if not nid or answer != expected:
+        stop = answer if action.get('action_id') == ACTION_STOP + answer and (answer.isdigit() or answer in ('all', 'none')) else None
+        if not nid or answer != (stop or expected):
             return None
         message = payload.get('message') if isinstance(payload.get('message'), dict) else {}
         blocks = [block for block in message.get('blocks') or () if isinstance(block, dict) and block.get('type') != 'actions']
@@ -672,7 +679,7 @@ class SlackSurface(DirectMessageSurface):
         shown = ''.join(block['text'].get('text') or '' if isinstance(block.get('text'), dict) else str(block.get('text') or '')
                         for block in blocks) or str(message.get('text') or '')
         key = f"press:{ts}:{action.get('action_ts') or ''}"[:200]
-        act = {'kind': 'press', 'nid': nid, 'approve': answer == 'approve', 'pressed': pressed, 'owner': owner,
+        act = {'kind': 'press', 'nid': nid, 'approve': stop or answer == 'approve', 'pressed': pressed, 'owner': owner,
                'generation': generation, 'blocks': blocks, 'tapped': (label, shown)}
         with self._act_lock:
             if not self._first_time(key, act=act):
@@ -691,14 +698,19 @@ class SlackSurface(DirectMessageSurface):
         with self._button_lock:
             notification = service.store.notification(nid)
             exact = (notification and notification.get('surface') == self.name and notification['generation'] == generation
-                     and notification['chat_id'] == owner and notification.get('message_id') == pressed
+                     and notification['chat_id'] == owner and (notification.get('message_id') == pressed or (
+                         notification['kind'], notification['state'], notification['message_id']) == ('stop_choice', 'unknown', None))
                      and self.owner_generation() == generation and self.usable())
             kind = None
             if exact:
                 ref = ({'work_id': notification['job_id'], 'digest': notification['fingerprint']}
                        if notification['kind'] == 'settings_change_proposed'
                        else {'notification_id': nid})
-                kind = service.owner_acts.answer_exact(self, owner, generation, pressed, ref, approve)
+                if notification['kind'] == 'stop_choice':
+                    kind = 'stop_choice'
+                    self.send_owner(service.stop_choices.settle(nid, approve), owner=owner, generation=generation)
+                else:
+                    kind = service.owner_acts.answer_exact(self, owner, generation, pressed, ref, approve)
         if exact and kind is None:
             self.send_owner(msg('slack.button_stale'), owner=owner, generation=generation)
         if exact and kind is not None and tapped:

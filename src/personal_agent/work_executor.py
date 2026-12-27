@@ -713,7 +713,7 @@ class WorkExecutor:
                     service.settle_early_judgment(run.early_plan)
                     run.early_plan=None
                     service.settle_early_judgment(run.early_intent)
-                    return service.complete_continuity_turn(job,run.response)
+                    return service.stop_choices.stopped(job,previous['id'],run.response)
                 # #1506 (live 2026-10-14): "cancel the reserved order and buy at 25,800" was read
                 # as withdrawing a Work that had already finished, so nothing ran.  #1261 (live
                 # 2026-11-27): "cancel the running scheduled run and start it again" was answered
