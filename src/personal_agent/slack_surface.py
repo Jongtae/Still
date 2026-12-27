@@ -183,6 +183,7 @@ class SlackSurface(DirectMessageSurface):
     #: Reactions and buttons; exact action approvals (owner decision 2026-10-25 on #214).  Slack has no
     #: typing indicator for an app's bot, and replies are not edited as live drafts.
     capabilities = SurfaceCapabilities(reactions=True, buttons=True, action_approvals=True, wait_status=True)
+    asks_which_to_stop = True   # #2233
     poll_seconds = POLL_SECONDS
     CONFIG_KEY, STATUS_KEY, TURNS_TABLE, SECRET_KEYS = CONFIG_KEY, STATUS_KEY, TURNS_TABLE, (BOT_SECRET, APP_SECRET)
     REQUEST_KEY_PREFIX, MESSAGES = 'sl', 'slack'
@@ -704,7 +705,11 @@ class SlackSurface(DirectMessageSurface):
                 ref = ({'work_id': notification['job_id'], 'digest': notification['fingerprint']}
                        if notification['kind'] == 'settings_change_proposed'
                        else {'notification_id': nid})
-                kind = service.owner_acts.answer_exact(self, owner, generation, pressed, ref, approve)
+                if notification['kind'] == 'stop_choice':
+                    kind = 'stop_choice'
+                    self.send_owner(service.stop_choices.settle(nid, approve), owner=owner, generation=generation)
+                else:
+                    kind = service.owner_acts.answer_exact(self, owner, generation, pressed, ref, approve)
         if exact and kind is None:
             self.send_owner(msg('slack.button_stale'), owner=owner, generation=generation)
         if exact and kind is not None and tapped:

@@ -38,7 +38,6 @@ with a scripted judgment; no live model was asked.
 from . import work_status as ws
 import logging
 import time
-from types import SimpleNamespace
 
 from . import entrusted_lines as el
 from .messages import msg
@@ -64,10 +63,6 @@ KIND_PREPARATION = 'preparation-proposal'
 KIND_RESERVATIONS = 'reply-reservations'
 KIND_TERMS = 'reply-terms'
 KIND_RULES = 'reply-rules'
-KIND_STOP = 'which-to-stop'
-
-#: The local web chat has no surface; a question asked there is kept under this name (#2233).
-WEB = SimpleNamespace(name='web')
 
 #: Items that stay open for many turns (days, or until answered); see ``OwnerActs._within_cost_bound``.
 LONG_LIVED = frozenset({KIND_MEMORY_PROPOSAL, KIND_PREPARATION})
@@ -80,10 +75,6 @@ ANSWERS = {
                 'took out, moved out or put in money: that is approve. A plan to move money later or a question is unrelated'),
     KIND_FLOW_SAVED: ('this was recorded as the owner said and already applies; decline takes it back (they say it was wrong or '
                       'ask to undo it). Anything else, a thank-you included, is unrelated'),
-    KIND_STOP: ('the numbered tasks are running; the owner asked to stop something and was asked which. approve stops the tasks the act '
-                'picks, by number, by order or by what they are about, with exactly their numbers in parts; for both, all or '
-                'everything it is approve with an empty parts. decline stops none of them: neither, never mind, keep going. An act '
-                'that asks to stop without saying which, a bare yes, or words that fit no task or more than one is unrelated'),
     KIND_BUDGET: 'approve continues the same Work with its recorded progress and a fresh budget; decline leaves it stopped',
     KIND_SETTINGS: 'approve applies the settings change as shown; decline keeps the current setting',
     KIND_STEP: 'approve lets the waiting action run once, exactly as shown; decline stops it',
@@ -196,8 +187,6 @@ class OwnerActs:
             if not conversation_of[0].capabilities.action_approvals:
                 # #213: an exact action approval is never settled on this surface (approve at the Mac).
                 items = [item for item in items if item['kind'] != KIND_STEP]
-        elif channel == prep.CHANNEL_WEB:
-            items.extend(self._notification_items(WEB, 0, '', now, target=target))
         if act is not None:
             ledger = service.preparations_service.ledger_service
             items.extend({**item, 'kind': KIND_BASELINE} for item in ledger.baseline_items(job, act, target))
@@ -321,7 +310,7 @@ class OwnerActs:
         """
         from .quickstart_service import MEMORY_CANDIDATES_TTL_SECONDS, MEMORY_PROMPT_KINDS, PAYMENT_APPROVAL_SECONDS
         service = self.service
-        kinds = ('budget_continue', 'browser_approval_needed', 'preparation_proposed', 'stop_choice', *MEMORY_PROMPT_KINDS)
+        kinds = ('budget_continue', 'browser_approval_needed', 'preparation_proposed', *MEMORY_PROMPT_KINDS)
         items = []
         for notification in service.store.telegram.sent_of_kinds(chat, kinds, limit=ITEM_LIMIT * 3, message_id=target,
                                                                 surface=surface.name):
@@ -340,8 +329,6 @@ class OwnerActs:
                     continue
                 items.append({**base, 'kind': KIND_BUDGET, 'shown_text': row['text'],
                               'shown_at': float(sent_at or notification['created']), 'expires_at': row['deadline']})
-            elif kind == 'stop_choice':
-                items.extend(filter(None, [service.stop_choices.item(notification, base)]))
             elif kind == 'browser_approval_needed':
                 current = service.open_step_notification(notification)
                 if not current:
@@ -458,15 +445,13 @@ class OwnerActs:
         items = self.open_items(job, before=before, target=target, act=None if reaction else act)
         if target is None and not reaction:
             items = self._within_cost_bound(job, items)
-        if reaction:
-            items = [item for item in items if item['kind'] != KIND_STOP]    # a reaction cannot say which
         if not items:
             return None
         now = time.time()
         shown = [{'id': item['id'], 'kind': item['kind'],
                   'shown_text': item['shown_text'] if item.get('entries') else _bounded(item['shown_text']),
                   'shown_at': _ago(now, item['shown_at']), 'expires_at': _until(now, item['expires_at']),
-                  'answers': TOGETHER_ANSWERS if item.get('entries') and item['kind'] == KIND_STEP else ANSWERS[item['kind']]} for item in items]
+                  'answers': TOGETHER_ANSWERS if item.get('entries') else ANSWERS[item['kind']]} for item in items]
         how = 'a reaction on' if reaction else 'a reply to'
         described = f'{how} the message that showed {", ".join(item["id"] for item in items)}' if target is not None else ''
         quoted = next((item['quoted'] for item in items if item.get('quoted')), None)
@@ -572,8 +557,6 @@ class OwnerActs:
             current = service.open_step_notification(service.store.notification(ref['notification_id']))
             result['text'] = (service.answer_step_approval(current[0], approve, answer.get('parts') or ()) if current
                               else msg('notice.step_approval_stale'))
-        elif kind == KIND_STOP:
-            result['text'] = service.stop_choices.settle(ref['notification_id'], (answer.get('parts') or ()) if approve else None)
         elif kind == KIND_MEMORY_PROPOSAL:
             with service.lock:
                 notification = service.store.notification(ref['notification_id'])
@@ -678,7 +661,7 @@ class OwnerActs:
         ``ref`` is the item's own reference (``{'notification_id': ...}``, or ``{'work_id': ...}`` for a
         settings notice).  The item must still be open and shown on ``message_id`` in this conversation and
         pairing; its settle path enforces the rest (digests, compare-and-set).  Returns the settled kind,
-        or None when nothing open matched.  ``approve`` may be a listed Work's number, ``all`` or ``none`` (#2233).
+        or None when nothing open matched.
         """
         job = self._act_job(surface, chat, generation)
         item = next((item for item in self.open_items(job, target=message_id)
@@ -686,8 +669,7 @@ class OwnerActs:
                      and all(item['ref'].get(key) == value for key, value in ref.items())), None)
         if item is None:
             return None
-        self._settle_and_tell(surface, chat, generation, job, {'item': item, 'approve': approve not in (False, 'none'), 'rest': '',
-                                                               'parts': [int(approve)] if str(approve).isdigit() else []}, by='button')
+        self._settle_and_tell(surface, chat, generation, job, {'item': item, 'approve': approve, 'rest': ''}, by='button')
         return item['kind']
 
     def _settle_and_tell(self, surface, chat, generation, job, answer, *, by='answer'):

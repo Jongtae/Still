@@ -73,6 +73,7 @@ class TelegramSurface(ConversationSurface):
     name = 'telegram'
     channel_prefix = 'telegram:'
     capabilities = SurfaceCapabilities(reactions=True, typing=True, buttons=True, action_approvals=True)
+    asks_which_to_stop = True   # #2233
 
     #: The Bot API client method behind each presence action.
     PRESENCE_METHODS = {PRESENCE_REACT: 'set_message_reaction', PRESENCE_TYPING: 'send_chat_action'}
@@ -650,7 +651,7 @@ class TelegramSurface(ConversationSurface):
                 notification=service.store.notification(nid)
                 if (notification and notification['kind']=='stop_choice' and notification['state']=='sent' and notification['generation']==generation
                         and notification['chat_id']==sender and notification['message_id']==message.get('message_id')):
-                    said=service.stop_choices.settle(nid,None if answer=='none' else () if answer=='all' else (int(answer),))
+                    said=service.stop_choices.settle(nid,answer)
                     try:service.telegram.edit_message_text(sender,notification['message_id'],said,{'inline_keyboard':[]})
                     except ProviderError:pass
                     changed=True

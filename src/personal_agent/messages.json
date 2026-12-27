@@ -15512,10 +15512,10 @@
   "zh": "停止前已完成的更改仍然保留。"
  },
  "stop_choice.ask": {
-  "ko": "지금 하고 있는 일이에요.\n{works}\n어느 일을 멈출까요? 번호나 이름으로 답해 주세요. \"모두\"라고 하면 다 멈추고, \"계속해\"라고 하면 그대로 해요. 목록에 없는 일은 따로 말해 주세요.",
-  "en": "These are the tasks I'm working on.\n{works}\nWhich one should I stop? Answer with its number or name. Say \"all\" to stop everything, or \"keep going\" to leave them. If you mean something that isn't listed, please tell me what it is.",
-  "ja": "いま進めている作業です。\n{works}\nどれを止めましょうか。番号か名前で答えてください。「全部」ならすべて止め、「続けて」ならそのまま進めます。一覧にない作業は、別に教えてください。",
-  "zh": "这些是我正在做的事。\n{works}\n要停止哪一件？请回答编号或名称。说“全部”就都停止，说“继续”就照常进行。如果指的是列表以外的事，请另外告诉我。"
+  "ko": "지금 하고 있는 일이에요.\n{works}\n어느 일을 멈출까요? 아래 버튼으로 골라 주세요. 고르기 전에는 아무것도 멈추지 않아요. 목록에 없는 일은 따로 말해 주세요.",
+  "en": "These are the tasks I'm working on.\n{works}\nWhich one should I stop? Please choose with the buttons below. Nothing stops until you do. If you mean something that isn't listed, please tell me what it is.",
+  "ja": "いま進めている作業です。\n{works}\nどれを止めましょうか。下のボタンで選んでください。選ぶまでは何も止めません。一覧にない作業は、別に教えてください。",
+  "zh": "这些是我正在做的事。\n{works}\n要停止哪一件？请用下面的按钮选择。选择之前不会停止任何一件。如果指的是列表以外的事，请另外告诉我。"
  },
  "stop_choice.button_all": {
   "ko": "모두 멈추기",
@@ -15552,12 +15552,6 @@
   "en": "This question is no longer open. If you want to stop something, please tell me again.",
   "ja": "この質問はもう有効ではありません。止めたい作業があれば、もう一度教えてください。",
   "zh": "这个问题已失效。如果要停止某件事，请再告诉我一次。"
- },
- "stop_choice.rest": {
-  "ko": "함께 부탁하신 다른 일은 다시 말해 주세요.",
-  "en": "Please tell me again about the other thing you asked for.",
-  "ja": "一緒にご依頼いただいた別の件は、もう一度教えてください。",
-  "zh": "一起提到的另一件事，请再告诉我一次。"
  },
  "stop_choice.forgotten": {
   "ko": "(지운 요청)",

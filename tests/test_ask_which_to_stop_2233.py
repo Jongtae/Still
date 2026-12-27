@@ -1,31 +1,27 @@
-"""#2233: a stop that could mean more than one Work is asked about; the answer ends exactly the Work shown.
+"""#2233: a stop that could mean more than one Work is asked about with buttons; the press ends exactly the Work shown.
 
 Evidence class: model-free.  Telegram and Slack ingestion, buttons, delivery, the executor and the store are real; the CLI
-and the judgments are scripted (``evals/records/2233-which-to-stop`` measures how a real model reads a typed answer).
+and the judgments are scripted.  Why a typed answer settles nothing: ``evals/records/2233-which-to-stop``.
 """
+import hashlib
+import json
 import threading
 import time
+from pathlib import Path
 from unittest import mock
 
-from personal_agent import preparations as prep
-from personal_agent.conversation_handoff import FOLLOWUP_CORRECTION, FOLLOWUP_REFERENCE
+from personal_agent import owner_acts, preparations as prep
+from personal_agent.agent_runtime import steer_before_effect
+from personal_agent.conversation_handoff import FOLLOWUP_CORRECTION, FOLLOWUP_REFERENCE, ConversationJudgments
+from personal_agent.decision import OUTCOME_UNAVAILABLE, StructuredDecision
 from personal_agent.messages import msg
-from owner_act_script import with_owner_acts
 import test_same_chat_stop_2219 as chat_2219
 from test_same_chat_stop_2219 import CHAT, GENERATION, OTHER, STOP, STOPPING, TASK, change
-from test_stop_ends_running_work_2214 import DM, OWNER, WORK_STOP_KEY, FakeSocket
+from test_stop_ends_running_work_2214 import CHANGE as change_args, DM, OWNER, WORK_STOP_KEY, FakeSocket
 
+CASES_2120 = Path(__file__).resolve().parents[1] / 'evals/judgments/cases-v7-2120-act-exchange.json'
+MAIN_2120 = '9952993a3920ca97570b85bf2d3a0c136ad7fc1e5b1d5dd1c50d8b2c20b9b376'
 QUESTION = msg('stop_choice.ask', works=f'1. {TASK}\n2. {OTHER}')
-#: What this fixture reads as an answer (a scripted model, not a Still rule).
-ANSWERS = {'the first one': ('approve', [1]), 'the cafe one': ('approve', [2]), 'both': ('approve', []), 'neither, go on': ('decline', [])}
-
-
-def picks(act, items):
-    item = next((item for item in items if item['kind'] == 'which-to-stop'), None)
-    found = ANSWERS.get(act) if item else None
-    return (item['id'], found[0], '', found[1]) if found else ('none', 'unrelated', '')
-
-
 class Asked(chat_2219.SameChat):
     """TASK runs its scripted CLI in Telegram; OTHER is a second running Work of the owner."""
 
@@ -33,7 +29,6 @@ class Asked(chat_2219.SameChat):
         super().answering(*goals, **{'steer': 'wait', **answers})
         choose = self.engine_used._choose
         self.engine_used._choose = lambda context, *rest: None if context.facts.get('owner_message') == 'thanks' else choose(context, *rest)
-        with_owner_acts(self.engine_used, picks)
 
     def judged(self, *goals):
         self.engine_used = super().judged(*goals)
@@ -224,35 +219,8 @@ class ThePress(Asked):
                 db.execute("UPDATE telegram_notifications SET created=created-601 WHERE kind='stop_choice'")
         self.assertEqual(self.pressed('1', before=late)['stops'], [])
 
-    def test_a_reaction_on_the_question_picks_nothing(self):
-        def react(button):
-            surface = self.service.telegram_surface
-            self.service.owner_acts.answer_reaction(surface, CHAT, GENERATION, button[0], '👍')
-        self.assertEqual(self.pressed('none', before=react)['stops'], [])
-
-
-class TheTypedAnswer(Asked):
-    def test_it_is_settled_at_once_while_the_works_run(self):
-        for slack in (False, True):
-            for answer, meant in (('the first one', [TASK]), ('the cafe one', [OTHER]), ('both', [TASK, OTHER]), ('neither, go on', [])):
-                with self.subTest(slack=slack, answer=answer):
-                    self.setUp()
-                    out = {}
-
-                    def step(tools):
-                        self.other_running()
-                        for text in (STOP, answer):
-                            self.typed(text, slack=slack)
-                            if slack:
-                                self.beside()
-                            self.question(slack)
-                        out.update(stops=self.stops(), said=self.said(slack), status=self.job(answer)['status'])
-                    self.during(step)
-                    task = self.in_telegram(TASK)
-                    self.assertEqual(out, {'stops': meant, 'said': stopped(*meant) if meant else msg('stop_choice.none'), 'status': 'succeeded'})
-                    self.assertEqual(task['status'], 'cancelled' if TASK in meant else 'succeeded')
-
-    def test_anything_else_typed_meanwhile_goes_its_own_way(self):
+class ATypedAnswer(Asked):
+    def test_it_is_an_ordinary_message(self):
         out = {}
 
         def step(tools):
@@ -260,34 +228,74 @@ class TheTypedAnswer(Asked):
             self.typed()
             self.question()
             self.typed('thanks')
-            out.update(stops=self.stops(), thanks=self.job('thanks')['status'])
+            out.update(stops=self.stops(), status=self.job('thanks')['status'], open=self.open_questions())
         self.during(step)
         self.in_telegram(TASK)
-        self.assertEqual(out, {'stops': [], 'thanks': 'queued'})
+        self.assertEqual(out, {'stops': [], 'status': 'queued', 'open': 1})
 
-    def test_the_local_web_chat_is_asked_in_the_reply_and_answered_by_typing(self):
-        def web(text):
-            work = self.store.enqueue(text, 'web-' + text, owner_typed=True)
-            self.service.consider_steer(work, text)
-            return self.store.job(work)
+    def open_questions(self):
+        with self.store.db() as db:
+            return db.execute("SELECT count(*) FROM telegram_notifications WHERE kind='stop_choice' AND state IN ('queued','sending','sent')").fetchone()[0]
+
+    def test_read_as_a_stop_it_shows_the_question_again_and_only_the_owner_can_cause_that(self):
         out = {}
 
         def step(tools):
             self.other_running()
-            stop = web(STOP)
-            if stop['status'] == 'queued':
-                self.beside()
-            out.update(asked=self.store.job(stop['id'])['response'])
-            answer = web('the cafe one')
-            if answer['status'] == 'queued':
-                self.beside()
-            out.update(stops=self.stops(), said=self.store.job(answer['id'])['response'])
+            self.typed()
+            first = self.question()[1]
+            self.typed('stop the first one')
+            again = self.question()[1]
+            sent = len(self.told())
+            for _ in range(5):      # nothing Still sends or runs asks again
+                self.deliver()
+            self.press(first['1'])
+            out.update(open=self.open_questions(), more=len(self.told()) - sent, stops=self.stops(), replaced=first['1'] != again['1'])
         self.during(step)
         self.in_telegram(TASK)
-        self.assertEqual(out, {'asked': QUESTION, 'stops': [OTHER], 'said': stopped(OTHER)})
+        self.assertEqual(out, {'open': 1, 'more': 0, 'stops': [], 'replaced': True})
+
+    def test_the_owner_act_judgment_reads_what_it_read_before(self):
+        """The rendered input of the 23 cases of #2120, by digest from ``main``; and an open question is no open item."""
+        seen = []
+
+        class Engine:
+            def structured(self, context, question, schema, valid=None):
+                seen.append([context.facts, question, schema])
+                return StructuredDecision(OUTCOME_UNAVAILABLE)
+        judge = ConversationJudgments(Engine(), self.service.decision_judge.policy)
+        for case in json.loads(CASES_2120.read_text(encoding='utf-8'))['cases']:
+            items = [{**item, 'answers': owner_acts.ANSWERS[item['kind']]} for item in case['input']['items']]
+            judge.owner_act_answer(case['input']['act'], items, exchange=case['input'].get('exchange', ''))
+        digest = hashlib.sha256(json.dumps(seen, ensure_ascii=False, sort_keys=True).encode()).hexdigest()
+        self.assertEqual((len(seen), digest), (23, MAIN_2120))
+        out = {}
+
+        def step(tools):
+            self.other_running()
+            self.typed()
+            self.question()
+            out.update(items=self.service.owner_acts.open_items(self.job(TASK)))
+        self.during(step)
+        self.in_telegram(TASK)
+        self.assertEqual(out['items'], [])
 
 
 class WhatDoesNotChange(Asked):
+    def test_a_chat_without_these_buttons_keeps_what_it_did(self):
+        """The local web chat; passes on main too, where its own turn stops the Work the judgment names."""
+        out = {}
+
+        def step(tools):
+            self.other_running()
+            stop = self.store.enqueue(STOP, 'web-stop', owner_typed=True)
+            self.service.consider_steer(stop, STOP)
+            self.beside()
+            out.update(stops=self.stops(), said=self.store.job(stop)['response'])
+        self.during(step)
+        self.in_telegram(TASK)
+        self.assertEqual(out, {'stops': [TASK], 'said': STOPPING})
+
     def test_a_correction_or_an_addition_beside_several_reaches_its_work(self):
         for relation in (FOLLOWUP_CORRECTION, FOLLOWUP_REFERENCE, 'none-of-these', None):
             with self.subTest(relation=relation):
@@ -304,3 +312,28 @@ class WhatDoesNotChange(Asked):
         self.finish()
         self.assertEqual(self.told(), [STOPPING])
 
+
+class WhileTheQuestionIsOpen(Asked):
+    """What a listed Work's next call does after a stop typed in its own chat."""
+    CALLS = {'approval request': ('api_request', dict(change_args)), 'change on its own': ('save_memory', {'memory_key': 'k', 'content': 'v'}),
+             'read': ('list_notes', {})}
+
+    def held(self, steer, call):
+        self.setUp()
+        self.answering(steer=steer)
+        out = []
+
+        def step(tools):
+            self.other_running()
+            self.typed()
+            out.append(steer_before_effect(self.store, tools.capabilities.job_id, *self.CALLS[call]) is not None)
+        self.during(step)
+        self.in_telegram(TASK)
+        return out[0]
+
+    def test_a_listed_works_next_call(self):
+        """Nothing waits for the press.  On main a stop the steer judgment gave to this Work held its next change once."""
+        for steer in ('wait', 'steer'):
+            for call in self.CALLS:
+                with self.subTest(steer=steer, call=call):
+                    self.assertFalse(self.held(steer, call))

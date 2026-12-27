@@ -1,8 +1,8 @@
-"""#2233: a stop that could mean more than one Work is asked about, never guessed.
+"""#2233: a stop that could mean more than one Work is asked about with buttons, never guessed.
 
-The question is one ``telegram_notifications`` row (kind ``stop_choice``) on the owner's stop message, so its buttons, its
-delivery and its typed answer are the existing ones (``owner_acts``, an open item with numbered entries).  ``fingerprint``
-holds the listed Works in the order shown.  One question is open at a time; it says nothing and stops nothing by itself.
+The question is one ``telegram_notifications`` row (kind ``stop_choice``) on the owner's stop message; ``fingerprint`` holds
+the listed Works in the order shown.  Only a press settles it: a typed answer was measured and read wrongly too often
+(``evals/records/2233-which-to-stop``), so it stays an ordinary message.  A chat without these buttons is not asked.
 """
 import json
 import time
@@ -11,7 +11,6 @@ from . import preparations as prep
 from . import work_status as ws
 from .entrusted_lines import excerpt
 from .messages import msg
-from .owner_acts import KIND_STOP, WEB
 from .quickstart_service import BROWSER_REQUESTS_KEY, LANE_COMMAND
 
 KIND = 'stop_choice'
@@ -36,58 +35,40 @@ class StopChoices:
                 and (row['channel'] == prep.CHANNEL_WEB or service.surface_of(row) is not None)
                 and (row['status'] == 'running' or service.step_approval_pending(row['id']))]
 
-    def unclear(self, message, works):
-        """Whether more than one Work could be meant; a run Still started in the same chat counts, though it is not offered."""
-        with self.service.store.db() as db:
-            here = db.execute("SELECT id FROM jobs WHERE status='running' AND channel=? AND chat_id IS ? AND id!=?",
-                              (message['channel'], message['chat_id'], message['id'])).fetchall()
-        return len({work['id'] for work in works} | {row['id'] for row in here}) > 1
-
     def name(self, work_id):
         """A Work in the owner's own words, short and redacted."""
         store = self.service.store
         return (msg('stop_choice.forgotten') if store.work_request_forgotten(work_id)
                 else excerpt(self.service._redact_known_secrets(store.job(work_id)['message']), 60))
 
+    def asks(self, message):
+        """Whether the chat ``message`` was typed in can show the buttons."""
+        return getattr(self.service.surface_of(message), 'asks_which_to_stop', False)
+
     def consider(self, work_id, message):
-        """The follow-up judgment read ``message`` as a stop of ``work_id``: ask when another could be meant; whether it was asked."""
-        works = self.candidates(message)
-        return work_id in {work['id'] for work in works} and self.unclear(message, works) and self.ask(message, works)
+        """``message`` was read as a stop of ``work_id``: ask when another could be meant; whether it was asked.
 
-    def read(self, message_id, text):
-        """The judged answer of a typed message to the question open in its conversation, or None; no question, no judgment."""
-        acts, message = self.service.owner_acts, self.service.store.job(message_id)
-        if not any(item['kind'] == KIND_STOP for item in acts.open_items(message)):
-            return None
-        surface = self.service.surface_of(message)
-        answer = acts.read(message, text, target=surface.reply_to(message_id) if surface else None,
-                           before=message.get('source_at') or message.get('created'))
-        return answer if answer and answer['item']['kind'] == KIND_STOP else None
-
-    def answer(self, message_id, answer):
-        """Settle a typed answer at once, beside the Works that run, instead of in the message's own turn."""
-        message = self.service.store.job(message_id)
-        said = self.service.owner_acts.settle(answer, message)['text'] + ('\n' + msg('stop_choice.rest') if answer['rest'] else '')
+        A run Still started in the same chat counts, though it is not offered: stopping it is not this stop's to do.
+        """
+        works = [work['id'] for work in self.candidates(message)] if self.asks(message) else ()
+        if work_id not in works:
+            return False
         with self.service.store.db() as db:
-            db.execute('BEGIN IMMEDIATE')
-            return self.service.continuity.answer_message(message, said, db)
+            here = db.execute("SELECT id FROM jobs WHERE status='running' AND channel=? AND chat_id IS ? AND id!=?",
+                              (message['channel'], message['chat_id'], message['id'])).fetchall()
+        return len({*works, *(row['id'] for row in here)}) > 1 and self.ask(message, works)
 
-    def ask(self, message, works):
-        """Answer ``message`` with the question, in one transaction; False when the message was handled meanwhile."""
-        service, listed, now = self.service, [work['id'] for work in works], time.time()
-        surface = service.surface_of(message)
-        text, by = self.text(listed), surface or WEB
+    def ask(self, message, listed):
+        """Answer ``message`` with the question, in one transaction; an open one is replaced.  False when it was handled meanwhile."""
+        service, surface = self.service, self.service.surface_of(message)
         with service.lock, service.store.db() as db:
             db.execute('BEGIN IMMEDIATE')
-            if not service.continuity.answer_message(message, text, db):
+            if not service.continuity.answer_message(message, self.text(listed), db):
                 return False
             db.execute(f"UPDATE telegram_notifications SET state='replaced' WHERE kind='{KIND}' AND state IN ('queued','sending','sent')")
-            row = service.store.telegram.queue_notification(message['id'], message['chat_id'] or 0, surface.owner_generation() if surface else '',
-                                                            KIND, json.dumps(listed), by.name, db=db)
-            if surface:     # the notice carries the question
-                db.execute("UPDATE jobs SET delivery='none' WHERE id=?", (message['id'],))
-            else:
-                db.execute("UPDATE telegram_notifications SET state='sent',sent_at=? WHERE id=?", (now, row['id']))
+            service.store.telegram.queue_notification(message['id'], message['chat_id'], surface.owner_generation(), KIND,
+                                                      json.dumps(listed), surface.name, db=db)
+            db.execute("UPDATE jobs SET delivery='none' WHERE id=?", (message['id'],))      # the notice carries the question
         service._clear_queued_presence(message)
         return True
 
@@ -100,30 +81,21 @@ class StopChoices:
         return msg('stop_choice.ask', works='\n'.join(f'{number}. {self.name(work)}' for number, work in enumerate(listed, 1)))
 
     def open(self, notification):
-        """The Works ``notification`` lists while it can still be answered and one of them has not ended, else None."""
-        listed = json.loads(notification['fingerprint'])
-        alive = [work for work in listed if (self.service.store.job(work) or {}).get('status') == 'running'
-                 or self.service.step_approval_pending(work)]
-        return listed if alive and time.time() < notification['created'] + OPEN_SECONDS else None
+        """The Works ``notification`` lists while it can still be answered, else None."""
+        return json.loads(notification['fingerprint']) if time.time() < notification['created'] + OPEN_SECONDS else None
 
-    def item(self, notification, base):
-        """The question as an open item for the owner-act judgment, or None."""
-        listed = self.open(notification)
-        return listed and {**base, 'kind': KIND_STOP, 'shown_text': self.text(listed), 'entries': len(listed),
-                           'shown_at': notification['sent_at'], 'expires_at': notification['created'] + OPEN_SECONDS}
-
-    def settle(self, notification_id, picked):
-        """End exactly the Works numbered in ``picked`` (all when empty, none when None), once; what the owner is told."""
+    def settle(self, notification_id, answer):
+        """A press: end exactly the Work numbered ``answer``, ``all`` listed or ``none``, once; what the owner is told."""
         service = self.service
         with service.lock:
             notification = service.store.notification(notification_id)
             if notification['state'] != 'sent' or time.time() >= notification['created'] + OPEN_SECONDS:
                 return msg('stop_choice.stale')
             service.store.update_notification(notification_id, 'stop_choice_answered')
-            if picked is None:
+            if answer == 'none':
                 return msg('stop_choice.none')
             listed, stopped, ended = json.loads(notification['fingerprint']), [], []
             for number, work in enumerate(listed, 1):
-                if not picked or number in picked:
+                if answer in ('all', str(number)):
                     (stopped if service.continuity._stop_owner_work(work) else ended).append('· ' + self.name(work))
         return '\n'.join([msg('stop_choice.stopped'), *stopped] * bool(stopped) + [msg('stop_choice.ended'), *ended] * bool(ended))
