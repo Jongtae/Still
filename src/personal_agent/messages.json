@@ -15512,7 +15512,7 @@
   "zh": "停止前已完成的更改仍然保留。"
  },
  "stop_choice.which": {
-  "ko": "멈춘 일은 \"{ended}\"이에요. 다른 일을 말씀하신 거였다면 이 일을 다시 해 달라고 말해 주세요.",
+  "ko": "멈춘 일은 \"{ended}\"이에요. 다른 일을 멈추려던 거였다면 이 일을 다시 해 달라고 말해 주세요.",
   "en": "What I stopped is \"{ended}\". If you meant something else, just ask me to do it again.",
   "ja": "止めたのは「{ended}」です。別の作業のことでしたら、もう一度するようにお伝えください。",
   "zh": "我停止的是“{ended}”。如果您指的是别的事，请让我重新做这件事。"

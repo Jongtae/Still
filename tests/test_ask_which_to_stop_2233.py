@@ -620,6 +620,16 @@ class WhatDoesNotChange(Asked):
         self.in_telegram(TASK)
         self.assertEqual(out, {'stops': [TASK], 'said': STOPPING})
 
+    def test_beside_several_in_a_chat_without_these_buttons_nothing_is_asked(self):
+        """The local web chat; passes on main too."""
+        for text in (TASK, OTHER):
+            work = self.store.enqueue(text, 'web-' + text, owner_typed=True)
+            with self.store.db() as db:
+                db.execute("UPDATE jobs SET status='running' WHERE id=?", (work,))
+        stop = self.store.enqueue(STOP, 'web-stop', owner_typed=True)
+        self.service.consider_steer(stop, STOP)
+        self.assertEqual((self.store.job(stop)['status'], self.count('conversation-followup'), self.stops()), ('queued', 0, []))
+
     def test_a_correction_or_an_addition_beside_several_reaches_its_work(self):
         for relation in (FOLLOWUP_CORRECTION, FOLLOWUP_REFERENCE, 'none-of-these', None):
             with self.subTest(relation=relation):
