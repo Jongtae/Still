@@ -21,7 +21,7 @@
     },
     {
       "id": "role-goal_reached",
-      "match": {"propositions": ["goal_reached", "GOAL_REACHED_PROPOSITION"], "prompt_fragments": ["goal_reached", "goal_reached", "ask_or_assume"], "paths": ["src/personal_agent/prompts/goal_reached.md", "src/personal_agent/prompts/ask_or_assume.md"]},
+      "match": {"propositions": ["goal_reached", "GOAL_REACHED_PROPOSITION", "GOAL_REACHED_RUBRIC"], "prompt_fragments": ["goal_reached", "goal_reached_rubric", "ask_or_assume"], "paths": ["src/personal_agent/prompts/goal_reached.md", "src/personal_agent/prompts/goal_reached_rubric.md", "src/personal_agent/prompts/ask_or_assume.md"]},
       "select": [{"set": "judgments", "roles": ["goal_reached"]}],
       "reason": "This instruction or proposition is exercised by the goal_reached judgment cases."
     },

@@ -105,6 +105,9 @@ NO_CANDIDATE = 'none-of-these'
 #: (#710: the Jev API has no free-form structured answer type).
 STRUCTURED_UNSUPPORTED = 'structured-unsupported'
 
+#: #2249: the measured outcome model cannot be asked here; the caller asks the route model with its own text.
+MEASURED_MODEL_UNAVAILABLE = 'measured-model-unavailable'
+
 
 class DecisionContext:
     """The minimal, attributable facts one bounded question is asked over.
@@ -117,7 +120,7 @@ class DecisionContext:
     """
 
     __slots__ = ('purpose', 'facts', 'work_id', 'cancelled', 'max_chars', 'admission', 'reserve', 'context_messages',
-                 'strongest', 'timeout', 'refused', 'peer_store_root', 'qualified_strongest', 'host')
+                 'strongest', 'timeout', 'refused', 'peer_store_root', 'qualified_strongest', 'host', 'measured')
 
     def __init__(self, purpose, facts=None, *, work_id=None, cancelled=None, max_chars=MAX_CONTEXT_CHARS,
                  reserve=False, context_messages=None, strongest=False, timeout=None, qualified_strongest=False,
@@ -131,6 +134,9 @@ class DecisionContext:
         # #1071: a judgment that asks for the most capable model that passed this route's qualification
         # (owner decision 2026-11-21: the outcome judgment); an engine without one uses its route model.
         self.qualified_strongest = bool(qualified_strongest)
+        # #2249: only the model the short outcome rubric was measured on may answer this call
+        # (``DecisionEngine.measured_outcome_model``); the route model never does, since it reads that rubric too leniently.
+        self.measured = False
         self.timeout = timeout
         self.purpose = str(purpose)
         self.facts = {str(k): str(v) for k, v in (facts or {}).items()}
@@ -345,6 +351,11 @@ class RoutedDecisionEngine(DecisionEngine):
     def work_budget(self):
         """The host's current execution scope, not the audited source Work."""
         return self._budget() if self._budget is not None else None
+
+    def measured_outcome_model(self):
+        """The current route's measured outcome model (#2249), or None."""
+        found = getattr(self.resolve(), 'measured_outcome_model', None)
+        return found() if callable(found) else None
 
     def _engine(self, context):
         budget = self.work_budget

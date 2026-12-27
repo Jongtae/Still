@@ -245,6 +245,8 @@ class OrchestrationSteps:
         """
         service=self.service
         from .agent_runtime import failed_steps_text, read_state_text, recorded_effects, trail_steps
+        # #2249: loaded skill text is the worker's method, never evidence of what it did; it took the room of results.
+        pages=[page for page in pages if not str(page[0]).startswith('skill_')]
         observed=[]
         # #729: the factual summary the next plan call reads (names and codes only).
         called,failed_codes,incomplete,sourceless=[],[],[],0

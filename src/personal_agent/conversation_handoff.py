@@ -443,7 +443,8 @@ class TelegramChannel:
 #     claim).
 import time
 
-from .decision import MAX_CONTEXT_CHARS, DecisionContext, DecisionPolicy, StructuredSchema, UnavailableDecisionEngine
+from .decision import (MAX_CONTEXT_CHARS, MEASURED_MODEL_UNAVAILABLE, OUTCOME_UNAVAILABLE, DecisionContext, DecisionPolicy,
+                       StructuredSchema, UnavailableDecisionEngine)
 
 INTENT_GREETING = 'greeting'
 INTENT_KNOWLEDGE = 'personal-knowledge'
@@ -683,6 +684,8 @@ WATCH_CLOSED_PROPOSITION = prompt('watch_closed')
 #: did the reply serve the owner's message, given the conversation?  Step
 #: bookkeeping is evidence for it, never a verdict of its own.
 GOAL_REACHED_PROPOSITION = prompt('goal_reached') + '\n\n' + prompt('ask_or_assume')
+#: #2249: the short rubric, asked only of a model it was measured on (``decision_routes.MEASURED_OUTCOME_MODELS``).
+GOAL_REACHED_RUBRIC = prompt('goal_reached_rubric') + '\n\n' + prompt('ask_or_assume')
 #: #1451: the outcome judgment's gap sentence, as kept.
 GOAL_GAP_CHARS = 300
 #: #674: what became of the one re-judgment asked after the outcome judgment denied a recorded-done call.
@@ -1188,7 +1191,7 @@ class ConversationJudgments:
     def _evaluate_goal(self, facts, work_id, conversation_messages, recorded_effects, may_rejudge, missing_grants=()):
         from .agent_runtime import grant_gap, record_contradiction_text, record_contradictions
 
-        def ask(facts):
+        def answered(facts, measured):
             # #1071 (owner decision 2026-11-21): the outcome judgment asks for the route's most capable
             # qualified model; the other judgments keep the route model.
             context = self._context('goal-reached', facts, work_id=work_id, reserve=True,
@@ -1201,7 +1204,18 @@ class ConversationJudgments:
                                     + tuple(name for name in ('recorded_changes', 'schedule') if name in facts))
             # #1451: the same one judgment, which also says what is missing when the answer is no.
             method = getattr(self.engine, 'judge_explained', None)
-            decision = (method or self.engine.judge)(context, GOAL_REACHED_PROPOSITION)
+            context.measured = measured
+            return (method or self.engine.judge)(context, GOAL_REACHED_RUBRIC if measured else GOAL_REACHED_PROPOSITION), context
+
+        def ask(facts):
+            # #2249: the short rubric on the model it was measured on; a route without that model, or an account
+            # it is refused for, keeps the route's model with the text it had.
+            find = getattr(self.engine, 'measured_outcome_model', None)
+            measured = bool(find()) if callable(find) else False
+            decision, context = answered(facts, measured)
+            if measured and decision.outcome == OUTCOME_UNAVAILABLE \
+                    and decision.confidence.failure in ('request-rejected', MEASURED_MODEL_UNAVAILABLE):
+                decision, context = answered(facts, False)
             verdict = self.policy.binary(decision)
             gap = ' '.join(str(getattr(decision, 'gap', '') or '').split())[:GOAL_GAP_CHARS] if verdict == 'no' else ''
             # #631: either decided verdict may close an unfinished run.
