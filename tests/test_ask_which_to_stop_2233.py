@@ -683,10 +683,10 @@ class WhileTheQuestionIsOpen(Asked):
 
 class TheWaitingReaction(Asked):
     def test_it_leaves_the_stop_message_when_the_answer_has_buttons(self):
-        """Also when the notice is never sent; asked beside the Works, and in the message's own turn."""
+        """Also when the notice is never sent; on each path: asked, ended beside the Work, and ended in the message's own turn."""
         for slack, sent in ((False, True), (False, False), (True, True), (True, False)):
-            for own_turn in (False, True):
-                with self.subTest(slack=slack, sent=sent, own_turn=own_turn):
+            for path, task_here, other_here in (('asked', True, True), ('ended here', True, False), ('own turn', False, False)):
+                with self.subTest(slack=slack, sent=sent, path=path):
                     self.setUp()
                     seen = []
                     present = self.service._presence_call
@@ -702,8 +702,7 @@ class TheWaitingReaction(Asked):
                     self.answering(True, True, before=waiting)
 
                     def step(tools):
-                        # Its own turn comes at once when the Works run in the other messenger.
-                        self.other_running(slack != own_turn)
+                        self.other_running(slack == other_here)
                         with mock.patch.object(self.service, '_presence_call', call):
                             self.typed(slack=slack)
                             if self.job(STOP)['status'] == 'queued':
@@ -711,7 +710,8 @@ class TheWaitingReaction(Asked):
                             if sent:
                                 self.question(slack)
                     self.during(step)
-                    self.run_task(slack != own_turn)
+                    self.run_task(slack == task_here)
+                    self.assertEqual(self.job(TASK)['status'] == 'cancelled', path != 'asked')
                     name = 'slack' if slack else 'telegram'
                     mine = [emoji for surface, emoji in seen if surface == name]
                     self.assertEqual((mine[:1], mine[-1:]), ([RECEIVED_REACTION], [CLEAR_REACTION]), seen)
