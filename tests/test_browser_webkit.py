@@ -3284,6 +3284,8 @@ class WebKitIntegrationTests(unittest.TestCase):
                 self.assertNotIn(secret, flat(reset))
             login = sess.open({'url': self.origin + '/login', 'effect': 'navigate'})
             self.assertEqual(login['state'], 'login_required')
+            article = sess.open({'url': self.origin + '/article', 'effect': 'read'})
+            self.assertEqual(article['state'], 'page', 'a guest comment form is not a sign-in form (#2235)')
             sess.open({'url': self.origin + '/trusted', 'effect': 'navigate'})
             sess.click({'target': '누르기', 'effect': 'navigate', 'approval_note': 'What this step does on the page.'})
             typed = sess.type({'target': '메모', 'text': '안녕', 'effect': 'mutate', 'approval_note': 'What this step does on the page.'})

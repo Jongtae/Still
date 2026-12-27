@@ -153,6 +153,11 @@ PAGES = {
       <label>이메일 <input type="email" name="email"></label>
       <label>비밀번호 <input type="password" name="password"></label>
       <button type="submit">로그인</button></form></body></html>''',
+    # #2235: a public article whose guest comment form carries a password.
+    '/article': '''<html><head><title>공개 기사</title></head><body><h1>공개 기사</h1><p>누구나 읽는 본문</p>
+      <form action="/comment" method="post"><input type="text" name="name" aria-label="작성자">
+      <input type="password" name="password" aria-label="비밀번호"><textarea name="content" aria-label="댓글"></textarea>
+      <button type="button">등록</button></form></body></html>''',
 }
 INTERACTIVE = ('a', 'button', 'input', 'select', 'textarea', 'summary')
 
@@ -1460,6 +1465,20 @@ class LoginAndBudgetTests(unittest.TestCase):
         self.assertEqual(offers, [(ORIGIN + '/login', ORIGIN + '/login?continue=%2Faccount')])
         self.assertNotIn('continue', flat(result))
 
+    def test_an_article_with_a_guest_comment_form_is_a_page_and_offers_no_sign_in(self):
+        """#2235: the article is read as a page, so the Work never asks the owner to sign in."""
+        offers = []
+        class OfferingApprovals(Approvals):
+            def login_required(self, url, explicit=False, *, window_url=None):
+                offers.append(url)
+                return 'login offered'
+        sess, _ = session(approvals=OfferingApprovals())
+        result = sess.open({'url': ORIGIN + '/article', 'effect': 'read'})
+        self.assertEqual(result['state'], 'page')
+        self.assertIn('누구나 읽는 본문', result['text'])
+        self.assertIsNone(withheld_effect('browser_open', result))
+        self.assertEqual(offers, [])
+
     def test_a_page_with_a_password_field_is_login_required_and_withheld(self):
         sess, _ = session()
         result = sess.open({'url': ORIGIN + '/login', 'effect': 'navigate'})
@@ -2275,6 +2294,21 @@ class FormlessLoginDetection(unittest.TestCase):
     def test_the_form_rule_is_unchanged(self):
         self.assertTrue(bs.login_form_present([self.field('email', 1), self.field('password', 1), self.field('text')]))
         self.assertFalse(bs.login_form_present([self.field('email', 1), self.field('password', 2)]))
+
+    def test_a_form_that_takes_free_writing_is_not_a_sign_in_form(self):
+        """#2235: a guest comment form (name, password, comment) on a public article."""
+        writing = {'tag': 'textarea', 'type': '', 'form': 1}
+        comment = [self.field('text', 1), self.field('password', 1), writing]
+        for redirected in (False, True):
+            with self.subTest(redirected=redirected):
+                self.assertFalse(bs.login_form_present(comment, redirected))
+                self.assertTrue(bs.login_form_present([*comment, self.field('text', 2), self.field('password', 2)], redirected),
+                                'a sign-in form beside the comment form')
+                declared = {**self.field('password', 1), 'autocomplete': 'current-password'}
+                self.assertTrue(bs.login_form_present([self.field('text', 1), declared, writing], redirected),
+                                'the page declares the current password')
+        self.assertTrue(bs.login_form_present([self.field('text', 1), self.field('password', 1), {**writing, 'form': None}]),
+                        'a textarea outside the sign-in form')
 
 
 class ObservedStepTests(unittest.TestCase):

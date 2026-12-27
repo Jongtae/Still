@@ -537,15 +537,21 @@ def login_form_present(elements, redirected=False):
     True when a ``password`` input (not ``new-password``) sits in a form that
     also has a username-like text/email/tel field, or when the navigation was
     redirected to a page with such a password field.  A change-password form
-    or a lone password field on an account page is not a login wall.  No
-    site, path or wording is consulted.
+    or a lone password field on an account page is not a login wall.  #2235:
+    nor is a form that also takes free writing (a ``textarea``): there the
+    password belongs to the post (a guest comment on a public article),
+    unless the page itself declares it ``current-password``.  No site, path
+    or wording is consulted.
     """
+    writing = {other.get('form') for other in elements if other.get('tag') == 'textarea' and other.get('form') is not None}
     for element in elements:
         if element.get('type') != 'password' or _autocomplete(element) == 'new-password':
             continue
+        form = element.get('form')
+        if form in writing and _autocomplete(element) != 'current-password':
+            continue
         if redirected:
             return True
-        form = element.get('form')
         partners = [other for other in elements if other is not element and other.get('form') == form
                     and other.get('tag') == 'input' and str(other.get('type') or '').lower() in USERNAME_TYPES]
         if form is not None and partners:
