@@ -3630,6 +3630,29 @@ class CliHostActions(unittest.TestCase):
         self.assertEqual(AgentService.cli_host_actions(cli_metadata('claude-code', claude + '\n' + result)), ('Bash',))
         self.assertIsNone(AgentService.cli_host_actions(cli_metadata('claude-code', claude)), 'no result record')
 
+    def test_a_call_of_a_tool_the_session_does_not_have_ran_nothing(self):
+        # #2262: Claude Code answered a bare ``skill_load`` with an error; it was read as an action Still could not see.
+        from personal_agent.bounded_execution import cli_metadata
+
+        def host(name, *, is_error=True, tools=('WebSearch', 'Bash', 'mcp__agentos__skill_load'), answered=True):
+            lines = [{'type': 'system', 'subtype': 'init', 'tools': list(tools)}] if tools is not None else []
+            lines.append({'type': 'assistant', 'message': {'content': [{'type': 'tool_use', 'id': 'a', 'name': name}]}})
+            if answered:
+                lines.append({'type': 'user', 'message': {'content': [
+                    {'type': 'tool_result', 'tool_use_id': 'a', 'is_error': is_error}]}})
+            lines.append({'type': 'result', 'subtype': 'success'})
+            meta = cli_metadata('claude-code', '\n'.join(map(json.dumps, lines)))
+            self.assertEqual(len(meta['tool_calls']), 1, 'the record keeps the call')
+            return AgentService.cli_host_actions(meta)
+
+        self.assertEqual(host('skill_load'), ())
+        # Anything that may have run is still named.
+        self.assertEqual(host('Bash'), ('Bash',), 'a listed tool that failed may have acted')
+        self.assertEqual(host('skill_load', is_error=False), ('skill_load',))
+        self.assertEqual(host('skill_load', answered=False), ('skill_load',))
+        self.assertEqual(host('skill_load', tools=None), ('skill_load',), 'no init record')
+        self.assertEqual(host('mcp__other__x'), ('mcp__other__x',), 'a server may add tools later')
+
 
     def test_codex_items_beyond_the_four_known_kinds_are_calls(self):
         """#808: a sub-agent spawn and an apps connector call named like a bridge action are host actions."""

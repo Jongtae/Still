@@ -1857,6 +1857,10 @@ def reported_usage(meta):
     return fields
 
 
+#: #2262: a Claude Code call that named a tool its session does not have; the CLI refused it and ran nothing.
+CLI_TOOL_NOT_LISTED = 'not_listed'
+
+
 def cli_metadata(engine_id, raw, connector_digest=None, answer=None):
     """What the CLI itself reported about the run (#570). Absent fields stay
     absent: a missing model is "not reported", never guessed.  #308 S2: the
@@ -1894,7 +1898,11 @@ def cli_metadata(engine_id, raw, connector_digest=None, answer=None):
     meta['connector_reads'] = []
     # #1447: every call's name and outcome (no inputs or outputs); Claude's result is matched by tool_use_id.
     named, named_by_id = [], {}
+    # #2262: the tools this session has, as Claude Code's own init record lists them, and its calls by id.
+    listed, own_calls = None, {}
     for record in records:
+        if record.get('type') == 'system' and record.get('subtype') == 'init' and isinstance(record.get('tools'), list):
+            listed = (listed or set()) | {str(name)[:80] for name in record['tools']}
         meta['connector_reads'].extend(observe(record))
         if record.get('type') == 'user' and isinstance(record.get('message'), dict) and isinstance(record['message'].get('content'), list):
             for part in record['message']['content']:
@@ -1902,6 +1910,12 @@ def cli_metadata(engine_id, raw, connector_digest=None, answer=None):
                 if row is not None:
                     row['is_error'] = part.get('is_error') is True
                     row['call_status'] = 'failed' if row['is_error'] else 'succeeded'
+                    # #2262: a call of a tool the session does not have, answered with an error, ran nothing.
+                    # An MCP server may add its tools after the init record, so its names are not judged by it.
+                    call = own_calls.get(part['tool_use_id'])
+                    if call is not None and row['is_error'] and listed is not None \
+                            and call['name'] not in listed and not call['name'].startswith('mcp__'):
+                        call['status'] = CLI_TOOL_NOT_LISTED
         models = record.get('modelUsage')
         if isinstance(models, dict) and models:
             meta['reported_model'] = ', '.join(str(name) for name in list(models)[:3])
@@ -1920,7 +1934,7 @@ def cli_metadata(engine_id, raw, connector_digest=None, answer=None):
                     entry = {'type': 'tool_use', 'name': str(part.get('name') or '')[:80], 'status': 'requested'}
                     row = {'name': entry['name'], 'call_status': 'requested'}
                     named.append(row)
-                    if isinstance(part.get('id'), str):named_by_id[part['id']] = row
+                    if isinstance(part.get('id'), str):named_by_id[part['id']], own_calls[part['id']] = row, entry
                     (bridge_calls if bridge_call(entry) else meta['tool_calls']).append(entry)
         for denial in record.get('permission_denials') or []:
             if isinstance(denial, dict):
