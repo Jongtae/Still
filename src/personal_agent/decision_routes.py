@@ -187,6 +187,12 @@ def strongest_qualified(route):
     return qualified[-1] if qualified and qualified[-1] != (route or {}).get('requested_model') else None
 
 
+#: #2249: the models the short outcome rubric (``prompts/goal_reached_rubric.md``) was measured on and passed with, best
+#: first.  On the route's small model the same text lets too many shortfalls through, so a route with none of these keeps
+#: ``prompts/goal_reached.md``.  A model joins only with its own measurement on the registered rule of #2249.
+MEASURED_OUTCOME_MODELS = {'codex': ('gpt-6.2-sol',)}
+
+
 def known_models(route_id, listed=None):
     """The models the worker catalogue lists for one route (#710): documented
     aliases in capability order, cheapest-first Judgment candidates and the owner's last
@@ -549,7 +555,8 @@ class DecisionRoutes:
                                              codex_disabled_features=codex_disabled_features, effort=effort,
                                              expected_cloud=expected_cloud, app_server=app_server,
                                              app_server_route=app_server_route,
-                                             strongest=lambda: self.strongest_choice(engine_id))
+                                             strongest=lambda: self.strongest_choice(engine_id),
+                                             measured=lambda: self.measured_outcome_model(engine_id))
 
     def strongest_choice(self, engine_id):
         """``(model, effort)`` of the engine's strongest model now, or None (#420).
@@ -573,6 +580,14 @@ class DecisionRoutes:
             return None
         top = models[0]
         return top, (STRONGEST_EFFORT if STRONGEST_EFFORT in (self.bundled_efforts('codex').get(top) or ()) else None)
+
+    def measured_outcome_model(self, engine_id):
+        """The first measured outcome model (#2249) this CLI's own catalogue lists now, or None."""
+        wanted = MEASURED_OUTCOME_MODELS.get(engine_id) or ()
+        if not wanted or (self._capabilities().get(engine_id) or {}).get('model_override') is not True:
+            return None
+        listed = set(self.bundled_models(engine_id) or ())
+        return next((model for model in wanted if model in listed), None)
 
     def engine(self):
         """The engine for the next judgment, including a qualified follow fallback."""

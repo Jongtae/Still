@@ -55,7 +55,7 @@ import time
 from .bounded_execution import (EngineInterrupted, ExecutionError, bounded_run, classify_failure, cli_metadata, failure_details, model_turn_observed,
                                 _peer_codex_auth_lock, jsonl_lines, strict_launch_arguments, unsupported_model)
 from .codex_app_server import AppServerError
-from .decision import (DECISION_SYSTEM, NO_CANDIDATE, OUTCOME_CANCELLED,
+from .decision import (DECISION_SYSTEM, MEASURED_MODEL_UNAVAILABLE, NO_CANDIDATE, OUTCOME_CANCELLED,
                        OUTCOME_DECIDED, OUTCOME_MALFORMED, OUTCOME_REJECTED, OUTCOME_TIMEOUT,
                        OUTCOME_UNAVAILABLE, ROUTE_JEV, ROUTE_SUBSCRIPTION_CLI, BinaryDecision,
                        DecisionConfidence, DecisionEngine, SchemaDecisionEngine,
@@ -222,7 +222,7 @@ class SubscriptionCliDecisionEngine(SchemaDecisionEngine):
     def __init__(self, execution, engine_id, *, model=None, model_policy='engine_default',
                  timeout=CLI_DECISION_TIMEOUT_SECONDS, audit=None, now=time.time, guard=None,
                  codex_disabled_features=None, effort=None, expected_cloud=None, strongest=None,
-                 app_server=None, app_server_route=None):
+                 app_server=None, app_server_route=None, measured=None):
         super().__init__(audit=audit, now=now)
         if engine_id not in CLI_BINARIES:
             raise ValueError(msg('quickstart_service.select_subscription_engine'))
@@ -238,6 +238,8 @@ class SubscriptionCliDecisionEngine(SchemaDecisionEngine):
         #: ``() -> (model, effort) | None``: the engine's strongest model now, from its own catalogue,
         #: for a context that asks for it (``DecisionContext.strongest``).
         self.strongest = strongest
+        #: #2249: ``() -> model | None``: the model the short outcome rubric was measured on, when this CLI lists it.
+        self.measured = measured
         self.app_server, self.app_server_route = app_server, app_server_route
         # Codex fails closed without the disable plan from a capability check.
         self.codex_disabled_features = (tuple(codex_disabled_features) if codex_disabled_features is not None
@@ -291,6 +293,14 @@ class SubscriptionCliDecisionEngine(SchemaDecisionEngine):
         if effort:
             argv += ['--effort', effort]
         return argv
+
+    def measured_outcome_model(self):
+        """The model the short outcome rubric may be asked of on this route now (#2249), or None."""
+        try:
+            model = self.measured() if self.measured is not None else None
+        except Exception:  # noqa: BLE001 - an unreadable catalogue leaves the route model and its own text
+            return None
+        return model if model and valid_model_id(model) else None
 
     def _strongest_choice(self, context, cloud):
         """``(model, effort)`` for a context that asks for the strongest model, or None (the route model).
@@ -403,9 +413,15 @@ class SubscriptionCliDecisionEngine(SchemaDecisionEngine):
                 return done(OUTCOME_UNAVAILABLE, failure=exc.reason or 'auth')
             if self.engine_id == 'claude-code':
                 env = {**env, **CLAUDE_DECISION_ENV}
-            choice = self._strongest_choice(context, cloud)
+            choice, measured = self._strongest_choice(context, cloud), getattr(context, 'measured', False)
             if choice:
                 identity.update(model=choice[0], model_policy='strongest')
+            if measured:
+                model = self.measured_outcome_model() if cloud is None else None
+                if not model:
+                    return done(OUTCOME_UNAVAILABLE, failure=MEASURED_MODEL_UNAVAILABLE)
+                choice = (model, self.effort)
+                identity.update(model=model, model_policy='measured')
             try:
                 argv = self.argv(binary, prompt, schema_path, schema, cloud=cloud, choice=choice,
                     **({'disabled_features': qualified.get('disabled_features') or ()} if peer_root is not None else {}))
@@ -456,7 +472,7 @@ class SubscriptionCliDecisionEngine(SchemaDecisionEngine):
                     answer = app_server.run(binary, self.codex_disabled_features, self.app_server_route,
                                             run_dir, prompt, schema, deadline=deadline, interrupted=interrupted,
                                             admit=admit, model=model, effort=effort, observe=observed,
-                                            retry=retry_route if choice else None)
+                                            retry=retry_route if choice and not measured else None)
                 except AppServerError as exc:
                     if exc.code == 'stopped':
                         return done(OUTCOME_CANCELLED, failure=getattr(context, 'refused', None) or 'stopped', sent=exc.sent)
@@ -564,7 +580,7 @@ class SubscriptionCliDecisionEngine(SchemaDecisionEngine):
                 failure = 'request-rejected'
             else:
                 failure = 'engine-failed'
-            if choice and failure == 'request-rejected':
+            if choice and not measured and failure == 'request-rejected':
                 # The catalogue lists a model, not what this account may use: the route model answers instead.
                 LOG.warning('decision call: strongest model refused engine=%s purpose=%s; using the route model',
                             self.engine_id, context.purpose)
