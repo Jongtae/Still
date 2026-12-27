@@ -228,6 +228,9 @@ class TelegramSurface(ConversationSurface):
         # #798: a line's announcement carries its stop control; a standing rule's restatement its undo.
         if kind.startswith(entrusted_lines.NOTICE_OPENED):
             return {'inline_keyboard':[[{'text':msg('button.line_stop'),'callback_data':f"p7k:{nid}:stop"}]]}
+        # #2258: a line's first terms have nothing before them to put back.
+        if kind.startswith(entrusted_lines.NOTICE_TERMS_APPLIED) and ':0:' in (notification['fingerprint'] or ''):
+            return None
         if kind.startswith((entrusted_lines.NOTICE_RULE, entrusted_lines.NOTICE_TERMS_APPLIED)):
             return {'inline_keyboard':[[{'text':msg('button.undo'),'callback_data':f"p7k:{nid}:undo"}]]}
         # #1838: a terms version's confirmation, bound to that version and its digest (C17 owner path).

@@ -6,7 +6,7 @@ inputs since #919. Claude recorded them under the sweep lock after the owner's
 decision and setup ([#921 comment](https://github.com/Jongtae/Still/issues/921#issuecomment-6977447172)).
 
 **What is recorded.**
-- The planner prompt with #919's `recall_query` line, #1172's line on briefing a target-type request to reach it, #1183's `acknowledgement` field, #1269's lines on a scheduled run's time, #1544's line that a request to report on work is not itself a target to reach, and #2124's `needs_doing` field.
+- The planner prompt with #919's `recall_query` line, #1172's line on briefing a target-type request to reach it, #1183's `acknowledgement` field, #1269's lines on a scheduled run's time, #1544's line that a request to report on work is not itself a target to reach, #2124's `needs_doing` field, and #2257's sentence that a line's rules bind that line's work only.
 - The store is the composed synthetic fixture:
   - v4's 1,078 rows;
   - 28 dev-addition rows;
@@ -17,7 +17,7 @@ decision and setup ([#921 comment](https://github.com/Jongtae/Still/issues/921#i
 **Route and calls.**
 - Route: the Codex subscription CLI (`live-route:subscription_cli`), with `gpt-5.6-terra` requested. The observed model is **not reported**.
 - Tokens are **not observable**. There was no judge or embedding call.
-- #2124 re-recorded the plans at code head `2398cfea` after its planner prompt change, in one session with `--splits all` and a cap of 150 (`--max-calls 150`), under the sweep lock.
+- #2257 re-recorded the plans at code head `b522736b` after its planner prompt change, in one session with `--splits all` and a cap of 150 (`--max-calls 150`).
 - Calls: 112 admitted calls in all.
   - 112 plan calls; the recording is complete (no cap reached, no failure).
   - 0 qualification calls (`--requalify` reused the cached route qualification, `codex-cli 0.172.0`) and 0 terms calls.
@@ -48,11 +48,11 @@ Do not copy seed databases, credentials, owner state, raw plan-input text or mod
 | Reused terms object SHA-256 (`terms.terms_base`) | `3af70b562107789501ef3280d6d909c7989a290ab14ce0c224c692d565150e9d` |
 | Terms filter source SHA-256 | `56bed506c794562a81328d5441459f2a7117fb25ed12978959e2aac9f7275a04` |
 | Terms prompt/schema SHA-256 | `a01ca10a442aecab73c007bdc9b45aedf4957ed3a506296fe79c7282c1372ed1` |
-| Plan prompt/schema binding | `86dd9e6cff022146` |
+| Plan prompt/schema binding | `299d2b9fcfeba99e` |
 | Held-out layer file SHA-256 | `8566ba9b8c7dde4c41ef576d81faf522d5f362078ab74fed10efbdbbda97fe63` |
 | V4 fixture file SHA-256 | `06c7df08c4c9e97714c9d33c024e0464657f0173aed7ceda3a3e28f0881ea9fa` |
 | `terms.json.gz` file SHA-256 | `0dfb6bf5181b66838133fd2839e69d93738eaff8e1ab19abd0d56ffbbc7acf15` |
-| `plans.json.gz` file SHA-256 | `15212272a011f0be1d70c61549675449fd9af801687d2b034a6c1894b2f94d9e` |
+| `plans.json.gz` file SHA-256 | `62f600a67cc1890010806a3607f442e8c5fb98e399d40b679e12c97ee18a0f69` |
 
 Object digests use the harness's canonical JSON digest, not a hash of the pretty-printed JSON bytes. The plan prompt/schema binding uses the existing short digest from `recall_arms`.
 

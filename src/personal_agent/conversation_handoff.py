@@ -675,6 +675,7 @@ OFFER_ACCEPTED_QUESTION = prompt('offer_accepted')
 #: #2123: did the owner's later words replace what a prepared notice or memory proposal states?
 LATER_WORDS_QUESTION = prompt('later_words_replace')
 TERMS_ORDERED_QUESTION = prompt('terms_change_ordered')
+FIRST_TERMS_ORDERED_QUESTION = prompt('first_terms_ordered')
 TERMS_ORDERED_TIMEOUT_SECONDS = 90.0
 #: #1435 (C17 case 3): after outside content, the change must come from the owner's direction, not from that content;
 #: the owner's AI may still choose the concrete values.
@@ -1723,6 +1724,22 @@ class ConversationJudgments:
                                 strongest=True, timeout=TERMS_ORDERED_TIMEOUT_SECONDS)
         return self._about_then_all(context, TERMS_ORDERED_QUESTION,
                                     {'order': str, 'added': str, 'conflicts': str, 'orders_change': bool, 'no_conflict': bool},
+                                    explain=('no_conflict', 'conflicts'))
+
+    def first_terms_ordered(self, utterance, terms, conversation='', written_on='', work_id=None):
+        """Do the owner's own words order the work these first ``terms`` describe, leaving them nothing to decide (#2258)?
+
+        As ``terms_change_ordered``: a yes applies the terms with no confirmation, and a no because of what goes
+        against the order alone carries it as its ``value``.
+        """
+        context = self._context('first-terms-ordered', {'owner_message': utterance, 'written_on': written_on or 'unknown',
+                                                        'proposed_terms': terms,
+                                                        'recent_conversation': conversation or 'none'},
+                                uncut=('owner_message', 'proposed_terms'), work_id=work_id, host=True,
+                                strongest=True, timeout=TERMS_ORDERED_TIMEOUT_SECONDS)
+        return self._about_then_all(context, FIRST_TERMS_ORDERED_QUESTION,
+                                    {'order': str, 'left_open': str, 'added': str, 'conflicts': str,
+                                     'orders_work': bool, 'nothing_open': bool, 'no_conflict': bool},
                                     explain=('no_conflict', 'conflicts'))
 
     def later_words_replace(self, prepared, instruction, later, work_id=None):

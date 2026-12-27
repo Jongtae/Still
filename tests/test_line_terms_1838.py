@@ -49,9 +49,17 @@ def judge(confirm=True, structured=None):
             return StructuredDecision(OUTCOME_DECIDED, {'order': 'the change', 'added': 'none', 'conflicts': conflicts or 'none',
                                                         'orders_change': confirm, 'no_conflict': not conflicts},
                                       fixture_confidence())
+        if context.purpose == 'first-terms-ordered':
+            engine.first_seen.append(context.facts)
+            left, conflicts = engine.first.pop(0) if engine.first else ('the target', '')
+            return StructuredDecision(OUTCOME_DECIDED, {
+                'order': 'the work', 'left_open': left or 'none', 'added': 'none', 'conflicts': conflicts or 'none',
+                'orders_work': True, 'nothing_open': not left, 'no_conflict': not conflicts}, fixture_confidence())
         return structured(context, question, schema) if structured else None
     engine = FixtureDecisionEngine(judge=answer, structured=shaped)
     engine.seen, engine.conflicts = seen, []
+    #: #2258: ``(left_open, conflicts)`` per first-terms judgment; without one the owner still has something to decide.
+    engine.first, engine.first_seen = [], []
     return engine
 
 
@@ -658,6 +666,87 @@ class ConfirmationTests(_TermsCase):
         self.draft(line, horizon='2020-01-01')
         self.accept(1)
         self.assertEqual(self.status(line)['state'], lt.ENDED)
+
+
+class OrderedFirstTermsTests(_TermsCase):
+    """#2258: first terms the owner's own message orders apply at once; anything less is asked as before."""
+
+    def setUp(self):
+        super().setUp()
+        brief, self.work = self.open_line()
+        self.line = brief['line_id']
+        self.use_judge(True)
+
+    def test_ordered_first_terms_run_at_once_and_the_reply_tells_them_all(self):
+        self.judge.first = [('', '')]
+        saved = self.draft(self.line, words='이 조건으로 지금 시작해')
+        self.assertEqual((saved['terms_state'], saved['next_step']),
+                         (lt.RUNNING, msg('lines.first_terms_applied_next', version=1)))
+        status = self.status(self.line)
+        self.assertEqual((status['running']['confirmed_by'], status['pending']), (lt.BY_REQUEST, None))
+        [asked] = self.judge.first_seen
+        self.assertEqual(asked['owner_message'], '이 조건으로 지금 시작해')
+        for name in ('target', 'largest_loss', 'horizon', 'constraints', 'defaults'):
+            self.assertIn(TERMS[name], asked['proposed_terms'])
+        self.deliver_all()
+        message_id = self.service.telegram_turns.get(self.drafted_in(self.line, 1))['reply_message_id']
+        shown = self.reply_text(message_id)
+        for name in ('target', 'largest_loss', 'horizon', 'constraints', 'defaults'):
+            self.assertIn(TERMS[name], shown)
+        self.assertNotIn(msg('lines.terms_none_applies'), shown)
+        self.assertNotIn(msg('lines.rules_undo_in_reply'), shown)
+        # There is no earlier version to put back, so a reaction undoes nothing.
+        self.verdict = 'decline'
+        self.react(message_id, '👎')
+        self.assertEqual(self.status(self.line)['running']['version'], 1)
+
+    def test_what_the_message_leaves_open_is_asked(self):
+        self.judge.first = [('how much may be put at risk', '')]
+        self.assertEqual(self.draft(self.line, words='알아서 굴려 줘')['terms_state'], lt.DRAFT)
+        self.assertIsNone(self.status(self.line)['running'])
+        self.assertIn(msg('lines.terms_none_applies'), self.reply_text(self.offer(1, self.line)))
+
+    def test_terms_against_the_order_go_back_once_then_to_the_owner(self):
+        handle = self.service.line_handler(self.store.job(self.work))
+        self.judge.first = [('', 'a condition the owner did not name')] * 2
+        fields = {**TERMS, 'action': 'draft_terms', 'line': self.line}
+        first = handle(fields)
+        self.assertEqual((first['terms_saved'], first['next_step']),
+                         (False, msg('lines.first_terms_rewrite_next', detail='a condition the owner did not name')))
+        self.assertEqual(handle(fields)['terms_state'], lt.DRAFT)
+        self.assertIsNone(self.status(self.line)['running'])
+
+    def test_a_corrected_text_of_the_same_work_applies(self):
+        self.judge.first = [('', 'a condition the owner did not name'), ('', '')]
+        fields = {**TERMS, 'action': 'draft_terms', 'line': self.line}
+        self.script = [{'content': None, 'tool_calls': [call('a', 'entrusted_line', **fields)]},
+                       {'content': None, 'tool_calls': [call('b', 'entrusted_line', **{**fields, 'constraints': '-'})]},
+                       {'content': '시작했어요.'}]
+        self.receive('이 조건으로 지금 시작해')
+        self.assertEqual(self.status(self.line)['running']['constraints'], '')
+
+    def test_a_later_message_does_not_apply_an_earlier_open_draft(self):
+        self.draft(self.line)
+        self.judge.first, self.judge.first_seen[:] = [('', '')], []
+        self.draft(self.line, words='다시 적어 줘', terms_version='1', target='1년 동안 9% 늘리기')
+        self.assertEqual((self.judge.first_seen, self.status(self.line)['running']), ([], None))
+
+    def test_an_untyped_work_and_a_missing_verdict_are_asked(self):
+        self.use_judge(True)
+        original = self.judge.structured
+
+        def none_for_first(context, question, schema, valid=None):
+            if context.purpose == 'first-terms-ordered':
+                return StructuredDecision('unavailable', None, fixture_confidence())
+            return original(context, question, schema, valid)
+        self.judge.structured = none_for_first
+        self.assertEqual(self.draft(self.line)['terms_state'], lt.DRAFT)
+        with patch.object(self.service, 'owner_typed_work', return_value=False), \
+                patch.object(self.service.preparations_service, 'own_running_row', return_value={'line_id': self.line}):
+            self.judge.structured, self.judge.first, self.judge.first_seen[:] = original, [('', '')], []
+            handle = self.service.line_handler(self.store.job(self.drafted_in(self.line, 1)))
+            handle({'action': 'draft_terms', 'line': self.line, **{**TERMS, 'target': '1년 동안 7% 늘리기'}})
+        self.assertEqual((self.judge.first_seen, self.status(self.line)['running']), ([], None))
 
 
 class OrderedChangeTests(_TermsCase):
