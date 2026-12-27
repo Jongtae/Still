@@ -46,7 +46,7 @@ from .conversation_projection import (BLOCKER_CLOUD_PROFILE, BLOCKER_MODEL_UNVER
                                       answer_note, owner_cause, report_statement, terminal_text, tried_statement, turn_qualifier,
                                       verified_portion, worker_directed_refusal)
 from .subscription_engines import SubscriptionEngines
-from .bounded_execution import ACP_SEARCH_UNFINISHED, SECRET_PATTERN, reported_usage, BRIDGE_UNAVAILABLE, CLI_TOOL_CALLS_KEPT, TOOL_INCOMPLETE, TOOL_INCOMPLETE_TEXT, bridge_sdk_problem, incomplete_bridge_calls, MAX_NATIVE_EXCERPT, STALL_STOP_RECORD
+from .bounded_execution import ACP_SEARCH_UNFINISHED, SECRET_PATTERN, reported_usage, BRIDGE_UNAVAILABLE, CLI_TOOL_CALLS_KEPT, CLI_TOOL_NOT_LISTED, TOOL_INCOMPLETE, TOOL_INCOMPLETE_TEXT, bridge_sdk_problem, incomplete_bridge_calls, MAX_NATIVE_EXCERPT, STALL_STOP_RECORD
 from .bounded_execution import AgentOSMcpTools, StrictIsolatedAgentOSMcpTools, BoundedExecutionAdapter, ExecutionError, ExecutionResult, MAX_PROMPT_BYTES, BOUNDED_PROFILE, HOST_CLI_PROFILES, STRICT_PROFILE, profile_actions, profile_status, route_unavailable
 from .orchestrator import DEFAULT_MODEL_LABEL, MIN_ATTEMPT_SECONDS, model_refused, observations_with_pages, preview_text, remember_model_refusal
 from .orchestrator import (EVENT_TOOL as ORCHESTRATION_EVENT, PURPOSE as ORCHESTRATION_PURPOSE, NOT_JUDGED, NOT_REACHED, OWNER_NEEDED, REACHED, UNJUDGED, WORKER_FAILED,
@@ -3042,7 +3042,8 @@ class AgentService:
         ``orchestration_step`` already evaluates, and the CLI's own web search
         (Codex ``web_search``, Claude Code ``WebSearch``), a public read
         recorded as a ``cli-native`` ``web_search``.  A Claude Code tool call
-        its permission layer reported denied did not run.  Everything else (a
+        its permission layer reported denied did not run, and neither did one
+        the CLI refused because its session has no such tool (#2262).  Everything else (a
         shell command, a file change, any other built-in tool) is returned by
         name.  None when there is no parsed list (the CLI was killed, timed out
         or never reported one), when the stream did not end with the CLI's own
@@ -3071,6 +3072,7 @@ class AgentService:
             # #808: a Codex MCP call is the bridge's only when its server is ``agentos``.
             if (kind=='mcp_tool_call' and name in bridge and call.get('server')=='agentos') or (kind=='tool_use' and name.startswith('mcp__agentos__')):continue
             if kind=='web_search' or (kind=='tool_use' and name==CLAUDE_NATIVE_SEARCH_TOOL):continue
+            if kind=='tool_use' and call.get('status')==CLI_TOOL_NOT_LISTED:continue
             if kind=='tool_use' and call.get('status')=='denied':
                 denied[name]+=1
                 continue
