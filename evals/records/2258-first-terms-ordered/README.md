@@ -23,8 +23,9 @@ One recorded store state, simulated broker, 25 minutes, one request that names a
 | before | 3 | 0 | 3 | 0 | 0 |
 | own line in the guidance | 3 | 3 | 2 | 3 | 1 |
 | both changes | 3 | 3 | 0 | 0 | 3 |
+| both, final wording | 3 | 3 | 0 | 0 | 3 |
 
-With both changes one run still asked a question: whether the other line may leave the new work's holdings alone, after its attempt to write that into the other line was refused. The guidance now makes that a rule for every line instead. A run after that last wording is listed below when made.
+In the third row one run still asked a question: whether the other line may leave the new work's holdings alone, after its attempt to write that into the other line was refused. The guidance now makes that a rule for every line instead. None of the three runs of the final wording asked anything. One of them still took over the other line's stop-loss for each holding, and told the owner.
 
 ## Tried and not kept
 
