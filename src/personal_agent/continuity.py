@@ -19,6 +19,7 @@ from .quickstart_service import (ALREADY_RETRIED_REFUSAL, EFFECT_RETRY_REFUSAL, 
                                  report_statement, ToolError, tried_statement, work_source_records,
                                  worker_directed_refusal, ws)
 from .agent_runtime import WORK_STOP_KEEP, WORK_STOP_KEY, work_stop_requested
+from .owner_replay import is_replay
 
 #: #2219: the recorded reason of a stop answered beside its Work, whose answer then is the one line of that chat.
 OWN_CHAT_STOP='own-chat-stop'
@@ -352,7 +353,7 @@ class Continuity:
         forgotten (``forget_record`` ``procedure:<id>``).  A failure here never fails the Work.
         """
         service=self.service
-        from .owner_replay import OwnerReplay, is_replay
+        from .owner_replay import OwnerReplay
         if is_replay(service.store.job(work_id)):
             # #1601: a replay saves nothing; its candidates are its own Work's and expire unsaved.
             return response
@@ -573,7 +574,8 @@ class Continuity:
         self.service._put_browser_request(work_id,None)
 
     def stopped_by_owner(self, job):
-        """#2214: whether the owner stopped this Work, however it then ended.  Only the owner's stop is ever requested."""
+        """#2214: whether the owner stopped this Work, however it then ended; a lesson replay (#1601) is stopped by Still itself."""
+        if is_replay(job):return False
         return work_stop_requested(self.service.store,job['id']) or job.get('owner_typed')==1 and job.get('status')=='cancelled'
 
     def can_preview(self, job):

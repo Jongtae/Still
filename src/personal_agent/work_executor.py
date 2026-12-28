@@ -2467,13 +2467,13 @@ class WorkExecutor:
 
     def _settle_stopped(self, run, db):
         """#2214: a Work the owner stopped, a scheduled run too (#2203), ends with one line instead of its answer; False when
-        it was not.
+        it was not.  A lesson replay is stopped by Still itself (#1601) and never joins the conversation.
 
         Read in the transaction that ends the Work, so a stop counts until its answer is committed.  An outcome Still
         could not confirm is told as before.
         """
         service,job=self.service,run.job
-        if run.outcome=='unknown' or not service._stopped_in(db,job['id']):return False
+        if is_replay(job) or run.outcome=='unknown' or not service._stopped_in(db,job['id']):return False
         run.outcome='cancelled'
         run.response=service.continuity.end_stopped(db,job,service.reply_delivery(job),service.work_effect_state(job['id'],run.claimed_at))
         return True

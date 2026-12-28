@@ -602,6 +602,33 @@ def test_a_stopped_or_parked_replay_is_still_recorded_and_cancelled(tmp_path):
     assert store.job(work)['status'] == 'cancelled', 'a parked replay never resumes outside the night'
 
 
+def test_a_stopped_replay_never_tells_the_owner_that_something_stopped(tmp_path):
+    """#2203: Still stops a replay with the same durable stop an owner's stop writes, but it is not the owner's."""
+    from types import SimpleNamespace
+    from personal_agent.quickstart_service import AgentService
+    store = QuickStore(tmp_path / 'state')
+    service = AgentService(store)
+
+    def running(key):
+        work = store.enqueue('compare offers', key, replay.CHANNEL, None)
+        with store.db() as db:
+            db.execute("UPDATE jobs SET status='running' WHERE id=?", (work,))
+        service._stop_replay_work(work)
+        return store.job(work)
+
+    def told():
+        with store.db() as db:
+            return db.execute("SELECT count(*) FROM messages WHERE role='assistant'").fetchone()[0]
+    ended, cut_off = running('replay:s:0'), running('replay:s:1')
+    run = SimpleNamespace(job=ended, outcome='failed', claimed_at=0, response='')
+    with store.db() as db:
+        assert service.work_executor._settle_stopped(run, db) is False
+    assert run.outcome == 'failed'
+    service.recover_interrupted_work()
+    assert store.job(cut_off['id'])['status'] == 'interrupted'
+    assert told() == 0
+
+
 def test_forgetting_the_source_request_forgets_its_replay_copies_under_one_receipt(store):
     from personal_agent.agent_runtime import MEMORY_OWNER
     from personal_agent.owner_forget import OwnerForget
