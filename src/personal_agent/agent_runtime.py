@@ -1457,6 +1457,18 @@ def current_effect_call_ref():
  return getattr(_HANDOFF, 'effect_call_ref', None)
 
 
+@contextmanager
+def tool_call():
+ """One worker call running on this thread: ``call_began`` is when it reached Still (#2205)."""
+ previous=getattr(_HANDOFF,'began',None);_HANDOFF.began=time.time()
+ try:yield
+ finally:_HANDOFF.began=previous
+
+
+def call_began():
+ return getattr(_HANDOFF,'began',None)
+
+
 def handed_off():
  """Mark that the call running on this thread handed what it carries to a transport (#233).
 
@@ -1491,7 +1503,8 @@ def refused_before_hand_off(execute):
  def run(self,name,args):
   outbound=(self.tools.get(name) or {}).get('host_action') in HAND_OFF_ACTIONS
   previous=getattr(_HANDOFF,'reached',None);_HANDOFF.reached=False
-  try:return execute(self,name,args)
+  try:
+   with tool_call():return execute(self,name,args)
   except Exception as exc:
    if outbound and not _HANDOFF.reached:not_run(exc)
    raise

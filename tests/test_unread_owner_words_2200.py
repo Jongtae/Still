@@ -16,7 +16,8 @@ import pytest
 
 from personal_agent import mcp_bridge, preparations as prep, trust_record
 from personal_agent.agent_runtime import (NEWER_WORDS_LEAD, STEER_FIRST_CODE, Capabilities, ToolError,
-                                          claim_newer_owner_words, newer_words_before_effect)
+                                          claim_newer_owner_words, claim_owner_steers, newer_words_before_effect,
+                                          tool_call)
 from personal_agent.api_requests import ApiError, ApiRequests, save_slot
 from personal_agent.bounded_execution import AgentOSMcpTools
 from personal_agent.code_run import CodeRunner
@@ -58,6 +59,15 @@ def event(store, work, tool, state, detail):
     with store.db() as db:
         db.execute('INSERT INTO tool_events(job_id,tool,status,detail,created) VALUES (?,?,?,?,?)',
                    (work, tool, state, json.dumps(detail), time.time()))
+
+
+def steered(store, work, key='steer', handed=False):
+    """The owner types a stop in the Work's own chat and it is judged to steer it; ``handed``: another result took it."""
+    job = store.job(work)
+    source = typed(store, STOP, key, channel=job['channel'], chat_id=job['chat_id'])
+    assert store.add_steer(work, source, STOP)
+    if handed:
+        assert STOP in claim_owner_steers(store, work)
 
 
 # --- a Work the owner started -----------------------------------------------------------------------------------
@@ -119,8 +129,8 @@ class ConnectorRoute(Mode, effects.EffectBoundary):
         self.assertEqual(self.call()['behavior'], 'allow')
 
     def test_words_typed_while_the_change_is_being_allowed_stop_it_at_the_dispatch(self):
-        for autonomy in (True, False):
-            with self.subTest(autonomy=autonomy):
+        for autonomy, own_chat in ((True, False), (False, False), (True, True), (False, True)):
+            with self.subTest(autonomy=autonomy, own_chat=own_chat):
                 self.setUp()
                 if autonomy:
                     self.switch(True)
@@ -133,7 +143,10 @@ class ConnectorRoute(Mode, effects.EffectBoundary):
                 claim = self.service._connector_effect_claim
 
                 def claimed(*args, **kwargs):
-                    typed(self.store, **ELSEWHERE)
+                    if own_chat:  # and the session's stream hands it over at once (#2205)
+                        steered(self.store, self.job['id'], handed=True)
+                    else:
+                        typed(self.store, **ELSEWHERE)
                     return claim(*args, **kwargs)
 
                 with mock.patch.object(self.service, '_connector_effect_claim', claimed):
@@ -143,7 +156,8 @@ class ConnectorRoute(Mode, effects.EffectBoundary):
                 self.assertFalse(connector_change_refused(self.store, self.job['id']))
                 if not autonomy:
                     self.assertEqual(self.service._browser_request(self.job['id'])['state'], 'issued')
-                self.assertIn(STOP, claim_newer_owner_words(self.store, self.job['id']))
+                if not own_chat:
+                    self.assertIn(STOP, claim_newer_owner_words(self.store, self.job['id']))
                 time.sleep(self.store.NEWER_WORDS_TURN_SECONDS + 0.05)
                 self.assertEqual(self.call()['behavior'], 'allow')
                 self.assertIsNone(self.service._browser_request(self.job['id']), 'spent')
@@ -246,6 +260,31 @@ class Payment(Mode, _Case):
         self.read(STOP)
         self.api.call(PAY)  # read, and the Work's AI still judged it right
         self.assertEqual(len(self.sent), 1)
+
+    def test_a_payment_under_way_waits_for_a_stop_typed_in_its_own_chat(self):
+        """#2205, in the web chat: recorded and not handed over, or handed over by a session while the call runs."""
+        for approved in (False, True):
+            for handed in (False, True):
+                with self.subTest(approved=approved, handed=handed):
+                    self.setUp()
+                    if approved:
+                        self.approved()
+                        self.read('weather')
+                    else:
+                        self.switch(True)
+                        self.work()
+                    with tool_call():
+                        self.held(self.api._call_slot, self.pay, self.api.slots()['money'],
+                                  before_send=lambda: steered(self.store, self.job['id'], handed=handed))
+                    if approved:
+                        self.assertEqual(self.service._browser_request(self.job['id'])['state'], 'issued')
+                    self.assertEqual(claim_owner_steers(self.store, self.job['id']) is None, handed)
+                    with mock.patch.object(QuickStore, 'NEWER_WORDS_TURN_SECONDS', 0), tool_call():
+                        self.api.call(self.pay)
+                    self.assertEqual(len(self.sent), 1)
+                    with self.assertRaises(ApiError):
+                        self.api.call(self.pay)
+                    self.assertEqual(len(self.sent), 1)
 
     def test_an_approved_payment_waits_once_for_older_words_and_stays_approved(self):
         self.approved()
@@ -387,13 +426,16 @@ def test_a_confirmed_protective_order_waits_nowhere_and_nothing_else_that_names_
         assert not waits(call)
         assert waits(other)
     typed(case.store, STOP, 'last')
+    status(case.store, run['id'], 'running')
+    steered(case.store, run['id'])
     sent = []
     protective.send(case.service, run, order, sent)
     assert len(sent) == 1
     assert waits(call), 'an order already sent is no reason to pass again'
 
 
-def test_a_payment_from_code_waits_with_autonomy_and_with_an_approval(case):
+@pytest.mark.parametrize('said', ['elsewhere', 'own chat', 'own chat, handed over while it runs', 'own chat, given to no Work'])
+def test_a_payment_from_code_waits_with_autonomy_and_with_an_approval(case, said):
     c = case
     setup_check(c)
     for autonomy in (True, False):
@@ -412,14 +454,23 @@ def test_a_payment_from_code_waits_with_autonomy_and_with_an_approval(case):
         reserve = CodeRunner._claim_state_change
 
         def typed_first(runner, *args, **kwargs):  # the stop arrives once the approval was found, before the reservation
-            typed(c.store, STOP, f'stop-{autonomy}', **ELSEWHERE)
+            key = f'stop-{autonomy}'
+            if said == 'elsewhere':
+                typed(c.store, STOP, key, **ELSEWHERE)
+            elif said == 'own chat, given to no Work':
+                event(c.store, typed(c.store, STOP, key), 'owner_steer', 'waits', {})
+            else:
+                steered(c.store, work['id'], key, handed='handed' in said)
             return reserve(runner, *args, **kwargs)
-        with mock.patch.object(CodeRunner, '_claim_state_change', typed_first):
+        status(c.store, work['id'], 'running')
+        with mock.patch.object(CodeRunner, '_claim_state_change', typed_first), tool_call():
             refused = order()
         assert not refused['allow'] and refused['reason'] == msg('payment_autonomy.newer_words') and not sent
         if not autonomy:
             assert c.service._browser_request(work['id'])['state'] == 'issued'
-        assert STOP in claim_newer_owner_words(c.store, work['id'])
+        if 'handed' not in said:
+            claim = claim_owner_steers if said == 'own chat' else claim_newer_owner_words
+            assert STOP in claim(c.store, work['id'])
         assert order()['allow'] and len(sent) == 1
         assert c.service._browser_request(work['id']) is None
         assert not order()['allow'] and len(sent) == 1

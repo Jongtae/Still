@@ -20,6 +20,7 @@ from personal_agent.api_requests import ApiRequests, save_slot
 from personal_agent.browser_jar import MemoryKey
 from personal_agent.code_run import CodeRunner
 from personal_agent.conversation_handoff import JUDGMENT_YES
+from personal_agent.effect_ledger import connector_change_refused
 from personal_agent import owner_mcp
 import test_line_caps_all_roots_1849 as caps
 from owner_act_script import literal, with_owner_acts
@@ -239,9 +240,7 @@ def test_an_approved_action_is_sent_exactly_once(worker, action, how, said):
         worker.says_here(STOP)
     assert worker.go_on() == 1, worker.log
     if said.startswith('stop'):
-        # Known gap, on main too: a stop in the run's own chat reaches a code run on its result, after its request.
-        if (action, said) != ('code', 'stop here'):
-            assert worker.log.index('words') < worker.log.index('sent'), worker.log
+        assert worker.log.index('words') < worker.log.index('sent'), worker.log
     worker.once()
     assert worker.sent == 1, 'never twice'
 
@@ -302,9 +301,10 @@ def test_a_resumed_run_takes_the_same_page_and_its_submit(worker, action):
     assert worker.log.index('words') < worker.log.index('sent')
 
 
-def test_a_yes_that_was_also_taken_as_a_steer_still_sends_once(worker):
+@pytest.mark.parametrize('action', ACTIONS)
+def test_a_yes_that_was_also_taken_as_a_steer_still_sends_once(worker, action):
     """Typed while the run is still going: it steers the run and then settles the approval as its own Work."""
-    worker.start('submit').once()
+    worker.start(action).once()
     note = worker.store.notification_of(worker.job['id'], 'browser_approval_needed')
     worker.store.update_notification(note['id'], 'sent', message_id=77, delivered=True)
     worker.says_here('네', 600)
@@ -377,6 +377,25 @@ def test_words_typed_while_a_look_sends_the_submit_keep_it_unsent_and_the_look_g
         assert worker.browser.run('browser_read', {})['state'] == 'page' and not worker.sent
     assert worker.service._browser_request(worker.job['id'])['state'] == 'issued'
     assert worker.go_on() == 1 and worker.log[0] == 'words'
+
+
+def test_a_stop_typed_here_while_a_connector_change_is_judged_keeps_the_approval_and_owes_nothing(worker):
+    """#2205: a live session is handed the stop at once, but the call under way was made without it."""
+    worker.start('connector').once()
+    worker.approves('button')
+    gate = worker.service.self_set_write
+
+    def typed_first(*args, **kwargs):
+        worker.says_here(STOP)
+        assert worker.handed()
+        return gate(*args, **kwargs)
+    with mock.patch.object(worker.service, 'self_set_write', typed_first):
+        assert worker.once() == 'refused' and not worker.sent
+    assert worker.service._browser_request(worker.job['id'])['state'] == 'issued'
+    assert not connector_change_refused(worker.store, worker.job['id'])
+    assert worker.go_on() == 1
+    worker.once()
+    assert worker.sent == 1
 
 
 class ConnectorPayment(Mode, EffectBoundary):

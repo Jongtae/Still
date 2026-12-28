@@ -24,7 +24,7 @@ from .prompt_files import prompt
 from .local_tools import LocalTools
 from functools import cached_property
 from .work_execution import PROCEED, REDELEGATED, WorkRun
-from .agent_runtime import (Capabilities, ToolError, not_run, cut_to_fit, run_agent, AGENTS, STEER_EVENT, steer_note, evidence_summary, turn_context, render_turn_prompt, attachment_facts,
+from .agent_runtime import (Capabilities, ToolError, not_run, tool_call, cut_to_fit, run_agent, AGENTS, STEER_EVENT, steer_note, evidence_summary, turn_context, render_turn_prompt, attachment_facts,
                             MEMORY_OWNER, context_sections, ENGINE_UNMEDIATED, OWNER_CONVERSATION, lookup_sources, WORK_SOURCES_KEY, WORK_SOURCES_LIMIT, base_label,
                             history_provenance, WorkBudget, PresentationBudget, WORK_TOOL_ATTEMPTS, WORK_DEADLINE_SECONDS, EFFECT_FREE_READS, explicit_search_query, outcome_from_events,
                             WORK_STOP_KEY, WORK_STOPPED, work_stop_requested, LedgerSuperseded, WorkLedger, WORK_LEDGER_KEY, goal_summary, work_source_records,
@@ -5474,10 +5474,10 @@ class AgentService:
     def require_owner_words_read(self, job, db=None):
         """Spend no approval and send no payment of ``job`` while the owner typed something since it was set going that
         its worker has not read (#2117, #2200): asked where an approval is spent and where each route hands over a payment
-        under autonomy, for a call begun before the words.  Earlier words were there when a run began, so its worker
-        read them before its first change."""
-        if self.store.newer_owner_messages(job['id'],db=db,since_start=True):
-            from .agent_runtime import STEER_FIRST_CODE
+        under autonomy, for a call begun before the words, also when they were handed over while it runs (#2205).
+        Earlier words were there when a run began, so its worker read them before its first change."""
+        from .agent_runtime import STEER_FIRST_CODE, call_began
+        if self.store.newer_owner_messages(job['id'],db=db,at_dispatch=True,planned_at=call_began()):
             raise not_run(ToolError(msg('payment_autonomy.newer_words'),STEER_FIRST_CODE))
 
     def _exact_effect_step_ready(self, job, binding):
@@ -5994,6 +5994,7 @@ class AgentService:
     def _connector_effect_claim(self, job, detail, input_digest, binding, target, *, approved_next=False):
         return self.connector_authority._connector_effect_claim(job, detail, input_digest, binding, target, approved_next=approved_next)
 
+    @tool_call()
     def connector_permission(self, job, arguments, *, native_intake_wait=None):
         """Decide one confirmed AI connector call under current Work authority.
 
@@ -6097,7 +6098,7 @@ class AgentService:
             from .agent_runtime import line_rehearsal
             with self.store.db() as db:
                 if line_rehearsal(db,job['id']):return refused(msg('lines.rehearsal_not_sent'),rehearsal=True)
-            from .agent_runtime import (NEWER_WORDS_UNREADABLE, STEER_EVENT, STEER_FIRST_TEXT, claim_newer_owner_words,
+            from .agent_runtime import (NEWER_WORDS_UNREADABLE, STEER_EVENT, STEER_FIRST_CODE, STEER_FIRST_TEXT, claim_newer_owner_words,
                                         claim_owner_steers)
             # #2137: what the owner typed into this running Work reaches its worker before a change, as on the
             # direct route and the bridge (#1801).  Like theirs, the call was not run and owes nothing: the
@@ -6129,8 +6130,8 @@ class AgentService:
                         value_lines(values),(),effect=reversibility or 'irreversible',values=values,note=note,require_note=True)
                 except ToolError as exc:
                     # Asked, not refused: a change whose owner approval is now pending waits (#1271 review), as a
-                    # payment's does; ``line_effects`` counts it as asked.
-                    if exc.code=='approval_required' and self.step_approval_pending(job['id']):
+                    # payment's does; ``line_effects`` counts it as asked.  Nor is one that waits for the owner's words.
+                    if exc.code==STEER_FIRST_CODE or exc.code=='approval_required' and self.step_approval_pending(job['id']):
                         return {'behavior':'deny','message':str(exc)}
                     return refused(note_required if exc.code=='approval_note_required' else str(exc))
             if effect=='payment':

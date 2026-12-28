@@ -1171,7 +1171,7 @@ class QuickStore:
     #: Seconds under which a call cannot be a worker's answer to words it was just handed (a model turn takes longer).
     NEWER_WORDS_TURN_SECONDS=0.25
 
-    def newer_owner_messages(self, job_id, db=None, *, at=None, relayed=True, since_start=False, planned_at=None):
+    def newer_owner_messages(self, job_id, db=None, *, at=None, relayed=True, at_dispatch=False, planned_at=None):
         """The rows (``id``, ``message``) of what the owner typed that Work ``job_id`` has not read, oldest first.
 
         The one answer to that question (#2200): the pre-change hold and the payment dispatch check ask it of a
@@ -1180,44 +1180,51 @@ class QuickStore:
         Read are the steers it was handed and the words its attempt was handed (``claim_newer_owner_messages``);
         without ``relayed`` the latter are not, for an item another writer than that worker may have prepared.
 
-        For a running Work, a steer still on its way is not listed: it reaches the worker as a steer (#999).  A
-        scheduled run is outside every conversation (#2117), so an earlier message a Work is still handling counts
-        too, since the run's own instructions may not carry its change yet; ``since_start`` leaves those out.  A
-        Work the owner started is newer than those, and messages of its own conversation stay with the steer
-        judgment.  A peer agent's Work and a replay are never handed the owner's words.
+        For a running Work, a steer still on its way is not listed: it reaches the worker as a steer (#999).
+        ``at_dispatch``, where an approval is spent or a payment is sent, it is (#2205): the call began without it.
+        A scheduled run is outside every conversation (#2117), so an earlier message a Work is still handling counts
+        too, since the run's own instructions may not carry its change yet, but not ``at_dispatch``.  A Work the
+        owner started is newer than those, and messages of its own conversation stay with the steer judgment until
+        it gave them to no Work (``'waits'``, #2205).  A peer agent's Work and a replay are never handed the owner's
+        words.
         ``planned_at`` is when a call reached Still: words handed over after it are unread for that call, since the
         worker sent it without them.  An approval exempts nothing: an approved step waits once too, still approved.
         """
         if db is None:
             with self.db() as conn:
-                return self.newer_owner_messages(job_id,db=conn,at=at,relayed=relayed,since_start=since_start,planned_at=planned_at)
+                return self.newer_owner_messages(job_id,db=conn,at=at,relayed=relayed,at_dispatch=at_dispatch,planned_at=planned_at)
         from .owner_replay import is_replay_key
         from .preparations import preparation_of
         run=db.execute('SELECT request_key,created,channel,chat_id FROM jobs WHERE id=?',(job_id,)).fetchone()
         if run is None:return []
+        until=math.inf if at is None else at
+        known=(until if planned_at is None else planned_at)-self.NEWER_WORDS_TURN_SECONDS
+        if at_dispatch:
+            steers=[dict(row) for row in db.execute('SELECT source_job_id AS id,content AS message FROM work_steers WHERE job_id=? '
+                                                    'AND (delivered_at IS NULL OR delivered_at>?) ORDER BY created',(job_id,known))]
+            if steers:return steers
         active,where,values=False,'',()
         if at is None:
             # A message judged to steer this very run reaches it as a steer (#999).
             where,values=' AND NOT EXISTS (SELECT 1 FROM work_steers s WHERE s.source_job_id=jobs.id AND s.job_id=?)',(job_id,)
             if preparation_of(run['request_key']) is not None:
-                active=not since_start
+                active=not at_dispatch
             elif is_replay_key(run['request_key']) or str(run['channel'] or '').startswith('a2a-peer:'):
                 return []
             else:
-                where,values=where+' AND NOT (channel=? AND chat_id IS ?)',(job_id,run['channel'],run['chat_id'])
+                where,values=where+(" AND NOT (channel=? AND chat_id IS ? AND NOT EXISTS (SELECT 1 FROM tool_events e WHERE "
+                                     "e.job_id=jobs.id AND e.tool='owner_steer' AND e.status='waits'))"),(job_id,run['channel'],run['chat_id'])
         rows=[dict(row) for row in db.execute(
             f"SELECT id,message,owner_typed,owner_words,channel FROM jobs WHERE owner_typed=1 AND id!=? "
             f"AND (created>?{f' OR status IN {ws.sql_in(ws.ACTIVE)}' if active else ''}) AND status!='cancelled' "
             f"AND NOT {forgotten_turn('user')}{where} ORDER BY created,rowid",(job_id,run['created'],*values))]
         rows=[row for row in rows if owner_words_work(row) and (row['message'] or '').strip()]
         if not rows:return []
-        until=math.inf if at is None else at
         read={row['source_job_id'] for row in db.execute('SELECT source_job_id FROM work_steers WHERE job_id=? AND delivered_at<=?',
                                                          (job_id,until))}
         # A new attempt is a new worker: what an earlier one was handed is unread again.
         attempt=db.execute("SELECT max(id) FROM tool_events WHERE job_id=? AND tool='orchestrator' AND status='planned' AND created<=?",
                            (job_id,until)).fetchone()[0] or 0
-        known=(until if planned_at is None else planned_at)-self.NEWER_WORDS_TURN_SECONDS
         for event in db.execute("SELECT detail FROM tool_events WHERE job_id=? AND tool='owner_steer' AND status='relayed' "
                                 'AND id>? AND created<=?',(job_id,attempt,known)) if relayed else ():
             read.update(json.loads(event['detail'])['source_work_ids'])
