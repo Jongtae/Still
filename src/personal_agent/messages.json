@@ -13454,10 +13454,10 @@
   "zh": "此步骤要提交的表单已暂存，尚未发送。所有者批准后仅发送一次。"
  },
  "write_allowances.declined": {
-  "ko": "소유자가 이 양식을 보내지 말라고 했어요. 보내지 않았고, 소유자가 새로 부탁하지 않으면 다시 묻지 않아요.",
-  "en": "The owner said no to sending this form. It was not sent, and they are not asked again unless they newly ask for it.",
-  "ja": "所有者がこのフォームの送信を断りました。送信しておらず、所有者が改めて頼まない限り再度確認しません。",
-  "zh": "所有者拒绝发送此表单。表单未发送，除非所有者重新提出，否则不会再次询问。"
+  "ko": "소유자가 이 변경을 하지 말라고 했어요. 하지 않았고, 소유자가 새로 부탁하지 않으면 다시 묻지 않아요.",
+  "en": "The owner said no to this change. It was not made, and they are not asked again unless they newly ask for it.",
+  "ja": "所有者がこの変更を断りました。実行しておらず、所有者が改めて頼まない限り再度確認しません。",
+  "zh": "所有者拒绝了此更改。更改未执行，除非所有者重新提出，否则不会再次询问。"
  },
  "write_allowances.unknown": {
   "ko": "이 변경은 시도했지만 결과를 확인하지 못했어요. 다시 하지 않으니 지금 상태를 먼저 확인해 주세요.",
