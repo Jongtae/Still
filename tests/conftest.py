@@ -80,6 +80,11 @@ def pytest_configure(config):
     if os.path.isdir(os.path.join(real_home, '.pyenv')) and not saved['PYENV_ROOT']:
         os.environ['PYENV_ROOT'] = os.path.join(real_home, '.pyenv')    # a pyenv ``python3`` shim still resolves
     os.environ['HOME'] = home
+    if owner:
+        # #2271: a commit starts ``git maintenance`` in the background, which adds and removes files under
+        # ``.git`` while a test copies or deletes that repository.
+        with open(os.path.join(home, '.gitconfig'), 'w', encoding='utf-8') as config_file:
+            config_file.write('[maintenance]\n\tauto = false\n[gc]\n\tauto = 0\n')
     real_getpwuid = pwd.getpwuid
 
     def getpwuid(uid):

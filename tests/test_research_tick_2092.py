@@ -1289,7 +1289,11 @@ def test_an_orphan_that_cleared_its_environment_is_stopped_or_reported(tmp_path,
         code, sleeper = escape(tmp_path, how, clear=True, session=session, extra=('--left', str(left)))
         assert code == 0 and sleeper
         assert alive(sleeper) is not found
-        assert left.read_text().split() == ['stopped' if found else 'unplaced', 'done']
+        words = left.read_text().split()
+        if found and bounded_run.MAC:
+            # #2271: a Mac also reports an orphan of another program that it cannot place; that one is not this test's.
+            words = [word for word in words if word != 'unplaced']
+        assert words == ['stopped' if found else 'unplaced', 'done']
     finally:
         put_away(tmp_path)
 

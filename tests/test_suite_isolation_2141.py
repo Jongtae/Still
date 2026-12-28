@@ -79,3 +79,16 @@ def test_only_the_keychain_tool_gets_the_real_home_and_only_for_the_real_browser
         assert home_seen(tool) == real
         assert home_seen(other) == str(Path.home()) != real
         assert os.environ['HOME'] == str(Path.home())          # the test process itself keeps the run folder
+
+
+def test_a_commit_in_a_test_repository_starts_no_background_maintenance(tmp_path):
+    """#2271: git removed its own lock file while a fixture copied the repository."""
+    def git(*args):
+        return subprocess.run(['git', '-C', str(tmp_path), '-c', 'user.name=t', '-c', 'user.email=t@example.invalid', *args],
+                              check=True, capture_output=True, text=True, env={**os.environ, 'GIT_TRACE': '1'}).stderr
+    git('init', '-q')
+    (tmp_path / 'a').write_text('x')
+    git('add', '-A')
+    trace = git('commit', '-qm', 'x')
+    assert 'built-in: git commit' in trace, 'the trace shows what git ran'
+    assert 'maintenance run' not in trace and 'gc --auto' not in trace

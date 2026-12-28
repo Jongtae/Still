@@ -230,6 +230,8 @@ PR is accepted only when it is merged or still open (#313).
 
 13. **Close out.** After the workflow finishes, before the release is reported
     done (#844):
+    - `validate` has passed on the last commit the release put on `main`, the installer
+      pin. The workflow ends before that run does (#2271).
     - The session that prepared the release did so in its own worktree, never
       in the owner's main checkout. It removes its local `release/<issue>-vX.Y.Z`
       branch and that worktree. The remote branches of the preparation, formula,
