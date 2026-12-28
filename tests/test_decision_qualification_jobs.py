@@ -103,6 +103,33 @@ class AutomaticCandidateQualificationTests(JobFixture):
         self.assertEqual(self.judge(service).outcome, 'unavailable')
         self.assertFalse(service.run_due_qualification())
 
+    def test_a_switch_during_an_automatic_check_shows_and_cancels_the_new_mains_check(self):
+        """#2261: the superseded check of the CLI in use never stands for the new Main AI's."""
+        service = self.service()
+        service.activate_main_ai({'route': 'codex'})
+        self.assertTrue(service.run_due_qualification())
+        self.update_binary()
+        original, seen, routes = service.decision_routes._job_checkpoint, [], service.decision_routes
+
+        def checkpoint(job, model, case_id, index):
+            if job['option'] == 'update:codex' and not seen:
+                seen.append(('before', routes.qualification()['option'], routes.qualifying()))
+                service.activate_main_ai({'route': 'claude-code'})
+                seen.append(('stopping', routes.qualification()['option'], routes.qualifying()))
+            original(job, model, case_id, index)
+        routes._job_checkpoint = checkpoint
+        self.assertTrue(service.run_due_qualification())
+        self.assertEqual(seen, [('before', 'update:codex', True), ('stopping', 'follow_main:claude-code', True)])
+        old = self.store.config(QUALIFICATION_JOBS)['update:codex']
+        self.assertEqual((old['state'], old['failure']), (JOB_CANCELLED, 'superseded'))
+        shown = routes.status()['qualification']
+        self.assertEqual((shown['option'], shown['state']), ('follow_main:claude-code', JOB_QUEUED))
+        routes.cancel_qualification()
+        self.assertEqual(self.store.config(QUALIFICATION_JOBS)['follow_main:claude-code']['state'], JOB_CANCELLED)
+        service.activate_main_ai({'route': 'claude-code'})
+        self.assertTrue(service.run_due_qualification())
+        self.assertEqual(routes.qualification()['state'], JOB_PASSED)
+
     def test_undeclared_candidates_use_the_new_binarys_filtered_ranking(self):
         service = self.service()
         service.activate_decision_route({'transport': 'subscription_cli', 'engine': 'codex',

@@ -1092,9 +1092,9 @@ class DecisionRoutes:
         option = f'{MODE_FOLLOW}:{main_id}'
         with self.service.lock:
             rows = self._jobs()
-            update = f"update:{(self.active() or {}).get('engine')}"
-            if (rows.get(update) or {}).get('state') in JOB_OPEN:
-                option = update
+            update = self._current_update(rows)
+            if update and update.get('state') in JOB_OPEN:
+                option = update['option']
             row = rows.get(option)
             if not row or row.get('state') not in JOB_OPEN:
                 raise DecisionRouteError(msg('decision_routes.no_check_to_cancel'))
@@ -1139,12 +1139,21 @@ class DecisionRoutes:
         row = self.qualification()
         return bool(row and row.get('state') in JOB_OPEN)
 
+    def _current_update(self, rows):
+        """The automatic check of the active route's CLI, or None once a later choice superseded it (#2261).
+
+        The active route changes only when the new Main AI's check passes, so the route alone does not tell.
+        """
+        active = self.active() or {}
+        update = rows.get(f"update:{active.get('engine')}")
+        current = update and update.get('route_rev') == active.get('activated_at') and update.get('failure') != 'superseded'
+        return update if current else None
+
     def qualification(self, main_id=None):
         """The current Main AI's follow job, content free, or None.  Read-only."""
         if main_id is None:
-            active = self.active() or {}
-            update = self._jobs().get(f"update:{active.get('engine')}")
-            if update and update.get('route_rev') == active.get('activated_at'):
+            update = self._current_update(self._jobs())
+            if update:
                 return dict(update)
         main_id = self.service.main_ai.current() if main_id is None else main_id
         row = self._jobs().get(f'{MODE_FOLLOW}:{main_id}') if main_id else None
