@@ -79,7 +79,7 @@ jobs:
         run: |
           set -euo pipefail
           version="$(python3 scripts/dev/release.py check --branch "$GITHUB_REF_NAME")"
-          issue="$(sed -nE 's#^release/([0-9]+)-v[0-9.]+$#\1#p' <<<"$HEAD_REF")"
+          issue="$(sed -nE 's#^release/([0-9]+)-v[0-9A-Za-z.-]+$#\1#p' <<<"$HEAD_REF")"
           if [[ -z "$issue" || "$HEAD_REF" != "release/$issue-v$version" ]]; then
             echo "::error::branch $HEAD_REF must be release/<issue>-v$version"; exit 1
           fi
@@ -195,6 +195,10 @@ jobs:
           NEWEST: ${{ steps.newest.outputs.newest }}
         run: |
           set -eu
+          # A release candidate (vX.Y.Z-rc.N) is a pre-release and never "Latest":
+          # `newest` is false for it, so --latest=false holds as well.
+          kind=()
+          case "$VERSION" in *-rc.*) kind=(--prerelease) ;; esac
           if gh release view "v$VERSION" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             echo "v$VERSION already released; continuing"
           else
@@ -202,7 +206,7 @@ jobs:
               > "$RUNNER_TEMP/notes.md"
             gh release create "v$VERSION" --repo "$GITHUB_REPOSITORY" --target "$COMMIT" \
               --title "Still v$VERSION" --notes-file "$RUNNER_TEMP/notes.md" --generate-notes \
-              --latest="$NEWEST"
+              --latest="$NEWEST" "${kind[@]}"
           fi
 
       - id: archive

@@ -120,6 +120,7 @@
       "not_claimed": "No trading result is claimed: automated trading was evaluated on simulated replays, and no profit or performance is promised. A live order placed under the new authority path, and the undo of a recorded deposit or withdrawal, have not been recorded as observed. Several fixes from the final week, including starting new work from one sentence, the new outcome rubric, approving changes together and line-only delegations, were verified by tests and sandbox runs but their improvement in daily use has not been measured. Homebrew and installer checks of the published archive happen only after publication, and an owner-observed Homebrew upgrade has not been recorded. In the pre-release simulated-shop runs, with a Korean owner profile and an English request, Claude Code sometimes replied in Korean and the work was recorded as partly done, and two Codex runs that left the cart as asked were not recorded as a success for a reason not captured (#2262), and switching the Main AI during a Codex re-check can show the cancelled check instead of the new one (#2261)."
     }
   ],
+  "candidates": [],
   "unpublished": [
     {
       "version": "0.10.1",

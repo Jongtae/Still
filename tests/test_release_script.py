@@ -415,6 +415,130 @@ class ReleaseScriptTests(unittest.TestCase):
                 release.register(self.root, source, patch, commit, sha, '2026-11-02', '')
         self.assertEqual((self.snapshot(), (self.root / release.MANIFEST).read_text(encoding='utf-8')), before)
 
+    def prepare_candidate(self, in_tree='9.0.0rc1', tag_version='9.0.0-rc.1'):
+        """What a candidate's preparation PR does: PEP 440 in the tree, SemVer in the manifest."""
+        self.prepare(version=tag_version)
+        pyproject = self.root / release.PYPROJECT
+        pyproject.write_text(re.sub(r'^version = "[^"]+"$', f'version = "{in_tree}"',
+                                    pyproject.read_text(encoding='utf-8'), count=1, flags=re.M),
+                             encoding='utf-8')
+
+    def test_a_release_candidate_is_publishable_under_the_same_checks(self):
+        self.publish_previous()
+        self.prepare_candidate()
+        self.assertEqual(release.check(self.root), '9.0.0-rc.1')
+        data = release.load_manifest(self.root)
+        del release.unpublished_entry(data, '9.0.0-rc.1')['not_claimed']
+        release.save_manifest(self.root, data)
+        with self.assertRaisesRegex(release.ReleaseError, 'not_claimed'):
+            release.check(self.root)
+
+    def test_a_candidate_needs_its_own_manifest_entry_and_a_newer_base(self):
+        previous = self.publish_previous()
+        self.prepare_candidate()
+        data = release.load_manifest(self.root)
+        release.unpublished_entry(data, '9.0.0-rc.1')['version'] = '9.0.0-rc.2'
+        release.save_manifest(self.root, data)
+        with self.assertRaisesRegex(release.ReleaseError, 'no unpublished entry'):
+            release.check(self.root)
+        # rc of a version that is not newer than a stable release is refused.
+        self.prepare_candidate(f"{previous['version']}rc1", f"{previous['version']}-rc.1")
+        with self.assertRaisesRegex(release.ReleaseError, 'not newer'):
+            release.check(self.root)
+
+    def test_only_a_well_formed_candidate_version_is_accepted(self):
+        self.publish_previous()
+        for in_tree in ('9.0.0rc0', '9.0.0rc01', '9.0.0-rc.1', '9.0.0a1', '9.0.0.dev1', '9.0.0rc'):
+            with self.subTest(in_tree=in_tree):
+                self.prepare(version='9.0.0')
+                pyproject = self.root / release.PYPROJECT
+                pyproject.write_text(re.sub(r'^version = "[^"]+"$', f'version = "{in_tree}"',
+                                            pyproject.read_text(encoding='utf-8'), count=1, flags=re.M),
+                                     encoding='utf-8')
+                with self.assertRaises(release.ReleaseError):
+                    release.check(self.root)
+
+    def test_a_candidate_is_prepared_on_main_only(self):
+        self.publish_previous()
+        self.prepare_candidate()
+        with self.assertRaisesRegex(release.ReleaseError, 'main only'):
+            release.check(self.root, 'maint/9.0')
+        source = self.root / 'source'
+        (source / 'docs').mkdir(parents=True)
+        shutil.copy(self.root / release.MANIFEST, source / release.MANIFEST)
+        with self.assertRaisesRegex(release.ReleaseError, 'release candidate'):
+            release.register(self.root, source, '9.0.0-rc.1', COMMIT, SHA, '2026-11-02', '')
+
+    def test_the_two_spellings_of_a_candidate_version_agree(self):
+        for tag_version, in_tree in (('1.0.0-rc.1', '1.0.0rc1'), ('1.2.3-rc.12', '1.2.3rc12')):
+            self.assertEqual(release.candidate_tag_version(in_tree), tag_version)
+            self.assertEqual(release.candidate_in_tree_version(tag_version), in_tree)
+
+    def test_a_candidate_is_never_the_newest_release(self):
+        """What keeps it off the formula, the installer pin, the README pin, the site and "Latest"."""
+        self.publish_previous()
+        self.assertFalse(release.newest(self.root, '99.0.0-rc.1'))
+        self.assertTrue(release.newest(self.root, '99.0.0'))
+
+    def test_candidate_notes_say_how_to_opt_in_and_how_to_go_back(self):
+        self.publish_previous()
+        self.prepare_candidate()
+        text = release.notes(self.root, '9.0.0-rc.1', '')
+        self.assertIn('archive/refs/tags/v9.0.0-rc.1.tar.gz', text)
+        self.assertIn('uv tool install --force', text)
+        self.assertIn('To go back', text)
+        self.assertIn('newest stable release', text)
+        self.prepare()
+        self.assertNotIn('Try this release candidate', release.notes(self.root, '9.0.0', ''))
+
+    def test_recording_a_candidate_moves_nothing_that_owners_install(self):
+        """A candidate cannot move the formula, the installer, the READMEs or the stable record."""
+        previous = self.publish_previous()
+        formula = self.root / release.FORMULA
+        formula.parent.mkdir(parents=True, exist_ok=True)
+        formula.write_text(release.render_formula(previous['version'], 'd' * 64), encoding='utf-8')
+        before = (self.snapshot(), formula.read_text(encoding='utf-8'))
+        stable = json.dumps(release.load_manifest(self.root)['published'])
+        self.prepare_candidate()
+        following = release.record(self.root, '9.0.0-rc.1', COMMIT, SHA, '2026-11-02', '')
+        self.assertEqual(following, '9.0.0-rc.2')
+        self.assertEqual((self.snapshot(), formula.read_text(encoding='utf-8')), before)
+        data = release.load_manifest(self.root)
+        self.assertEqual(json.dumps(data['published']), stable)
+        [row] = data['candidates']
+        self.assertEqual((row['version'], row['tag'], row['commit'], row['archive_sha256'], row['state']),
+                         ('9.0.0-rc.1', 'v9.0.0-rc.1', COMMIT, SHA, 'candidate'))
+        self.assertEqual(release.newest_published(data)['version'], previous['version'])
+        [placeholder] = data['unpublished']
+        self.assertEqual(placeholder['version'], '9.0.0-rc.2')
+        self.assertIsNone(placeholder['archive_sha256'])
+        self.assertEqual(release.project_version(self.root), '9.0.0rc2')
+        self.assertNotEqual(release.project_version(self.root), release.candidate_in_tree_version('9.0.0-rc.1'))
+
+    def test_a_recorded_candidate_cannot_be_published_twice(self):
+        self.publish_previous()
+        self.prepare_candidate()
+        release.record(self.root, '9.0.0-rc.1', COMMIT, SHA, '2026-11-02', '')
+        self.prepare_candidate()
+        data = release.load_manifest(self.root)
+        data['candidates'] = [{'version': '9.0.0-rc.1'}]
+        release.save_manifest(self.root, data)
+        with self.assertRaisesRegex(release.ReleaseError, 'already records the candidate'):
+            release.check(self.root)
+
+    def test_a_final_release_still_follows_its_candidates(self):
+        self.publish_previous()
+        self.prepare_candidate()
+        release.record(self.root, '9.0.0-rc.1', COMMIT, SHA, '2026-11-02', '')
+        self.prepare(version='9.0.0')
+        self.assertEqual(release.check(self.root), '9.0.0')
+        self.assertTrue(release.newest(self.root, '9.0.0'))
+        following = release.record(self.root, '9.0.0', COMMIT, SHA, '2026-11-09', 'https://github.com/Jongtae/Still/pull/99')
+        self.assertEqual(following, '9.0.1')
+        data = release.load_manifest(self.root)
+        self.assertEqual(release.newest_published(data)['version'], '9.0.0')
+        self.assertIn('AGENTOS_VERSION="9.0.0"', (self.root / release.INSTALLER).read_text(encoding='utf-8'))
+
     def test_pin_moves_every_readme_installer_url(self):
         release.pin(self.root, COMMIT)
         for name in release.READMES:
@@ -664,6 +788,29 @@ class ReleaseWorkflowShapeTests(unittest.TestCase):
         text = WORKFLOW.read_text(encoding='utf-8')
         self.assertNotIn('homebrew-agentos', text)
         self.assertNotIn('TAP', text)
+
+    def test_a_release_candidate_is_a_pre_release_and_never_latest(self):
+        """#2283: the same workflow and approval; `newest` is false for it, so every install path stays put."""
+        create = self.step('gh release create')
+        self.assertIn('*-rc.*) kind=(--prerelease)', create['run'])
+        self.assertIn('--latest="$NEWEST" "${kind[@]}"', create['run'])
+        check = next(step for step in self.jobs['prepare']['steps'] if step.get('id') == 'check')['run']
+        self.assertIn('[0-9A-Za-z.-]+', check)
+        publish = self.jobs['publish']
+        self.assertEqual(publish['environment'], 'release')
+        gated = [step.get('id') or step['name'] for step in publish['steps']
+                 if step.get('if') == "steps.newest.outputs.newest == 'true'"]
+        self.assertEqual(len(gated), 3, 'formula, installer pin and site stay behind `newest`')
+
+    def test_the_release_branch_pattern_accepts_a_candidate_and_only_that(self):
+        check = next(step for step in self.jobs['prepare']['steps'] if step.get('id') == 'check')['run']
+        pattern = re.search(r"sed -nE '([^']+)'", check)[1]
+        for head, issue in (('release/12-v1.0.0-rc.1', '12'), ('release/12-v1.0.0', '12')):
+            out = subprocess.run(['sed', '-nE', pattern], input=head + '\n', capture_output=True, text=True).stdout
+            self.assertEqual(out.strip(), issue, head)
+        for head in ('release/12', 'feature/12-v1.0.0-rc.1', 'release/x-v1.0.0-rc.1'):
+            out = subprocess.run(['sed', '-nE', pattern], input=head + '\n', capture_output=True, text=True).stdout
+            self.assertEqual(out.strip(), '', head)
 
     def test_every_wait_is_bounded(self):
         self.assertIn('timeout-minutes', self.jobs['publish'])

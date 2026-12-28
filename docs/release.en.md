@@ -281,8 +281,41 @@ required) also targets `refs/heads/maint/*`. `validate` and `install-smoke` run
 on pull requests to and pushes on `maint/*`, and every pushed commit keeps its
 own `validate` run (#292).
 
-RC tags (`vX.Y.Z-rc.N`) are not handled by the workflow: create them by hand
-with `gh release create --prerelease` and do not record them as published.
+## Release candidates
+
+A release candidate `vX.Y.Z-rc.N` (#2283) goes through the same workflow, the
+same checks and the same owner approval as a release, and never becomes what a
+normal install gives. Prepare it from `main` only, like steps 1–4, with these
+differences:
+
+- The in-tree version in `pyproject.toml` is PEP 440, `X.Y.ZrcN`; the tag, the
+  manifest entry, the milestone and the branch use the SemVer form:
+  `vX.Y.Z-rc.N`, a `vX.Y.Z-rc.N` milestone and `release/<issue>-vX.Y.Z-rc.N`.
+  `scripts/dev/release.py check` maps one to the other and refuses a malformed
+  version, a base `X.Y.Z` that is not newer than the newest stable release, a
+  candidate already recorded, and a maintenance line.
+- The `unpublished` manifest entry named `X.Y.Z-rc.N` carries `carries` and
+  `not_claimed` as for a release. The release notes gain a generated
+  *Try this release candidate* section: how to install it and how to go back.
+- After approval the workflow tags the commit, creates a GitHub **pre-release**
+  that is not marked latest (`--prerelease --latest=false`), and measures the
+  archive twice. It does **not** write the Homebrew formula, move
+  `scripts/install.sh`, the README pins or the release-status sentences, or
+  deploy the site: `release.py newest` is false for a candidate.
+- The record PR moves the entry to the `candidates` list of
+  `docs/release-manifest.json` with its commit and archive SHA-256, and sets the
+  in-tree version to the next candidate placeholder (`X.Y.Z-rc.N+1`,
+  `X.Y.Zrc{N+1}`). `published` keeps meaning stable releases, so the installer
+  pin test, `tests/test_upgrade_safety_net_2137.py` and the step-back check
+  keep meaning the latest stable release.
+- Opt in: the notes give a `uv tool install --force` command for the tag
+  archive, to be compared with the SHA-256 in `candidates`. Go back: run the
+  one-line installer of the README again; it installs the newest stable
+  release. Moving owner data back to an older build is not promised, so back it
+  up first.
+
+The final release is prepared afterwards as usual (`X.Y.Z`); its in-tree
+version replaces the candidate placeholder.
 
 ## Evidence classes
 
