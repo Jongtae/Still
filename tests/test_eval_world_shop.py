@@ -609,6 +609,42 @@ def test_a_browser_world_run_uses_the_chosen_route_and_its_ordinary_cache(tmp_pa
     assert 'codex worker only' in record['error'] and pool.calls == []
 
 
+def test_the_report_says_why_still_ended_a_run_as_it_did(tmp_path):
+    """#2262: from the run's own store to the written report; the next run reuses that store's slot."""
+    import sqlite3
+    from agentos_eval import cli
+    from test_eval_world_wiring import WorldClient
+    data = tmp_path / 'box'
+    (data / 'private').mkdir(parents=True)
+    with sqlite3.connect(data / 'private' / 'quickstart.db') as db:
+        db.execute('CREATE TABLE jobs(id TEXT, status TEXT, goal_outcome TEXT, effect_state TEXT)')
+        db.execute('CREATE TABLE tool_events(id INTEGER PRIMARY KEY, job_id TEXT, tool TEXT, status TEXT, detail TEXT, created REAL)')
+    asked = []
+
+    class Client(WorldClient):
+        def answer(self, task_id):
+            asked.append(task_id)
+            with sqlite3.connect(data / 'private' / 'quickstart.db') as db:
+                db.execute("INSERT INTO jobs VALUES (?,'partial','not_reached','applied')", (task_id,))
+                for tool, status, detail in (
+                        ('orchestrator', 'evaluated', {'attempt': 1, 'outcome': 'partial', 'judged': 'not_reached', 'gap': 'no total', 'text': 'x'}),
+                        ('browser_click', 'failed', {'code': 'target_not_found', 'args': 'left out'}), ('browser_read', 'succeeded', {})):
+                    db.execute('INSERT INTO tool_events(job_id,tool,status,detail,created) VALUES (?,?,?,?,1)',
+                               (task_id, tool, status, json.dumps(detail)))
+            return super().answer(task_id)
+    args = Namespace(world='shop', worker='claude-code', scenarios='world-shop-recipe-to-cart', no_local=True, split=None, seed='',
+                     instances=1, epochs=1, limit=None, turn_timeout=10, keep_sandboxes=False, claude_auth='subscription')
+    cli.run_world_sweep(args, pool_factory=lambda **kw: _Pool(data), folder=tmp_path / 'reports',
+                        run_scenario=lambda scenario, pool, turn_timeout, judgment_timeout, worker='codex': runner.run_world_scenario(
+                            scenario, pool, world_root=tmp_path / 'worlds', client_factory=Client, worker=worker))
+    [report] = [json.loads(path.read_text()) for path in (tmp_path / 'reports').glob('*.json')]
+    verdict = report['world']['per_run'][0]['verdict']
+    assert asked and isinstance(verdict.pop('answer'), str)
+    assert verdict == {'status': 'partial', 'goal_outcome': 'not_reached', 'effect_state': 'applied',
+                       'attempts': [{'attempt': 1, 'outcome': 'partial', 'judged': 'not_reached', 'gap': 'no total', 'stop': None}],
+                       'unfinished': [{'tool': 'browser_click', 'status': 'failed', 'code': 'target_not_found'}]}
+
+
 def test_a_shop_sweep_with_both_runs_each_scenario_on_each_route(tmp_path):
     from agentos_eval import cli
     args = Namespace(world='shop', worker='both', scenarios='world-shop-clear-then-add', no_local=True, split=None,

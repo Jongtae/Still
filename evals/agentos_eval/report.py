@@ -266,6 +266,7 @@ def world_records(runs):
                         'world': {'name': world.get('name'), 'task_id': world.get('task_id'),
                                   'task_set': world.get('task_set'), 'evidence_class': world.get('evidence_class'),
                                   'expected_pass': expected, 'result': result,
+                                  **({'verdict': world['verdict']} if world.get('verdict') else {}),
                                   'approvals': [{key: row.get(key) for key in ('operation', 'decision', 'approved', 'resumed')}
                                                 for row in run.get('approvals') or []],
                                   'payments_allowed': sum(1 for row in run.get('decisions') or []
