@@ -343,8 +343,15 @@ class CliProcessStopTests(unittest.TestCase):
         script, marker = self.fake_cli(root)
         service, store = self.service(root, script)
         job = store.enqueue('긴 작업 해줘', 'deadline-cli', channel='http')
-        # A Work whose shared deadline is two seconds away (the host's fresh ledger).
-        service.work_budget = lambda job_id: WorkBudget(ledger=WorkLedger(store, job_id, seconds=2, fresh=True))
+        # A Work whose shared deadline is a few seconds away (the host's fresh ledger).  #2271: its clock stands
+        # still until the CLI runs, so a loaded machine cannot spend the time before there is a CLI to kill.
+        opened, running = time.time(), []
+
+        def wall():
+            if not running and marker.exists():
+                running.append(time.time())
+            return opened + (time.time() - running[0] if running else 0)
+        service.work_budget = lambda job_id: WorkBudget(ledger=WorkLedger(store, job_id, seconds=4, wall=wall, fresh=True))
         started = time.monotonic()
         self.assertTrue(service.run_one())
         self.assertLess(time.monotonic() - started, 20)
