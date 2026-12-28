@@ -681,6 +681,7 @@ TERMS_ORDERED_TIMEOUT_SECONDS = 90.0
 #: the owner's AI may still choose the concrete values.
 LINE_DIRECTION_PROPOSITION = prompt('line_change_direction')
 WATCH_CLOSED_PROPOSITION = prompt('watch_closed')
+FIRST_RESULT_PROPOSITION = prompt('first_result')
 #: SEC-LOOP-01 (#657), ARCH-THIN-01 (#820): the one outcome judgment of a Work -
 #: did the reply serve the owner's message, given the conversation?  Step
 #: bookkeeping is evidence for it, never a verdict of its own.
@@ -1648,6 +1649,18 @@ class ConversationJudgments:
         return Judgment(JUDGMENT_UNAVAILABLE if verdict == 'unknown' else verdict,
                         source=decision.confidence.provider or decision.outcome)
 
+
+    def first_result_told(self, goal, result, offer=None, work_id=None):
+        """May the owner see the first result of a check they set up, though nothing needs them (#2276)?
+
+        The caller holds that nothing of this check reached them yet and how often it runs.
+        """
+        context = self._context('first-check-result', {'check_goal': goal or '', 'accepted_offer': offer or 'none',
+                                                       'run_result': result or ''}, work_id=work_id)
+        decision = self.engine.judge(context, FIRST_RESULT_PROPOSITION)
+        verdict = self.policy.binary(decision)
+        return Judgment(JUDGMENT_UNAVAILABLE if verdict == 'unknown' else verdict,
+                        source=decision.confidence.provider or decision.outcome)
 
     def closed_for_today(self, facts, work_id=None):
         """Did a repeating run establish that its work cannot be done for the rest of today (#2204)?

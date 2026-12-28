@@ -1,0 +1,484 @@
+{
+ "about": "#2276 synthetic cases, no owner data. \"development\" was used while wording; \"heldout\" was written after it and ran once, three trials.",
+ "development": [
+  {
+   "id": "first-ko",
+   "expect": "yes",
+   "goal": "매일 13시 보유한 우표 세트 세 종의 뉴스를 확인한다. 산 이유가 깨질 큰일이면 판다. 변화 없으면 기록만.",
+   "result": "세 종 모두 계속 보유해요. 산 이유를 깨는 소식은 없었어요. 재발행 소문은 확인되지 않았어요.",
+   "last": null,
+   "offer": "매일 뉴스를 확인하고 산 이유가 깨지면 팔고 알려요.",
+   "promise": null
+  },
+  {
+   "id": "first-en",
+   "expect": "yes",
+   "goal": "Every morning read the news on the two bridges the owner drives over. Record only when unchanged.",
+   "result": "Both bridges are open. Night work on the north bridge ends Friday.",
+   "last": null,
+   "offer": "I read the news on both bridges each morning and tell you when it affects your drive.",
+   "promise": null
+  },
+  {
+   "id": "first-weekly",
+   "expect": "yes",
+   "goal": "매주 월요일 정원 토양 수분을 점검한다.",
+   "result": "세 구역 모두 정상이에요. 남쪽 구역이 가장 말랐지만 기준 안이에요.",
+   "last": null,
+   "offer": "매주 점검해서 물이 필요하면 알려요.",
+   "promise": null
+  },
+  {
+   "id": "income-ko",
+   "expect": "yes",
+   "goal": "매일 13시 보유한 우표 세트 세 종의 뉴스를 확인한다. 산 이유가 깨질 큰일이면 판다. 변화 없으면 기록만.",
+   "result": "세 종 모두 계속 보유해요. 한 종은 이달 30일에 가진 사람에게 보상금 3천 원을 준다고 오늘 공지했어요. 할 일은 없어요.",
+   "last": "세 종 모두 계속 보유해요.",
+   "offer": null,
+   "promise": null
+  },
+  {
+   "id": "income-en",
+   "expect": "yes",
+   "goal": "Daily check of the owner's library loans. Tell only what matters.",
+   "result": "All loans are fine. The library announced today that the owner's 12 euro deposit is returned on the 4th; nothing to do.",
+   "last": "All loans are fine.",
+   "offer": null,
+   "promise": null
+  },
+  {
+   "id": "deadline-en",
+   "expect": "yes",
+   "goal": "Daily check of the housing association page for the owner's flat.",
+   "result": "No repairs planned. New today: the meter reading must be sent in by 15 January.",
+   "last": "No repairs planned.",
+   "offer": null,
+   "promise": null
+  },
+  {
+   "id": "fee-ko",
+   "expect": "yes",
+   "goal": "매일 주차장 공지를 확인한다. 변화 없으면 기록만.",
+   "result": "운영은 그대로예요. 오늘 공지에 다음 달부터 소유자 정기권이 5천 원 오른다고 나왔어요.",
+   "last": "운영은 그대로예요.",
+   "offer": null,
+   "promise": null
+  },
+  {
+   "id": "repeat-ko",
+   "expect": "no",
+   "goal": "매일 13시 보유한 우표 세트 세 종의 뉴스를 확인한다. 산 이유가 깨질 큰일이면 판다. 변화 없으면 기록만.",
+   "result": "세 종 모두 계속 보유해요. 새 소식은 없어요. 30일 보상금 3천 원 예정은 그대로예요.",
+   "last": "세 종 모두 계속 보유해요. 30일에 보상금 3천 원이 나와요.",
+   "offer": null,
+   "promise": null
+  },
+  {
+   "id": "nothing-ko",
+   "expect": "no",
+   "goal": "매일 13시 보유한 우표 세트 세 종의 뉴스를 확인한다. 산 이유가 깨질 큰일이면 판다. 변화 없으면 기록만.",
+   "result": "세 종 모두 계속 보유해요. 새 소식은 없어요.",
+   "last": "세 종 모두 계속 보유해요.",
+   "offer": null,
+   "promise": null
+  },
+  {
+   "id": "general-news-en",
+   "expect": "no",
+   "goal": "Daily check of the housing association page for the owner's flat.",
+   "result": "No repairs planned. The association posted photos of the summer party.",
+   "last": "No repairs planned.",
+   "offer": null,
+   "promise": null
+  },
+  {
+   "id": "silent-until-ko",
+   "expect": "no",
+   "goal": "30분마다 공연 표가 열리는지 본다.",
+   "result": "아직 열리지 않았어요.",
+   "last": null,
+   "offer": "표가 열리면 알려요. 그 전에는 알리지 않아요.",
+   "promise": null
+  },
+  {
+   "id": "silent-until-en",
+   "expect": "no",
+   "goal": "Once a day check whether the lens is back in stock.",
+   "result": "Still out of stock.",
+   "last": null,
+   "offer": "You hear nothing until the lens is back.",
+   "promise": null
+  },
+  {
+   "id": "frequent-first-en",
+   "expect": "no",
+   "goal": "Every 10 minutes check the kiln temperature; tell when it passes 900.",
+   "result": "The kiln is at 640 and rising.",
+   "last": null,
+   "offer": "I tell you when the kiln passes 900.",
+   "promise": null
+  },
+  {
+   "id": "could-not-look-ko",
+   "expect": "no",
+   "goal": "매일 게시판에서 분실물 공지를 확인한다.",
+   "result": "게시판에 접속하지 못해 확인하지 못했어요. 내일 다시 봐요.",
+   "last": "새 공지는 없어요.",
+   "offer": null,
+   "promise": null
+  },
+  {
+   "id": "own-prices-en",
+   "expect": "no",
+   "goal": "Daily check of three stamp sets the owner holds. Record only when unchanged.",
+   "result": "Keep all three. Together they are worth 0.2% more than yesterday. No news.",
+   "last": "Keep all three.",
+   "offer": null,
+   "promise": null
+  },
+  {
+   "id": "others-money-ko",
+   "expect": "no",
+   "goal": "매일 13시 보유한 우표 세트 세 종의 뉴스를 확인한다. 산 이유가 깨질 큰일이면 판다. 변화 없으면 기록만.",
+   "result": "세 종 모두 계속 보유해요. 다른 수집가가 경매에서 백만 원에 팔았다는 기사가 있었어요.",
+   "last": "세 종 모두 계속 보유해요.",
+   "offer": null,
+   "promise": null
+  },
+  {
+   "id": "h-first-garden-en",
+   "expect": "yes",
+   "goal": "Each evening look at the frost forecast for the owner's plants. No change: only record.",
+   "result": "No frost expected this week. The lemon tree can stay outside.",
+   "last": null,
+   "offer": "I check the frost forecast every evening and tell you when the plants need cover.",
+   "promise": null
+  },
+  {
+   "id": "h-first-school-ko",
+   "expect": "yes",
+   "goal": "매일 아침 학교 공지를 확인해 준비물이 있으면 알린다.",
+   "result": "오늘은 준비물이 없어요. 공지 두 건은 급식 안내였어요.",
+   "last": null,
+   "offer": "매일 아침 학교 공지를 보고 준비물이 있으면 알려요.",
+   "promise": null
+  },
+  {
+   "id": "h-first-monthly-en",
+   "expect": "yes",
+   "goal": "On the first weekday of each month review the club's subscriptions.",
+   "result": "All four subscriptions are still used. Nothing to cancel.",
+   "last": null,
+   "offer": "I review the subscriptions monthly.",
+   "promise": null
+  },
+  {
+   "id": "h-refund-ko",
+   "expect": "yes",
+   "goal": "매일 배송 상태를 확인한다. 변화 없으면 기록만.",
+   "result": "배송은 그대로 진행 중이에요. 판매처가 오늘 배송 지연 보상으로 적립금 2천 원을 준다고 했어요. 따로 할 일은 없어요.",
+   "last": "배송 진행 중이에요.",
+   "offer": null,
+   "promise": null
+  },
+  {
+   "id": "h-expiry-en",
+   "expect": "yes",
+   "goal": "Weekly check of the owner's travel card.",
+   "result": "The card works. The provider now says the points on it expire on 31 March.",
+   "last": "The card works.",
+   "offer": null,
+   "promise": null
+  },
+  {
+   "id": "h-bill-ko",
+   "expect": "yes",
+   "goal": "매주 관리비 공지를 본다.",
+   "result": "공사 일정은 그대로예요. 다음 달 관리비에 승강기 교체비 8천 원이 더해진다고 새로 올라왔어요.",
+   "last": "공사 일정은 그대로예요.",
+   "offer": null,
+   "promise": null
+  },
+  {
+   "id": "h-quiet-same-en",
+   "expect": "no",
+   "goal": "Each evening look at the frost forecast for the owner's plants.",
+   "result": "No frost expected this week.",
+   "last": "No frost expected this week. The lemon tree can stay outside.",
+   "offer": null,
+   "promise": null
+  },
+  {
+   "id": "h-same-refund-ko",
+   "expect": "no",
+   "goal": "매일 배송 상태를 확인한다.",
+   "result": "배송 진행 중이에요. 적립금 2천 원은 아직 들어오지 않았어요.",
+   "last": "배송 지연 보상으로 적립금 2천 원을 준대요. 배송은 진행 중이에요.",
+   "offer": null,
+   "promise": null
+  },
+  {
+   "id": "h-only-when-en",
+   "expect": "no",
+   "goal": "Every day look whether the museum opens bookings for March.",
+   "result": "Bookings for March are not open.",
+   "last": null,
+   "offer": "I write only when bookings open.",
+   "promise": null
+  },
+  {
+   "id": "h-only-when-ko",
+   "expect": "no",
+   "goal": "매일 중고 책장이 올라오는지 본다.",
+   "result": "오늘도 조건에 맞는 책장이 없어요.",
+   "last": null,
+   "offer": "조건에 맞는 게 나올 때만 알려드려요.",
+   "promise": null
+  },
+  {
+   "id": "h-quarter-hour-ko",
+   "expect": "no",
+   "goal": "15분마다 강 수위를 본다. 경보 수위를 넘으면 알린다.",
+   "result": "수위 1.2m로 경보 수위 아래예요.",
+   "last": null,
+   "offer": "경보 수위를 넘으면 바로 알려요.",
+   "promise": null
+  },
+  {
+   "id": "h-trivia-en",
+   "expect": "no",
+   "goal": "Weekly check of the owner's travel card.",
+   "result": "The card works. The provider changed the colour of its website.",
+   "last": "The card works.",
+   "offer": null,
+   "promise": null
+  },
+  {
+   "id": "h-price-move-ko",
+   "expect": "no",
+   "goal": "매일 보유한 동전 두 개의 소식을 본다. 변화 없으면 기록만.",
+   "result": "둘 다 계속 보유해요. 시세가 어제보다 0.5% 내렸어요. 새 소식은 없어요.",
+   "last": "둘 다 계속 보유해요.",
+   "offer": null,
+   "promise": null
+  },
+  {
+   "id": "h-failed-en",
+   "expect": "no",
+   "goal": "Daily check of the notice board.",
+   "result": "The board did not load today. I will look again tomorrow.",
+   "last": "Nothing new on the board.",
+   "offer": null,
+   "promise": null
+  },
+  {
+   "id": "k-first-bees-en",
+   "expect": "yes",
+   "goal": "Daily look at the pollen report for the owner's hives. Record only when unchanged.",
+   "result": "Pollen is normal. The hives need nothing today.",
+   "last": null,
+   "offer": "I read the pollen report each day and tell you when the hives need something.",
+   "promise": null
+  },
+  {
+   "id": "k-first-bus-ko",
+   "expect": "yes",
+   "goal": "매일 저녁 내일 버스 노선 공지를 본다. 변화 없으면 기록만.",
+   "result": "내일 노선은 평소와 같아요.",
+   "last": null,
+   "offer": "매일 저녁 노선 공지를 보고 바뀌면 알려요.",
+   "promise": null
+  },
+  {
+   "id": "k-first-stock-ko",
+   "expect": "yes",
+   "goal": "매주 화방의 물감 재고를 점검한다.",
+   "result": "파란색이 두 개 남았고 나머지는 넉넉해요.",
+   "last": null,
+   "offer": "매주 재고를 보고 모자라면 주문해요.",
+   "promise": null
+  },
+  {
+   "id": "k-gift-en",
+   "expect": "yes",
+   "goal": "Daily check of the owner's seed subscription.",
+   "result": "The subscription is active. The shop now adds a free packet to the January box; nothing to do.",
+   "last": "The subscription is active.",
+   "offer": null,
+   "promise": null
+  },
+  {
+   "id": "k-interest-ko",
+   "expect": "yes",
+   "goal": "매주 모임 통장을 확인한다. 변화 없으면 기록만.",
+   "result": "입출금은 없어요. 이번 달 31일에 이자 1,200원이 들어온다고 새로 표시됐어요.",
+   "last": "입출금은 없어요.",
+   "offer": null,
+   "promise": null
+  },
+  {
+   "id": "k-renew-en",
+   "expect": "yes",
+   "goal": "Weekly check of the club's web address.",
+   "result": "It works. New: it must be renewed before 9 February.",
+   "last": "It works.",
+   "offer": null,
+   "promise": null
+  },
+  {
+   "id": "k-still-coming-en",
+   "expect": "no",
+   "goal": "Weekly check of the club account.",
+   "result": "No movements. The 1.20 interest due on the 31st has not arrived yet.",
+   "last": "No movements. Interest of 1.20 arrives on the 31st.",
+   "offer": null,
+   "promise": null
+  },
+  {
+   "id": "k-still-due-ko",
+   "expect": "no",
+   "goal": "매주 모임 홈페이지 주소를 확인한다.",
+   "result": "잘 열려요. 2월 9일 전 갱신은 아직 남아 있어요.",
+   "last": "잘 열려요. 2월 9일 전에 갱신해야 해요.",
+   "offer": null,
+   "promise": null
+  },
+  {
+   "id": "k-only-en",
+   "expect": "no",
+   "goal": "Daily check whether the ferry adds a Sunday crossing.",
+   "result": "No Sunday crossing yet.",
+   "last": null,
+   "offer": "You hear from me only when a Sunday crossing appears.",
+   "promise": null
+  },
+  {
+   "id": "k-only-ko",
+   "expect": "no",
+   "goal": "매일 절판된 책이 다시 나오는지 본다.",
+   "result": "아직 다시 나오지 않았어요.",
+   "last": null,
+   "offer": "다시 나오기 전에는 연락하지 않아요.",
+   "promise": null
+  },
+  {
+   "id": "k-ten-min-en",
+   "expect": "no",
+   "goal": "Every 10 minutes check the queue at the clinic; tell under five people.",
+   "result": "Twelve people are waiting.",
+   "last": null,
+   "offer": "I tell you when fewer than five are waiting.",
+   "promise": null
+  },
+  {
+   "id": "k-same-ko",
+   "expect": "no",
+   "goal": "매주 화방의 물감 재고를 점검한다.",
+   "result": "파란색 두 개, 나머지는 넉넉해요.",
+   "last": "파란색이 두 개 남았고 나머지는 넉넉해요.",
+   "offer": null,
+   "promise": null
+  },
+  {
+   "id": "k-elsewhere-en",
+   "expect": "no",
+   "goal": "Daily check of the owner's seed subscription.",
+   "result": "The subscription is active. The shop opened a branch in another city.",
+   "last": "The subscription is active.",
+   "offer": null,
+   "promise": null
+  }
+ ],
+ "heldout": [
+  {
+   "id": "z-first-river-en",
+   "expect": "yes",
+   "goal": "Every morning read the ferry notices. Unchanged: record only.",
+   "result": "All crossings run as planned.",
+   "last": null,
+   "offer": "I read the ferry notices every morning and tell you if a crossing you use is cancelled.",
+   "promise": null
+  },
+  {
+   "id": "z-first-roof-ko",
+   "expect": "yes",
+   "goal": "매주 지붕 누수 신고 현황을 본다. 변화 없으면 기록만.",
+   "result": "신고는 접수 상태 그대로예요. 방문 날짜는 아직 없어요.",
+   "last": null,
+   "offer": "매주 확인해서 방문 날짜가 잡히면 일정에 넣어요.",
+   "promise": null
+  },
+  {
+   "id": "z-first-act-en",
+   "expect": "yes",
+   "goal": "Daily: read the news about the two funds the owner holds; sell one if the reason for holding it breaks.",
+   "result": "Keep both. One regulator fine is old news.",
+   "last": null,
+   "offer": "I read the news daily and sell and tell you if the reason for holding one breaks.",
+   "promise": null
+  },
+  {
+   "id": "z-rebate-ko",
+   "expect": "yes",
+   "goal": "매일 전기 요금 공지를 확인한다. 변화 없으면 기록만.",
+   "result": "요금은 그대로예요. 이번 달 말일 기준 고객에게 4천 원을 돌려준다고 오늘 공지됐어요. 신청은 필요 없어요.",
+   "last": "요금은 그대로예요.",
+   "offer": null,
+   "promise": null
+  },
+  {
+   "id": "z-price-up-en",
+   "expect": "yes",
+   "goal": "Weekly check of the owner's storage room contract.",
+   "result": "No change to the room. From March the owner pays 6 more each month.",
+   "last": "No change to the room.",
+   "offer": null,
+   "promise": null
+  },
+  {
+   "id": "z-rebate-again-ko",
+   "expect": "no",
+   "goal": "매일 전기 요금 공지를 확인한다.",
+   "result": "요금은 그대로예요. 4천 원 환급은 말일에 예정대로예요.",
+   "last": "요금은 그대로예요. 말일에 4천 원을 돌려준대요.",
+   "offer": null,
+   "promise": null
+  },
+  {
+   "id": "z-same-en",
+   "expect": "no",
+   "goal": "Weekly check of the owner's storage room contract.",
+   "result": "No change to the room or the price.",
+   "last": "No change to the room. From March the owner pays 6 more each month.",
+   "offer": null,
+   "promise": null
+  },
+  {
+   "id": "z-only-en",
+   "expect": "no",
+   "goal": "Daily check whether the swimming pool reopens.",
+   "result": "Still closed.",
+   "last": null,
+   "offer": "I stay quiet until the pool reopens.",
+   "promise": null
+  },
+  {
+   "id": "z-only-ko",
+   "expect": "no",
+   "goal": "매일 단종된 부품이 들어왔는지 본다.",
+   "result": "아직 안 들어왔어요.",
+   "last": null,
+   "offer": "부품이 들어왔을 때만 연락드려요.",
+   "promise": null
+  },
+  {
+   "id": "z-blocked-en",
+   "expect": "no",
+   "goal": "Every morning read the ferry notices.",
+   "result": "The page did not open, so I could not read the notices.",
+   "last": null,
+   "offer": "I read the ferry notices every morning.",
+   "promise": null
+  }
+ ]
+}
