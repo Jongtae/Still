@@ -219,9 +219,9 @@ submit/Enter intent is gated, and page-triggered submits use the native guard.
 - Chromium now installs the self-set state in every document-start guard,
   including after navigation, using the same guard source as WebKit.
 - A cancelled non-payment form is reported once, for its submitting step.
-  Its host-held reference expires after the approval window (600 seconds),
-  without making a new approval request. Other reads/navigation continue;
-  submitting again is a new attempt. Payment holds retain their behavior.
+  Other reads/navigation continue. The page keeps the held form while it lives;
+  the session bounds how long the page is kept (#2206, *An approval that ended*
+  below). Payment holds retain their behavior.
 - Pre-dispatch API effect/work-mode/intranet checks (including code-run claims), connector claim/authority
   checks and browser target rechecks release unused write receipts to
   `not_run`. They restore only the original unexpired exact approval when no
@@ -408,7 +408,7 @@ state and clears its held reference before its one permitted release.
 `Capabilities` teardown previously destroyed the live DOM before an approved
 Work could continue. `AgentService` now retains that Work's existing session
 in host memory while its exact request remains pending, with a daemon timer
-bounded to the existing ten-minute native hold window. The next capabilities
+bounded to that request's or its approval's own ten minutes. The next capabilities
 instance takes the session and rebinds its budget/approval context. Expired,
 stopped or mismatched requests cannot recover it; expiry closes the session.
 No typed values or DOM are added to durable state. Reads before approval keep
@@ -416,6 +416,29 @@ working without repeating the input or replacing the approval request. The
 existing exclusive browser-profile lease remains occupied during this bounded
 wait; this change does not add parallel browser sessions. A service/worker
 restart loses the live form and cannot reconstruct or submit it from its digest.
+
+### An approval that ended, and a no (#2206)
+
+Before the owner is asked about a held submit, that submit gets a `held` receipt
+of its own, and the receipt of the step that set it off names it. From then on,
+in that Work:
+
+- Only an approval of exactly that submit sends it. A later judgment that it is
+  reversible, a lifted loss cap, or an approval of the press that repeats it does
+  not. Its page keeps handing every submit to the write gate.
+- `self_set_writes.step_state` is the one read of what is known: made, unknown,
+  approved, waiting, declined, or ended (held and not sent, with no answer that
+  stands). The refusal of a repeated step says which.
+- When the approval expired, was replaced by another request or was withdrawn,
+  the same step leads to one new request. While the page still holds the form,
+  the step is not made again and the code that asks has no way to release. When
+  the page is gone, the step goes through the gate as a new one.
+- A no is recorded as `declined`. The same submit is not sent and not asked
+  about again, unless the owner's own newer words ask for it. Those words only
+  open a new request.
+- A release the page refuses because the form is gone or changed sent nothing,
+  so the approval stands until its own expiry. Any other failed release is
+  unknown and is never repeated.
 
 ### Settings polling and reuse
 

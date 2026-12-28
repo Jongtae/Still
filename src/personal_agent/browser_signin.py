@@ -320,10 +320,22 @@ class BrowserSignin:
         from .browser_session import keyed_step_binding
         return keyed_step_binding(service.store,binding)
 
+    def standing_request(self, job, digest):
+        """``('approved' or 'waiting', until)`` for the request of exactly this step that still stands, or None (#2206)."""
+        service=self.service
+        row=self._approval_of(job,digest)
+        if row:return 'approved',float(row.get('issued_at') or 0)+PAYMENT_APPROVAL_SECONDS
+        row=next((item for item in step_items(service._browser_request(job['id']),'requested') if item.get('digest')==digest
+                  and item.get('generation')==service._owner_generation(service.issuer_owner_id(job))),{})
+        until=float(row.get('requested_at') or 0)+PAYMENT_APPROVAL_SECONDS
+        return ('waiting',until) if time.time()<=until else None
+
     def _step_approval(self, job, binding, db=None):
         """The approval the owner issued for exactly this step of this Work while it can still be spent, or None."""
+        return self._approval_of(job,self.service._browser_step_keys(binding)['digest'],db)
+
+    def _approval_of(self, job, digest, db=None):
         service=self.service
-        digest=service._browser_step_keys(binding)['digest']
         row=next((item for item in step_items((service.store.config(BROWSER_REQUESTS_KEY,{},db=db) or {}).get(job['id']),'issued')
                   if hmac.compare_digest(str(item.get('digest','')),digest)),None)
         if row is None:return None
@@ -692,6 +704,9 @@ class BrowserSignin:
             left_out=[' '.join(step_words(item)[0].split()) for item in offered if item not in chosen]
             current=(not service.work_stopped(work_id) and time.time()<=float(row.get('requested_at',0))+PAYMENT_APPROVAL_SECONDS
                      and row.get('generation',service._owner_generation(service.issuer_owner_id(job)))==service._owner_generation(service.issuer_owner_id(job)))
+            if not approve:
+                from .self_set_writes import declined
+                declined(service,work_id,offered)
             if not approve or not current:
                 with service.store.db() as db:
                     db.execute('BEGIN IMMEDIATE')

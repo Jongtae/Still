@@ -86,13 +86,95 @@ def scoped_binding(binding):
             'state_digest': hashlib.sha256(json.dumps([binding['action'],binding['state_digest']]).encode()).hexdigest()}
 
 
+def submit_state(service, job, binding):
+    """``step_state`` of the held submit ``binding`` names."""
+    return step_state(service, job, service._browser_step_keys(scoped_binding(binding))['digest'])
+
+
 def pending_submit(service, job, binding, *, issued=False):
-    row = service._browser_request(job['id']) or {}
-    return (row.get('action') == ACTION and row.get('source_action') == 'browser_submit'
-            and row.get('state') in (('issued',) if issued else ('requested', 'issued'))
-            and row.get('digest') == service._browser_step_keys(scoped_binding(binding))['digest']
-            and time.time() < row.get('requested_at', 0) + 600
-            and not service.work_stopped(job['id']))
+    """Until when this held submit's approval can be answered or spent (``issued``: only spent), else 0."""
+    if service.work_stopped(job['id']):
+        return 0
+    state, until = submit_state(service, job, binding)
+    return until if state in (('approved',) if issued else ('waiting', 'approved')) else 0
+
+
+def step_state(service, job, digest):
+    """``(state, time)``: what is known of one step or held submit of this Work; the one read every rule uses (#2206).
+
+    ``made`` (it went out), ``unknown`` (it may have), ``approved`` or ``waiting`` (until the time), ``declined`` (at the
+    time), ``ended`` (held, not sent, and no answer stands), or None.  A step that set off a held submit names it in its
+    receipt and is what that submit is, told apart as ``sent`` and ``held`` for ``made`` and ``waiting``.
+    """
+    with service.store.db() as db:
+        rows = [(row['status'], json.loads(row['detail']), row['created']) for row in db.execute(
+            "SELECT status,detail,created FROM tool_events WHERE job_id=? AND tool=? AND json_extract(detail,'$.digest')=? "
+            "AND status NOT IN ('not_run','rejected') ORDER BY id", (job['id'], ACTION, digest))]
+    known = {status for status, _detail, _at in rows}
+    submit = next((detail.get('submit') for status, detail, _at in reversed(rows) if status == 'held'), None)
+    if 'observed' in known:
+        return 'made', None
+    if known - {'held', 'declined'} or 'held' in known and not submit:
+        return 'unknown', None
+    if submit and submit != digest:
+        state, at = step_state(service, job, submit)
+        return {'made': 'sent', 'waiting': 'held'}.get(state, state), at
+    standing = service.browser_signin.standing_request(job, digest)
+    if standing:
+        return standing
+    declined_at = max((at for status, _detail, at in rows if status == 'declined'), default=None)
+    return ('declined', declined_at) if declined_at else ('ended', None) if known else (None, None)
+
+
+def submits_asked(service, job):
+    """Whether the owner was asked about a held submit of this Work: its page then hands every submit to the gate."""
+    with service.store.db() as db:
+        return db.execute("SELECT 1 FROM tool_events WHERE job_id=? AND tool=? AND status='held' LIMIT 1",
+                          (job['id'], ACTION)).fetchone() is not None
+
+
+def _hold_submit(service, job, digest, press):
+    """Record a submit once, before the owner is asked about it, and in the receipt of the step (ticket ``press``) that set it off."""
+    with service.store.db() as db:
+        db.execute('BEGIN IMMEDIATE')
+        db.execute("INSERT INTO tool_events(job_id,tool,status,detail,created) SELECT ?,?,'held',?,? WHERE NOT EXISTS ("
+                   "SELECT 1 FROM tool_events WHERE job_id=? AND tool=? AND status='held' AND json_extract(detail,'$.digest')=?)",
+                   (job['id'], ACTION, json.dumps({'digest': digest, 'submit': digest}), time.time(), job['id'], ACTION, digest))
+        if press:
+            db.execute("UPDATE tool_events SET status='held',detail=json_set(detail,'$.submit',?) WHERE id=? AND job_id=? "
+                       "AND tool=? AND status IN ('dispatching','observed')", (digest, press['event'], job['id'], ACTION))
+
+
+def declined(service, job_id, items):
+    """Record the owner's no to the held submits among these requests (#2206)."""
+    with service.store.db() as db:
+        for item in items:
+            if item.get('source_action') == 'browser_submit':
+                db.execute('INSERT INTO tool_events(job_id,tool,status,detail,created) VALUES (?,?,?,?,?)',
+                           (job_id, ACTION, 'declined', json.dumps({'digest': item['digest']}), time.time()))
+
+
+def _asked_for_since(service, job, since, operation, target, names, values):
+    """Whether what the owner typed after their no asks for this very step.  It allows a new request, never the step."""
+    store, whole = service.store, json.dumps(values, ensure_ascii=False)
+    said = [row['message'] for row in store.newer_owner_messages(job['id'], at=since, relayed=False)
+            if (store.job(row['id']) or {}).get('created', 0) > since]
+    if not said or len(whole) > PRESS_REQUESTED_VALUES_LIMIT:
+        return False
+    try:
+        from .browser_session import page_reference
+        from .conversation_handoff import JUDGMENT_YES
+        return service.decision_judge.press_requested(
+            '\n'.join(said), operation, tuple(names), job['id'], page=service._redact_known_secrets(page_reference(target)),
+            values=service._redact_known_secrets(whole)).outcome == JUDGMENT_YES
+    except Exception:
+        return False
+
+
+#: #2206: what a step made again is told, by ``step_state``: ``(message, code)``.
+REPEATED = {'made': ('replayed', 'effect_replayed'), 'sent': ('replayed', 'effect_replayed'),
+            'unknown': ('unknown', 'effect_replayed'), 'declined': ('declined', 'owner_declined'),
+            'held': ('submit_held', 'approval_required')}
 
 
 def recheck(service, job, ticket, *, db=None):
@@ -130,10 +212,10 @@ def recheck(service, job, ticket, *, db=None):
 
 
 def _effect_replayed(db, work_id, digest):
-    # Only a pre-dispatch release or definitive refusal proves no effect happened.
-    # All other outcomes (including held, unknown and dispatching) block replay.
+    # Only a pre-dispatch release, a definitive refusal or a held submit proves no effect happened.
+    # All other outcomes (including unknown and dispatching) block replay.
     return any(json.loads(row['detail']).get('digest') == digest for row in db.execute(
-        "SELECT detail FROM tool_events WHERE job_id=? AND tool=? AND status NOT IN ('not_run','rejected')",
+        "SELECT detail FROM tool_events WHERE job_id=? AND tool=? AND status NOT IN ('not_run','rejected','held','declined')",
         (work_id, ACTION)))
 
 
@@ -266,7 +348,7 @@ OWNER_HISTORY_CHARS = 4000
 
 
 def authorize(service, job, binding, connection, operation, target, names=(), *, effect=None, description=None, request=True, values=None,
-              note='', require_note=False, link=False, form_method='', href='', caps_only=False, declared=None):
+              note='', require_note=False, link=False, form_method='', href='', caps_only=False, declared=None, press=None, ask_only=False):
     """``declared`` (#2110): what the step said a press does (``read`` or ``navigate``).  It decides nothing here;
     a press no judgment classified keeps it on its approval request, so an answer that did not need the step
     can withdraw the request.
@@ -280,7 +362,17 @@ def authorize(service, job, binding, connection, operation, target, names=(), *,
     reached cap on the page's site every link press (``link`` or ``href``) is followed, never pressed: following
     a link is a GET navigation and no page handler runs, and a navigation is a read that no cap holds.
     ``form_method`` (#1192): the method of the press's form from the same snapshot, given to the
-    press-effect judgment as evidence; it decides nothing on its own."""
+    press-effect judgment as evidence; it decides nothing on its own.
+    ``press`` (#2206): the write ticket of the step that set off a held submit.  ``ask_only``: that step was made again
+    while its submit is still held, so the owner is asked if no request stands; it always raises, never a ticket."""
+    scoped = scoped_binding(binding)
+    digest = service._browser_step_keys(scoped)['digest']
+    submit = operation == 'browser_submit'
+    # #2206: a submit the owner was asked about stays irreversible, whatever is judged or lifted since: only an
+    # approval of exactly it sends it.
+    asked = submit and step_state(service, job, digest)[0] is not None
+    if asked:
+        effect, caps_only = 'irreversible', False
     barrier = service.__dict__.get('_native_intake_barriers', {}).get(job['id'])
     awaiting = barrier is not None and barrier.pending()
     browser_press = connection is None and operation in ('browser_click', 'browser_type')
@@ -324,7 +416,7 @@ def authorize(service, job, binding, connection, operation, target, names=(), *,
         barrier.wait()
     sources = service.store.outside_content_sources(job['id'])
     marked = bool(sources)
-    if not cap_code and not marked and not awaiting and (not service.unattended_work(job) or not service.self_set_run(job)):
+    if not asked and not cap_code and not marked and not awaiting and (not service.unattended_work(job) or not service.self_set_run(job)):
         return None
     from .browser_session import action_input_safe
     scopes = list(connection) if isinstance(connection, (list, tuple)) else [connection] if connection else []
@@ -362,7 +454,7 @@ def authorize(service, job, binding, connection, operation, target, names=(), *,
         barrier.wait()
         sources = service.store.outside_content_sources(job['id'])
         marked = bool(sources)
-        if not cap_code and not marked and (not service.unattended_work(job) or not service.self_set_run(job)):
+        if not asked and not cap_code and not marked and (not service.unattended_work(job) or not service.self_set_run(job)):
             return None
     if effect == 'payment' and (service.unattended_work(job) or not (marked and browser_press)):
         raise not_run(ToolError(msg('write_allowances.payment'), 'unattended_run'))
@@ -423,8 +515,6 @@ def authorize(service, job, binding, connection, operation, target, names=(), *,
     # judgment or reversibility does); the owner is shown why they are asked.
     covered = (reversible or requested) and not cap_code
     owner_steers = len(steers) if requested and not cap_code else None
-    scoped = scoped_binding(binding)
-    digest = service._browser_step_keys(scoped)['digest']
     # #2125: a press or typing step's own preview already carries its address and target; a held submit's does not.
     shown = f'{target}\n{description}' if operation == 'browser_submit' else description
     label = service._redact_known_secrets(shown if cap_press and description else
@@ -438,11 +528,16 @@ def authorize(service, job, binding, connection, operation, target, names=(), *,
         label += '\n' + service._redact_known_secrets(marked_lines(sources, values, label))
     if cap_code:
         label += '\n\n' + authority.refusal_text(cap_code)
-    with service.store.db() as db:
-        if _effect_replayed(db, job['id'], digest):
-            raise not_run(ToolError(msg('write_allowances.replayed'), 'effect_replayed'))
+    ready = service._exact_effect_step_ready(job, scoped)
+    if submit and request and not ask_only and not covered and not ready:
+        _hold_submit(service, job, digest, press)
+    state, at = step_state(service, job, digest)
+    if state in REPEATED and not (
+            state == 'declined' and _asked_for_since(service, job, at, operation, target, names, values)):
+        told, code = REPEATED[state]
+        raise not_run(ToolError(msg('write_allowances.' + ('step_made' if state == 'made' and browser_press else told)), code))
     approval = service.browser_signin._step_approval(job, scoped) if not covered and not allowed else None
-    if not covered and not allowed and not service._exact_effect_step_ready(job, scoped):
+    if ask_only or not covered and not allowed and not ready:
         asks = not service.unattended_work(job) or service.self_set_write_wait(job)
         if require_note and not note and asks:
             # #953 (owner choice 2026-11-17): no approval request without the AI's plain words.
@@ -450,11 +545,12 @@ def authorize(service, job, binding, connection, operation, target, names=(), *,
             from .code_run import APPROVAL_NOTE_REQUIRED
             raise not_run(ToolError(STEP_WORDS_REQUIRED if browser_press else APPROVAL_NOTE_REQUIRED, 'approval_note_required'))
         looks = declared if effect is None and not cap_code and operation == 'browser_click' else None
-        if request:service._request_browser_step(job, scoped, label, **({'declared_effect': looks} if looks else {}))
+        if request and not ready:service._request_browser_step(job, scoped, label, **({'declared_effect': looks} if looks else {}))
         # #2223: the worker's other changes of this kind can be confirmed on the same card, so it asks for them now.
         from .browser_signin import TOGETHER_ACTIONS
         more = request and binding['action'] in TOGETHER_ACTIONS and not service.unattended_work(job)
-        raise not_run(ToolError(msg('write_allowances.wait_together' if more else 'write_allowances.wait'), 'approval_required'))
+        raise not_run(ToolError(msg('write_allowances.submit_held' if submit else 'write_allowances.wait_together' if more
+                                    else 'write_allowances.wait'), 'approval_required'))
     with service.store.db() as db:
         db.execute('BEGIN IMMEDIATE')
         if allowed and any(allowance(service,key,db=db) != mode for key,mode in modes.items()):
@@ -505,7 +601,7 @@ def release(service, job, ticket):
                     service.store.put(BROWSER_REQUESTS_KEY, rows, db=db)
 
 
-def finished(service, job, ticket, *, observed=True, rejected=False, held=False):
+def finished(service, job, ticket, *, observed=True, rejected=False):
     if not ticket:
         return
     service.__dict__.get('_self_set_unspent', {}).pop(ticket['event'], None)
@@ -517,7 +613,7 @@ def finished(service, job, ticket, *, observed=True, rejected=False, held=False)
     with service.store.db() as db:
         db.execute('BEGIN IMMEDIATE')
         changed = db.execute("UPDATE tool_events SET status=? WHERE id=? AND job_id=? AND tool=? AND status='dispatching'",
-                             ('held' if held else 'rejected' if rejected else 'observed' if observed else 'unknown', ticket['event'], job['id'], ACTION)).rowcount
+                             ('rejected' if rejected else 'observed' if observed else 'unknown', ticket['event'], job['id'], ACTION)).rowcount
         if changed and ticket['allowance']:
             service.record_conversation_notice(text, job=notice_job, db=db)
     if changed and ticket['allowance']:

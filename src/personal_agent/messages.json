@@ -13447,6 +13447,30 @@
   "ja": "秘密の値を含めずに実行内容の全体を確認できないため、実行も承認の依頼もしていません。",
   "zh": "无法在不包含秘密值的情况下完整审核请求，因此未执行，也未请求批准。"
  },
+ "write_allowances.submit_held": {
+  "ko": "이 단계가 보내려던 양식은 붙잡아 두었고 아직 보내지 않았어요. 소유자가 승인하면 한 번 보내요.",
+  "en": "The form this step would send is held and has not been sent. It is sent once, after the owner approves it.",
+  "ja": "この操作が送ろうとしたフォームは保留中で、まだ送信していません。所有者が承認すると一度だけ送信します。",
+  "zh": "此步骤要提交的表单已暂存，尚未发送。所有者批准后仅发送一次。"
+ },
+ "write_allowances.declined": {
+  "ko": "소유자가 이 양식을 보내지 말라고 했어요. 보내지 않았고, 소유자가 새로 부탁하지 않으면 다시 묻지 않아요.",
+  "en": "The owner said no to sending this form. It was not sent, and they are not asked again unless they newly ask for it.",
+  "ja": "所有者がこのフォームの送信を断りました。送信しておらず、所有者が改めて頼まない限り再度確認しません。",
+  "zh": "所有者拒绝发送此表单。表单未发送，除非所有者重新提出，否则不会再次询问。"
+ },
+ "write_allowances.unknown": {
+  "ko": "이 변경은 시도했지만 결과를 확인하지 못했어요. 다시 하지 않으니 지금 상태를 먼저 확인해 주세요.",
+  "en": "This change was attempted and its outcome is unknown. It is not repeated; check the current state first.",
+  "ja": "この変更は試みましたが、結果を確認できていません。繰り返さないので、まず現在の状態を確認してください。",
+  "zh": "此更改已尝试，但结果未知。不会重复执行，请先查看当前状态。"
+ },
+ "write_allowances.step_made": {
+  "ko": "이 누르기나 입력은 이미 했고 다시 하지 않아요. 결과는 페이지를 읽어 확인해 주세요.",
+  "en": "This press or typing was already made and is not repeated. Read the page to see what it did.",
+  "ja": "このクリックまたは入力はすでに行ったため、繰り返しません。結果はページを読んで確認してください。",
+  "zh": "此点击或输入已执行，不会重复。请读取页面查看结果。"
+ },
  "write_allowances.replayed": {
   "ko": "이미 보낸 변경은 다시 보내지 않아요.",
   "en": "This change has already been dispatched and will not be repeated.",
@@ -15216,6 +15240,18 @@
   "en": "Check the actual state at the destination and the Work receipts before requesting another change.",
   "ja": "再度変更を依頼する前に、接続先の状態と作業記録を確認してください。",
   "zh": "再次请求变更前，请核对目标服务的实际状态及工作记录。"
+ },
+ "refusal.declined.title": {
+  "ko": "소유자가 하지 말라고 한 변경이에요.",
+  "en": "The owner said no to this change.",
+  "ja": "所有者が断った変更です。",
+  "zh": "所有者已拒绝此更改。"
+ },
+ "refusal.declined.action": {
+  "ko": "보내지 않았어요. 필요하면 새로 부탁해 주세요.",
+  "en": "It was not sent. Ask for it again if you want it.",
+  "ja": "送信していません。必要なら改めて依頼してください。",
+  "zh": "更改未发送。如有需要，请重新提出。"
  },
  "refusal.already_sent.title": {
   "ko": "같은 변경에 대한 기존 기록이 있어요.",

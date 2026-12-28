@@ -7,7 +7,6 @@ paired refusal: only a ``browser_open`` declared ``read``/``navigate`` is releas
 navigation); a press, typing, a held or self-set submit, a payment and the non-page routes stay held.
 """
 import json
-import time
 
 import pytest
 
@@ -178,7 +177,7 @@ def test_a_leftover_self_set_submit_is_not_pressed_by_a_later_open():
     driver.url = ORIGIN + '/checkout-forwarded'
     driver.hold(1)
     driver.cancelled = None
-    sess._self_set_submit = (dict(driver.held), 'Send', time.time() + 600, False)
+    sess._self_set_submit = bs.HeldSubmit(dict(driver.held), 'Send', None)
     page = sess.open({'url': ORIGIN + '/checkout-forwarded', 'effect': 'read'})
     assert page['title'] == '빠른 결제', 'the open ran as a read'
     assert driver.posts == [] and not [entry for entry in driver.log if entry[0] == 'release']

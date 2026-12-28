@@ -2062,8 +2062,6 @@ class Worker:
 
     def take_cancelled(self, record=None):
         """The cancelled submit not yet reported, once; ``record`` is one a script just read."""
-        if getattr(self, '_held_until', float('inf')) <= time.monotonic():
-            self.held = None
         if record is not None:
             self.receive_cancelled(record)
         found, self.cancelled = self.cancelled, None
@@ -2071,7 +2069,6 @@ class Worker:
             return None
         self.reported = (self.reported + [found['id']])[-64:]
         self.held = found
-        self._held_until = time.monotonic() + 600 if found.get('payment') is False else float('inf')
         return {key: found[key] for key in ('dom', 'method', 'action', 'page', 'state', 'basis', 'payment', 'fieldNames')
                 if key in found}
 
@@ -2755,8 +2752,6 @@ class Worker:
         submit, or ``submit_changed``.
         """
         form = command.get('form') if isinstance(command.get('form'), dict) else {}
-        if getattr(self, '_held_until', float('inf')) <= time.monotonic():
-            self.held = None
         held = self.held
         if held is None or any(str(form.get(key)) != str(held.get(key)) for key in ('dom', 'method', 'action', 'page', 'state')):
             return self.fail(ident, 'submit_changed')
