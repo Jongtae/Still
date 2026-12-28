@@ -2400,8 +2400,8 @@ class PreparationsService:
 
         A run that asked the owner for a location would otherwise continue on
         the answer and run the cancelled preparation's goal again.
-        ``by_work``: the Work that asked, when it was not the owner's own button.  Only the owner's word ends a
-        run: a scheduled run that cancels its own schedule, or another's, still finishes and reports.
+        ``by_work``: the Work whose settings change this is.  With no owner present a scheduled run can cancel only
+        its own schedule, and it still finishes and reports; every other cancel is the owner's typed or confirmed word.
         """
         service=self.service
         asked=service.store.job(by_work) if by_work else None
@@ -2411,7 +2411,7 @@ class PreparationsService:
             running={found['id']:dict(found) for found in db.execute(
                 'SELECT id,state,last_run_job_id FROM preparations WHERE state=?',(prep.STATE_RUNNING,))}
             row=service.preparations.cancel(preparation_id,db=db,include_lineage=include_lineage)
-            if by_work is None or (asked and service.owner_typed_work(asked)):
+            if not (asked and service.unattended_work(asked)):
                 for stopped in set(row['stopped_rows'])&set(running):self.stop_run(db,running[stopped])
         self.withdraw_cancelled_location(row)
         for other in row.get('stopped_rows') or ():

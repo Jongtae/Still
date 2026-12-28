@@ -1134,6 +1134,11 @@ class CancelTests(_Case):
         typed = self.store.enqueue('그 예약 그만해', 'typed-cancel', f'telegram:{GENERATION}', CHAT, owner_typed=True)
         self.service.preparation_request({'operation': 'cancel', 'id': row['id'], 'by_work': typed})
         self.assertTrue(self.service.work_stopped(work))
+        # A change the owner confirmed counts too when a retry or a continuation, which nobody typed, proposed it.
+        row, work = self.running()
+        continued = self.store.enqueue('그 예약 그만해', 'continued-cancel', f'telegram:{GENERATION}', CHAT)
+        self.service.preparation_request({'operation': 'cancel', 'id': row['id'], 'by_work': continued})
+        self.assertTrue(self.service.work_stopped(work))
 
     def test_a_cancel_of_another_row_leaves_a_running_run_alone(self):
         _row, work = self.running()
