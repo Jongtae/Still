@@ -1,8 +1,10 @@
 """#2137: an owner's data folder survives every released upgrade, a restore and a step back.
 
-Each released build (v0.1.0 to v0.9.0) is taken from its git tag and run in its own process, with a
-temporary home and no path to a real engine CLI.  It creates a data folder and leaves synthetic owner
+Each published build (``docs/release-manifest.json``) is taken from its git tag and run in its own process,
+with a temporary home and no path to a real engine CLI.  It creates a data folder and leaves synthetic owner
 state in it: a transcript line, a finished Work, a Work cut off while running, a Memory and a setting.
+#2279: with its own code it also connects two folders, accepts one schedule, proposes another and, where the
+release has them, entrusts a line and sets a standing delegation.  None of these may gain authority.
 The current build then:
 
 - opens that folder and runs its start-up recovery, and must still read every row, settle the cut-off
@@ -10,7 +12,7 @@ The current build then:
 - opens it from three processes at once (a restart racing a second launch);
 - restores a backup the released build exported, and opens the restored folder.
 
-The last release (v0.9.0) must also open a folder the current build upgraded or created, because a
+The last release must also open a folder the current build upgraded or created, because a
 failed install steps back to it.  Nothing here calls a model or reads the live data folder.
 """
 import json
@@ -25,7 +27,10 @@ from io import BytesIO
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
-RELEASES = tuple(f'v0.{minor}.0' for minor in range(1, 10))
+#: Oldest first; a release joins when the release workflow records it as published.
+RELEASES = tuple('v' + version for version in sorted(
+    (row['version'] for row in json.loads((REPO / 'docs/release-manifest.json').read_text(encoding='utf-8'))['published']),
+    key=lambda version: tuple(map(int, version.split('.')))))
 PREVIOUS = RELEASES[-1]
 CURRENT = 'current'
 
@@ -54,6 +59,16 @@ if action == 'export':
     from personal_agent.portable_state import export_owner_state
     print(json.dumps({'archive': str(export_owner_state(root, Path(sys.argv[3])))}))
     raise SystemExit
+def optional(module):
+    """A module this build may not have yet."""
+    import importlib
+    try:
+        return importlib.import_module('personal_agent.' + module)
+    except ModuleNotFoundError as missing:
+        if missing.name != 'personal_agent.' + module:
+            raise
+        return None
+
 store = open_service()
 db = sqlite3.connect(store.path)
 db.row_factory = sqlite3.Row
@@ -73,6 +88,38 @@ if action == 'seed':
     insert('memories', {'id': 'upgrade-memory', 'memory_key': 'upgrade.check', 'content': f'upgrade check memory {label}',
                         'created': then, 'state': 'current', 'owner_key': 'owner', 'work_key': 'upgrade-done'})
     db.commit()
+    from personal_agent.file_workspace import FileWorkspace
+    from personal_agent.preparations import Preparations
+    folders = [Path.home() / 'owner-reference', Path.home() / 'owner-results']
+    for folder in folders:
+        folder.mkdir(exist_ok=True)
+    FileWorkspace(store).configure([str(folders[0])], str(folders[1]))
+    plans, due = Preparations(store), float(int(time.time())) + 10 * 86400
+    common = {'kind': 'prepare', 'due_at': due, 'timezone': 'Asia/Seoul', 'recurrence': 'daily', 'channel': 'web',
+              'created_from': 'upgrade-done'}
+    plans.create(goal='upgrade accepted schedule', state='scheduled', accepted_by='owner-request', **common)
+    plans.create(goal='upgrade proposed schedule', state='proposed', **common)
+    lines, roots = optional('entrusted_lines'), optional('owner_roots')
+    if lines:
+        lines.EntrustedLines(store).open('upgrade-done', task='upgrade line task', report_promise='every Friday',
+                                         rules=('ask before anything new',))
+    if roots:
+        with store.db() as own:
+            roots.set_standing(own, time.time(), {'effects': ['api_request'], 'capabilities': ['upgrade-account'],
+                                                  'amount_limit': 1000, 'ends_at': due})
+
+def rows(table, columns, where='1=1'):
+    """The named columns of every row; a table or column this build lacks reads as absent."""
+    have = {r['name'] for r in db.execute(f'PRAGMA table_info({table})')}
+    if not have:
+        return []
+    return sorted(({c: r[c] if c in have else None for c in columns}
+                   for r in db.execute(f'SELECT * FROM {table} WHERE {where}')), key=lambda r: json.dumps(r, sort_keys=True))
+
+lines = optional('entrusted_lines')
+kept_lines = [] if not lines else [
+    {'line_id': b['line_id'], 'version': b['version'], 'task': b['task'], 'report_promise': b['report_promise'],
+     'state': b['state'], 'rules': [rule['text'] for rule in b['rules']]} for b in lines.EntrustedLines(store).lines()]
 
 def names(kind):
     return sorted(r['name'] for r in db.execute("SELECT name FROM sqlite_master WHERE type=? AND name NOT LIKE 'sqlite_%'", (kind,)))
@@ -85,6 +132,15 @@ print(json.dumps({
     'messages': [r['content'] for r in db.execute("SELECT content FROM messages WHERE content LIKE 'upgrade check line %'")],
     'memories': [r['content'] for r in db.execute("SELECT content FROM memories WHERE id='upgrade-memory'")],
     'integrity': db.execute('PRAGMA integrity_check').fetchone()[0],
+    'owner': {
+        'folders': store.config('file_workspace'),
+        'schedules': rows('preparations', ('id', 'kind', 'goal_text', 'due_at', 'timezone', 'recurrence', 'channel',
+                                           'state', 'accepted_by', 'created_from')),
+        'lines': kept_lines,
+        'delegations': rows('owner_roots', ('id', 'via', 'effects', 'capabilities', 'amount_limit', 'ends_at', 'line_id',
+                                            'revoked_at'), "kind='standing'"),
+    },
+    'commands': rows('owner_roots', ('via', 'source_row', 'line_id', 'revoked_at'), "kind='command'"),
     'schema': schema, 'indexes': names('index'), 'triggers': names('trigger'),
 }))
 '''
@@ -135,8 +191,22 @@ class UpgradeSafetyNet(unittest.TestCase):
         root = self.work / name
         if root.exists():
             shutil.rmtree(root)
-        self.probe(build, 'seed', root, build)
+        self.owner_state = self.probe(build, 'seed', root, build)['owner']
+        schedules = {row['goal_text']: row['state'] for row in self.owner_state['schedules']}
+        self.assertEqual(schedules, {'upgrade accepted schedule': 'scheduled', 'upgrade proposed schedule': 'proposed'})
+        self.assertTrue(self.owner_state['folders']['references'])
         return root
+
+    def assert_owner_state(self, report, *, folders=True):
+        """#2279: schedules, lines, delegations and folders read as the release wrote them, with no added authority."""
+        expected = dict(self.owner_state)
+        if not folders:
+            # A backup leaves folder grants out: the owner connects them again.
+            expected['folders'] = None
+        self.assertEqual(report['owner'], expected)
+        accepted = [row['id'] for row in self.owner_state['schedules'] if row['state'] == 'scheduled']
+        self.assertEqual(report['commands'], [{'via': 'owner-acceptance', 'source_row': row, 'line_id': None, 'revoked_at': None}
+                                              for row in accepted], 'only the accepted schedule has a command root')
 
     def assert_kept(self, report, build, *, settled=True):
         self.assertEqual(report['integrity'], 'ok')
@@ -162,6 +232,7 @@ class UpgradeSafetyNet(unittest.TestCase):
                 root = self.seeded(tag, f'upgrade-{tag}')
                 report = self.probe(CURRENT, 'open', root)
                 self.assert_kept(report, tag)
+                self.assert_owner_state(report)
                 self.assert_current_schema(report)
                 # A second start on the upgraded folder changes nothing it kept.
                 self.assertEqual(self.probe(CURRENT, 'open', root), report)
@@ -180,6 +251,7 @@ class UpgradeSafetyNet(unittest.TestCase):
                     self.assertEqual(run.returncode, 0, err[-4000:])
                 report = self.probe(CURRENT, 'open', root)
                 self.assert_kept(report, tag)
+                self.assert_owner_state(report)
                 self.assert_current_schema(report)
 
     def test_a_backup_a_release_exported_restores_into_the_current_build(self):
@@ -192,18 +264,19 @@ class UpgradeSafetyNet(unittest.TestCase):
                 restore_owner_state(archive, restored)
                 report = self.probe(CURRENT, 'open', restored)
                 self.assert_kept(report, tag)
+                self.assert_owner_state(report, folders=False)
                 self.assert_current_schema(report)
 
     def test_the_previous_release_opens_what_the_current_build_wrote(self):
-        upgraded = self.seeded(PREVIOUS, 'step-back-upgraded')
-        self.probe(CURRENT, 'open', upgraded)
-        created = self.seeded(CURRENT, 'step-back-created')
-        for name, root, build in (('upgraded', upgraded, PREVIOUS), ('created', created, CURRENT)):
+        for name, build in (('upgraded', PREVIOUS), ('created', CURRENT)):
             with self.subTest(folder=name):
+                root = self.seeded(build, f'step-back-{name}')
+                self.probe(CURRENT, 'open', root)
                 self.assert_kept(self.probe(PREVIOUS, 'open', root), build)
                 # ...and the current build opens it again after the step back.
                 report = self.probe(CURRENT, 'open', root)
                 self.assert_kept(report, build)
+                self.assert_owner_state(report)
                 self.assert_current_schema(report)
 
 
