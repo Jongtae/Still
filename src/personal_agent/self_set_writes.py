@@ -161,6 +161,11 @@ def was_declined(service, job, digest):
                           "AND json_extract(detail,'$.digest')=? LIMIT 1", (job['id'], ACTION, digest)).fetchone() is not None
 
 
+def declined_step(service, job, binding):
+    """``was_declined`` of the step ``binding`` names."""
+    return was_declined(service, job, service._browser_step_keys(scoped_binding(binding))['digest'])
+
+
 def _asked_for_since(service, job, since, operation, target, names, values):
     """Whether what the owner typed after their no asks for this very step.  It allows a new request, never the step."""
     store, whole = service.store, json.dumps(values, ensure_ascii=False)
@@ -403,7 +408,7 @@ def authorize(service, job, binding, connection, operation, target, names=(), *,
         if holding and browser_press:
             # #1849: every link press is followed (a GET navigation, no page handler runs), never pressed.  Any other
             # press is a change unless judged a read or navigation; an unanswered judgment is a change.
-            if (link or href) and operation == 'browser_click':
+            if (link or href) and operation == 'browser_click' and not asked:
                 from .browser_session import FOLLOW_LINK
                 return FOLLOW_LINK
             if effect is None:
@@ -438,7 +443,7 @@ def authorize(service, job, binding, connection, operation, target, names=(), *,
     # Browsing to read keeps its zero-question path. Use the existing minimized
     # judgment, never the owner's request/body, to classify a non-floor press.
     # Non-browser writes in owner Works skip this effect classification.
-    if not cap_code and not prejudged and (
+    if not asked and not cap_code and not prejudged and (
             (marked or awaiting) and browser_press or effect is None and service.self_set_run(job)):
         if link and connection is None and operation == 'browser_click':
             # #971: a GET navigation, opened like browser_open; no judgment and no ticket.

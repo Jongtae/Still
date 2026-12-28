@@ -59,11 +59,33 @@ both = pytest.mark.parametrize('step', ['browser_click', 'browser_type'], indire
 
 
 @both
+@pytest.mark.parametrize('outside', [False, True], ids=['', 'outside content read'])
 @pytest.mark.parametrize('judged', ['reversible', 'read', 'navigate', 'irreversible', None])
-def test_a_declined_step_is_neither_made_nor_asked_again(step, judged):
+def test_a_declined_step_is_neither_made_nor_asked_again(step, judged, outside):
+    """Once outside content was read, every press is judged anew; that judgment does not undo the no either."""
     step.answer('deny')
+    if outside:
+        step.run.store.mark_outside_content(step.run.job['id'], {'category': 'ai-connection'})
+        assert step.run.store.outside_content_sources(step.run.job['id'])
     assert [step.make(judged) for _ in range(2)] == ['owner_declined'] * 2
     assert not step.waiting()
+
+
+@pytest.mark.parametrize('declared', ['read', 'navigate', 'mutate'])
+def test_declined_typing_is_not_let_through_by_what_the_step_declares(run, declared):  # noqa: F811
+    """Through the browser tool: typing declared as no change does not reach the gate unless it was declined."""
+    run.begin('type')
+    typed = []
+    original = run.page.type
+    run.page.type = lambda *args, **kwargs: typed.append(args) or original(*args, **kwargs)
+
+    def write(effect):
+        with run.judged('irreversible', 'irreversible'), pytest.raises(ToolError) as refused:
+            run.browser.run('browser_type', {'target': 'Memo', 'text': 'one line', 'effect': effect, 'approval_note': 'Write it.'})
+        return refused.value.code
+    assert write('mutate') == 'approval_required'
+    Step.answer(SimpleNamespace(run=run, waiting=lambda: run.service._browser_request(run.job['id'])['offer_digest']), 'deny')
+    assert write(declared) == 'owner_declined' and typed == []
 
 
 @both
