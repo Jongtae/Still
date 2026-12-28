@@ -2730,6 +2730,22 @@
       "escalated_review": "Risk-triggered under the Development Constitution; each PR names whether it crosses an escalation boundary, and an escalated PR is merged by the owner.",
       "completion_rule": "All three completion criteria shown on live-twin replays of 2026-12-14 to 2026-12-18 (sandbox world, C6 class 6), each change merged on its own PR with required checks passing on its final head; then a closeout entry. Completing the program selects no successor.",
       "closeout": "Closed out 2026-12-21 on the owner's decision (#2057). Completion was judged on full-day live-twin replays of 2026-12-14 to 2026-12-18 (sandbox world, C6 class 6): every round on the replayed days recorded regime to method except a few single rounds the owner accepted, no entry was made without a signal, the one unexecuted signal on 2026-12-15 was the loss-ledger safety gate working, a sourced method was found, gated, adopted and traded end to end on 2026-12-16 and 2026-12-18, and the net-of-cost result was reported against cash, KODEX 200 and the recorded result. Merged on their own PRs: the units above and the intraday skill versions v20 to v30. Live account orders, widening authority, releases and deployment were not done; the live skill pin was not moved by this program; record misses continue as a follow-up (#2082). No successor is selected and the delivery heartbeat stayed paused throughout."
+    },
+    "V1-RC-01": {
+      "status": "owner-activated-goal-ready",
+      "issue": 2278,
+      "activated_by": {
+        "issue": 2278,
+        "date": "2026-12-28",
+        "reason": "In conversation on 2026-12-28 the owner agreed to the proposed 1.0 criteria, asked for them as a goal document and asked to carry the work through to the v1.0.0-rc.1 release."
+      },
+      "ordered_substeps": [],
+      "active_substeps": [],
+      "completed_substeps": [],
+      "allowed_authority": "Repository code, tests, evals, release tooling and documents that serve docs/release-1.0-goal.ko.md; one issue-linked PR per change; focused tests and budgeted sandbox runs on the owner's machine; normal squash merge after required checks. A unit that crosses a Constitution escalation boundary is merged by the owner after the Codex review of its exact final head. The owner approves every publication, including the release candidate.",
+      "non_goals": "Live account orders; any widening of a delegation, Grant or other authority; restarting or redeploying the owner's running Still; new account connections or paid use; the use period and outside trials after rc.1; publishing v1.0.0; trading results; a marketplace; native Windows; automatic successor selection.",
+      "escalated_review": "Risk-triggered under the Development Constitution; each PR names whether it crosses an escalation boundary, and an escalated PR is merged by the owner.",
+      "completion_rule": "v1.0.0-rc.1 is published as a pre-release after the owner's approval, and every criterion the goal document places before rc.1 is linked to its evidence on #2278; then a closeout entry. Completing the program selects no successor."
     }
   },
   "completion_claims": {},

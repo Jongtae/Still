@@ -27,7 +27,7 @@
 
 | 일 | 이슈 | 남은 부분 (2026-12-28 확인) |
 | --- | --- | --- |
-| 업그레이드 시험 | [#2279](https://github.com/Jongtae/Still/issues/2279) | 전부 |
+| 업그레이드 시험 | [#2279](https://github.com/Jongtae/Still/issues/2279) | 시험은 이미 있음(#2147, v0.1.0~v0.9.0). v0.10.0과 그 뒤 버전, 예약·맡긴 일·위임·폴더 권한이 빠져 있음 |
 | 예약 실행 중지 | [#2203](https://github.com/Jongtae/Still/issues/2203) | 이미 돌고 있는 예약 실행. 주인이 시작한 일의 중지는 해결됨 |
 | 보내기 직전의 중지 | [#2205](https://github.com/Jongtae/Still/issues/2205) | 판정은 됐지만 아직 전달되지 않은 말, 판정이 불분명한 말 |
 | 끝난 승인 다시 묻기 | [#2206](https://github.com/Jongtae/Still/issues/2206) | 전부 |
