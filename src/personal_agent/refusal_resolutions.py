@@ -61,6 +61,7 @@ _stop('verify_effect', '''
     effect_unknown effect_route_unavailable press_unconfirmed peer_outcome_unknown
     check_state_unsaved code_run_interrupted code_run_timeout
 ''')
+_stop('declined', 'owner_declined')
 _stop('already_sent', 'effect_replayed api_effect_replayed payment_replayed compensation_exists')
 _stop('continue_work', '''
     attempt_budget turn_budget deadline deadline_exceeded browser_step_budget budget_unavailable

@@ -72,6 +72,7 @@ import subprocess
 import sys
 import threading
 import time
+from typing import NamedTuple
 import unicodedata
 from pathlib import Path
 from urllib.parse import parse_qsl, urlsplit, urlunsplit, unquote_plus
@@ -348,6 +349,20 @@ def held_submit_line(record):
     where, _ = mediate_url(page_reference(record.get('action')))
     kind = 'browser.held_submit' if record.get('payment') is False else 'browser.held_payment_submit'
     return msg(kind, where=page_label(where, 200) or '?')
+
+
+class StepInput(NamedTuple):
+    """The last press or typing sent to the page: its description, exact step and write ticket."""
+    description: str
+    press: dict | None = None
+    ticket: dict | None = None
+
+
+class HeldSubmit(NamedTuple):
+    """A non-payment submit the page holds for the owner, and the exact step that set it off (#2206)."""
+    record: dict
+    description: str
+    press: dict | None
 
 
 def approval_summary(words, line):
@@ -1264,7 +1279,7 @@ class BrowserSession:
             # exactly it; the page it led to is then read instead.
             if self._mutation_refusal(cancelled.get('page')):
                 return self.last
-            self._cancelled_submit(cancelled, self._last_input or '결제 양식 제출')
+            self._cancelled_submit(cancelled, self._last_input.description if self._last_input else '결제 양식 제출')
             self._last_input = None
             self._settle()
             return self._snapshot(requested_url)
@@ -1274,20 +1289,15 @@ class BrowserSession:
         pending = getattr(self, '_self_set_submit', None)
         if pending is None:
             return None
-        if time.time() >= pending[2]:
-            self._self_set_submit = None
-            return None
         ready = getattr(self.approvals, 'self_set_submit_ready', None)
-        if not callable(ready) or not ready(self._submit_binding(pending[0])):
+        if not callable(ready) or not ready(self._submit_binding(pending.record)):
             return None
-        if self._mutation_refusal(pending[0].get('page')) or (self.rehearsal is not None and self.rehearsal()):
+        if self._mutation_refusal(pending.record.get('page')) or (self.rehearsal is not None and self.rehearsal()):
             return None
         self._check()
         self._self_set_submit = None
-        # #1849 review: resumed for the reason it was held (a self-set run, or a loss cap only), not for whatever holds now.
-        caps_only = pending[3]
         try:
-            answer = self._cancelled_submit(pending[0], pending[1], resuming=True, caps_only=caps_only)
+            answer = self._cancelled_submit(pending.record, pending.description, resuming=True)
         except ToolError as exc:
             if exc.code != 'owner_steer_first':
                 raise
@@ -1296,6 +1306,23 @@ class BrowserSession:
             return None
         self._settle()
         return self._with_dialogs(observe_step(self._page_state(), answer, True), answer)
+
+    def _submit_gate(self, record, description, **how):
+        """The write gate's answer for the held submit ``record``."""
+        return self.approvals.self_set_write(
+            self._submit_binding(record), None, 'browser_submit', page_reference(record.get('page')), record.get('fieldNames', ()),
+            description=description + cancelled_note(record), note=held_submit_line(record), values=record,
+            form_method=str(record.get('method') or ''), **how)
+
+    def _ask_for_held_submit(self, press):
+        """#2206: the step ``press`` whose submit is still held is not made again: the owner is asked for that submit
+        when no request for it stands.  This only asks; whatever the gate answers, nothing here releases it."""
+        held = getattr(self, '_self_set_submit', None)
+        if held is None or held.press != press:
+            return
+        self._submit_gate(held.record, held.description, ask_only=True)
+        from .agent_runtime import not_run
+        raise not_run(ToolError(msg('write_allowances.submit_held'), 'approval_required'))
 
     def _mutation_refusal(self, url):
         return self.mutation_refusal(url) if self.mutation_refusal is not None else None
@@ -1331,7 +1358,7 @@ class BrowserSession:
     def _self_set_run(self):
         return bool(getattr(self.approvals, 'self_set_writes_required', lambda: False)())
 
-    def _cancelled_submit(self, record, description, depth=0, *, resuming=False, caps_only=None):
+    def _cancelled_submit(self, record, description, depth=0, *, resuming=False):
         """A payment-form submit the worker cancelled and holds (#698, #700).
 
         When the owner already approved exactly that form in that state, the
@@ -1342,7 +1369,7 @@ class BrowserSession:
 
         #1849 review: a non-payment submit (``payment is False``: the worker held it for the write gate, in a self-set
         run or for a loss cap) is always judged by the write gate, never as a payment: it gets no payment-autonomy
-        ticket or payment receipt.  ``caps_only`` is why it was held when it is resumed (``_self_set_submit``).
+        ticket or payment receipt.  One the owner was asked about goes only on an approval of exactly it (#2206).
         """
         record = record if isinstance(record, dict) else {}
         refusal = self._mutation_refusal(record.get('page'))
@@ -1351,12 +1378,13 @@ class BrowserSession:
         binding = self._submit_binding(record)
         gate=getattr(self.approvals,'self_set_write',None)
         if record.get('payment') is False and callable(gate):
-            if caps_only is None or not resuming:
-                caps_only = not self._self_set_run()
+            caps_only = not self._self_set_run()
+            known = getattr(self.approvals, 'self_set_submit_asked', None)
             prior = getattr(self, '_input_ticket', None) or {}
             if (caps_only and prior.get('authorized_by') == 'owner-step' and not resuming
                     and same_held_form(getattr(self, '_input_form', None), record)
-                    and set(step_origins(record.get('page'), record.get('action'))) <= set(prior.get('accounts') or ())):
+                    and set(step_origins(record.get('page'), record.get('action'))) <= set(prior.get('accounts') or ())
+                    and not (callable(known) and known(binding))):
                 # #1849 review: held only for a loss cap, this submit is the effect of the press the owner approved
                 # exactly: the same form in the same state, through every origin it goes through; the owner is not
                 # asked a second time.  Any other submit (another form, changed values) goes through the gate.
@@ -1364,32 +1392,27 @@ class BrowserSession:
                 if not callable(release):
                     raise ToolError(FAILED_TEXT, 'browser_failed')
                 return self._call(self._release_submit, release, record)
+            last = self._last_input or StepInput(description)
+            self._self_set_submit = None   # the page holds one submit, this one
             try:
-                ticket=gate(binding,None,'browser_submit',page_reference(record.get('page')),record.get('fieldNames',()),
-                            description=description+cancelled_note(record),
-                            note=held_submit_line(record),
-                            values=record,form_method=str(record.get('method') or ''),
-                            **({'caps_only': True} if caps_only else {}),
-                            **({'effect':'irreversible','request':False} if resuming else {}))
+                ticket = self._submit_gate(record, description, **({'caps_only': True} if caps_only else {}),
+                                           **({'effect': 'irreversible', 'request': False} if resuming else {'press': last.ticket}))
             except ToolError as exc:
-                if exc.code == 'approval_required' and not resuming:
-                    self._self_set_submit = (dict(record), description, time.time() + 600, caps_only)
+                if exc.code in ('approval_required', 'owner_declined') and not resuming:
+                    self._self_set_submit = HeldSubmit(dict(record), description, last.press)
                 raise
-            if ticket is None and resuming and caps_only:
-                # #1849 review: the cap that held it no longer holds; the owner's issued approval of exactly this
-                # submit is what releases it, spent once.
-                from .self_set_writes import scoped_binding
-                consume = getattr(self.approvals, 'consume', None)
-                if callable(consume):
-                    consume(scoped_binding(binding))
             release=getattr(self._driver(),'release_submit',None)
             if not callable(release):
                 self.approvals.self_set_write_release(ticket)
                 raise ToolError(FAILED_TEXT,'browser_failed')
             try:
                 answer=self._call(self._release_submit,release,record,write_ticket=ticket)
-            except ToolError:
-                self.approvals.self_set_write_finished(ticket,observed=False)
+            except ToolError as exc:
+                if exc.code == 'target_unavailable':
+                    # #2206: the page no longer has that form in that state, so nothing was sent; the approval still stands.
+                    self.approvals.self_set_write_release(ticket)
+                else:
+                    self.approvals.self_set_write_finished(ticket,observed=False)
                 raise
             self.approvals.self_set_write_finished(ticket)
             return answer
@@ -1833,13 +1856,13 @@ class BrowserSession:
         ask = getattr(self.approvals, 'unattended', None)
         return bool(callable(ask) and ask())
 
-    def _input(self, operation, description, write_ticket=None, form=None):
+    def _input(self, operation, description, press, write_ticket=None, form=None):
         """Run one click or type; a payment-form submit the worker cancelled asks the owner (#698).
 
         An approved step lets a submit of its target's payment form through;
         any other one is cancelled and handled by ``_cancelled_submit`` (#700).
         """
-        self._last_input = description
+        self._last_input = StepInput(description, press, write_ticket)
         # #233: the driver first (as for a navigation); the step's input goes to the page from the mark on.
         self._driver()
         from .agent_runtime import handed_off
@@ -2247,6 +2270,7 @@ class BrowserSession:
         words = self._approval_words(args, element)
         form = self._press_form(snapshot, element)
         binding = step_binding(self.work_id, 'browser_click', snapshot['_page'], key, key, bind_form_state(state, form))
+        self._ask_for_held_submit(binding)
         write_ticket=None
         gate=getattr(self.approvals,'self_set_write',None)
         if not required and callable(gate):
@@ -2292,9 +2316,9 @@ class BrowserSession:
         try:
             answer = self._input(lambda timeout: self._driver().click(element['index'], timeout, approved=approved,
                                                                       confirm_ok=confirm_ok, **submit_scope),
-                                 summary, write_ticket=write_ticket, form=form)
+                                 summary, binding, write_ticket=write_ticket, form=form)
         except ToolError as exc:
-            if write_ticket:self.approvals.self_set_write_finished(write_ticket,observed=False,held=bool(getattr(self,'_self_set_submit',None)))
+            if write_ticket:self.approvals.self_set_write_finished(write_ticket,observed=False)
             raise self._named_cover(self._observed(exc, approved), snapshot) from None
         if write_ticket:self.approvals.self_set_write_finished(write_ticket)
         if isinstance(answer, dict) and answer.get('navigated'):
@@ -2434,6 +2458,7 @@ class BrowserSession:
         form = self._press_form(snapshot, element)
         binding = step_binding(self.work_id, 'browser_type', snapshot['_page'], target_key(element), text,
                                bind_form_state(self._state_of(snapshot, element), form))
+        self._ask_for_held_submit(binding)
         name = self._page_label(element.get('name'))
         site = _host(urlsplit(snapshot['_page']))
         description = msg('browser.type_step', site=site, name=name) if name else msg('browser.type_step_unnamed', site=site)
@@ -2481,9 +2506,9 @@ class BrowserSession:
         try:
             answer = self._input(lambda timeout: self._driver().type(element['index'], text, timeout, approved=approved,
                                                                      confirm_ok=confirm_ok, **submit_scope),
-                                 description, write_ticket=write_ticket, form=form)
+                                 description, binding, write_ticket=write_ticket, form=form)
         except ToolError as exc:
-            if write_ticket:self.approvals.self_set_write_finished(write_ticket,observed=False,held=bool(getattr(self,'_self_set_submit',None)))
+            if write_ticket:self.approvals.self_set_write_finished(write_ticket,observed=False)
             raise self._named_cover(self._observed(exc, approved), snapshot) from None
         if write_ticket:self.approvals.self_set_write_finished(write_ticket)
         return self._with_dialogs(observe_step(self._page_state(), answer, approved), answer)

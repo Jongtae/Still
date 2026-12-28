@@ -5169,10 +5169,11 @@ class AgentService:
             return self.preparations.wait_refusal(db,job['id'],stamp,self_set_write=True) is None
 
     def self_set_write(self, job, binding, connection, operation, target, names=(), *, effect=None, description=None, request=True, values=None,
-                       note='', require_note=False, link=False, form_method='', href='', caps_only=False, declared=None):
+                       note='', require_note=False, link=False, form_method='', href='', caps_only=False, declared=None, press=None, ask_only=False):
         from .self_set_writes import authorize
         return authorize(self,job,binding,connection,operation,target,names,effect=effect,description=description,request=request,values=values,
-                         note=note,require_note=require_note,link=link,form_method=form_method,href=href,caps_only=caps_only,declared=declared)
+                         note=note,require_note=require_note,link=link,form_method=form_method,href=href,caps_only=caps_only,declared=declared,
+                         press=press,ask_only=ask_only)
 
     def self_set_write_check(self, job, ticket, *, db=None):
         from .self_set_writes import recheck
@@ -5184,10 +5185,10 @@ class AgentService:
         hold = session._network_hold()
         if hold and self._network_browser_pending(job, session, hold):
             expiry = time.time() + PAYMENT_APPROVAL_SECONDS
-        elif pending and pending_submit(self, job, session._submit_binding(pending[0])):
-            expiry = pending[2]
         else:
-            return False
+            expiry = pending and pending_submit(self, job, session._submit_binding(pending.record))
+            if not expiry:
+                return False
         # The DOM cannot be reconstructed from a digest. Retain only this Work's live
         # session, bounded by the existing approval window; no form values are persisted.
         with self.lock:
@@ -5217,7 +5218,7 @@ class AgentService:
                 pending = getattr(session, '_self_set_submit', None)
                 hold = session._network_hold()
                 if (hold and self._network_browser_pending(job, session, hold, issued=True)
-                        or pending and pending_submit(self, job, session._submit_binding(pending[0]))):
+                        or pending and pending_submit(self, job, session._submit_binding(pending.record))):
                     return session
                 session.close(preserve=False)
         return None
@@ -5351,9 +5352,15 @@ class AgentService:
             def exact_step_ready(self,binding):return service._exact_effect_step_ready(job,binding)
             def redact(self,text):return service._redact_known_secrets(text)
             def self_set_writes_required(self):return service.self_set_run(job)
-            # Hold non-GET submits while a delegation can trip so even a timer between steps reaches the gate.
+            # Hold non-GET submits while a delegation can trip so even a timer between steps reaches the gate, and in a
+            # Work whose owner was asked about one, since only the gate knows whether it may go (#2206).
             def submits_held(self):
-                return service.self_set_run(job) or service.payment_authority.has_capped_delegation(job)
+                from .self_set_writes import submits_asked
+                return (service.self_set_run(job) or service.payment_authority.has_capped_delegation(job)
+                        or submits_asked(service,job))
+            def self_set_submit_asked(self,binding):
+                from .self_set_writes import submit_state
+                return submit_state(service,job,binding)[0] is not None
             def network_cap_refusal(self, origin):
                 authority = service.payment_authority
                 code = authority.caps_blocking_payment(job, (origin,), latch=True)

@@ -476,7 +476,8 @@ class Writes(_Runs):
             with self.assertRaises(ToolError):browser._cancelled_submit(record,'submit')
         driver.release_submit.assert_called_once()
         with self.store.db() as db:
-            self.assertEqual([row['status'] for row in db.execute("SELECT status FROM tool_events WHERE tool='self_set_write'")],['observed'])
+            self.assertEqual([row['status'] for row in db.execute("SELECT status FROM tool_events WHERE tool='self_set_write'")],
+                             ['held','observed'], 'held for the owner, then sent')
 
     def test_browser_input_changed_during_judgment_does_not_use_old_approval(self):
         import copy
@@ -574,11 +575,10 @@ class Writes(_Runs):
         self.assertIs(first['payment'],False)
         self.assertIsNone(worker.take_cancelled())
         self.assertIsNotNone(worker.held)
-        with mock.patch('personal_agent.browser_worker.time.monotonic', return_value=worker._held_until+1):
+        # #2206: kept as long as the page lives, since a new approval of it can come later; the session bounds the page.
+        with mock.patch('personal_agent.browser_worker.time.monotonic', return_value=float('inf')):
             self.assertIsNone(worker.take_cancelled())
-        self.assertIsNone(worker.held)
-        worker.held=None
-        self.assertIsNone(worker.take_cancelled())
+        self.assertIsNotNone(worker.held)
 
     def test_unavailable_judge_changed_input_and_other_work_do_not_spend_approval(self):
         _,job=self.started_self()
@@ -821,17 +821,17 @@ class VerifierRegressions(_Runs):
     def test_possible_or_observed_write_still_blocks_replay(self):
         set_allowance(self.service,'slot:notes',True,0,'owner')
         _,job=self.started_self()
-        for status in ('dispatching','unknown','observed','held'):
+        for status in ('dispatching','unknown','observed'):
             with self.subTest(status=status):
                 binding=step_binding(job['id'],'api_request','https://notes.test/items',status)
                 ticket=self.service.self_set_write(job,binding,'slot:notes','POST','/items',effect='irreversible')
                 if status!='dispatching':
-                    self.service.self_set_write_finished(job,ticket,observed=status=='observed',held=status=='held')
+                    self.service.self_set_write_finished(job,ticket,observed=status=='observed')
                 self.assertEqual(self.events()[-1]['status'],status)
                 with self.assertRaises(ToolError) as raised:
                     self.service.self_set_write(job,binding,'slot:notes','POST','/items',effect='irreversible')
                 self.assertEqual(raised.exception.code,'effect_replayed')
-        self.assertEqual(len(self.events()),4)
+        self.assertEqual(len(self.events()),3)
 
     def test_rejected_owner_step_retry_needs_fresh_approval(self):
         for status in (401,429):

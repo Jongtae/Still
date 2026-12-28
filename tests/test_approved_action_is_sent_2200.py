@@ -323,9 +323,9 @@ def test_a_declined_submit_is_not_sent_by_its_press_whatever_is_judged_later(wor
     worker.start('submit').once()
     worker.declines()
     with mock.patch.object(worker.service.decision_judge, 'connector_effect', return_value='reversible'):
-        assert worker.once() == 'effect_replayed'
+        assert worker.once() == 'owner_declined'
         worker.browser.run('browser_read', {})
-        assert worker.once() == 'effect_replayed'
+        assert worker.once() == 'owner_declined'
     assert not worker.sent and worker.service._browser_request(worker.job['id']) is None
 
 
@@ -362,7 +362,7 @@ def test_a_declined_submit_held_for_a_cap_is_not_sent_once_the_cap_is_lifted(cas
         assert not case.service.payment_authority.account_caps_hold(work, caps.SITE, db), 'the cap no longer holds'
     with pytest.raises(ToolError) as refused:
         click()
-    assert refused.value.code == 'effect_replayed' and caps.releases(driver) == []
+    assert refused.value.code == 'owner_declined' and caps.releases(driver) == []
 
 
 def test_words_typed_while_a_look_sends_the_submit_keep_it_unsent_and_the_look_goes_on(worker):
