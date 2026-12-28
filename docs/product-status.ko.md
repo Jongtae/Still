@@ -2,7 +2,7 @@
 
 [빠른 시작](QUICKSTART.md) · [운영 안내](guide/operations.en.md) · [English](product-status.en.md)
 
-이 페이지는 **배포본에 포함된 기능**, **이후 소스 변경**, **실제로 확인한 결과**를 구분한다. 아래 현황의 확인일은 2026-11-05이며, 소스 기준은 `6edc3380b613ab0c2897ba7a913ab658150a68f4`다. 전체 기능을 실제 서비스에서 검증한 보고서는 아니다.
+이 페이지는 **배포본에 포함된 기능**, **이후 소스 변경**, **실제로 확인한 결과**를 구분한다. 아래 표는 자체 날짜와 리비전을 적는다. 전체 기능을 실제 서비스에서 검증한 보고서는 아니다.
 
 ## 근거를 읽는 기준
 
@@ -18,29 +18,49 @@
 이 자료는 **편집한 화면 녹화**이지 계정 상태나 결제의 독립 검증 기록이 아니다. 빌드와 모델을 특정하거나 배포본 전체의 반복 재현성을 입증하지도 않는다. 별도의 [AI 교체 녹화 기록](assets/readme/ai-switch/manifest.json)은 실행 AI를 바꾼 뒤 대화를 이어가는 모습을 담지만, 보고된 모든 장바구니 변경을 독립적으로 확인한 자료는 아니다.
 
 <!-- readme-section:status -->
-## 현재 범위와 확인이 필요한 부분
+## 안정 기능과 실험 기능
 
-### 0.5.0 계열에 포함된 변경 (2026-11-05 확인 시점의 최신 배포본)
+이 표는 `main`의 `db50da84`(2026-12-28) 기준이다. 전체 흐름을 시험한 보고서는 아니다.
 
-이 표는 이전 Still 버전에서 이어받은 변경을 포함해 배포 기록의 소스 범위를 요약한다. **코드가 포함되었다는 사실과 실제 서비스 여정이 검증되었다는 사실은 다르다.**
+- **안정**은 [릴리스 정책의 호환 범위](governance/release-policy.en.md#public-compatibility-surface)에 든다는 뜻이다. 1.x 동안 업그레이드해도 그 기능에 관한 주인의 상태와 설정이 계속 동작하며, 깨지면 메이저 릴리스다. 모델의 답이나 말투, 웹사이트의 동작은 약속하지 않는다.
+- **실험**은 마이너 릴리스에서 바뀌거나 없어질 수 있다는 뜻이다. 그 기능이 남긴 주인의 데이터는 그대로 보관한다. 아래에 근거를 적지 못한 기능은 실험이다.
+- **등급**은 적어 둔 근거가 닿는 가장 높은 [근거 등급](development-constitution.en.md#c6-evidence-before-capability-claims)이다. 2는 정적·스키마, 3은 모의·고정 자료, 4는 로컬 결정적 검사, 6은 샌드박스 세계다. 7과 8(주인 기기나 실제 서비스에서의 관찰)에 의존하는 안정 행은 없다.
 
-| 기능 | 배포 기록상 포함 범위 | 근거와 한계 |
-| --- | --- | --- |
-| 설치와 첫 대화 | 한 줄 설치 또는 Apple silicon Homebrew. 터미널 설정 뒤 바로 대화하며 Telegram은 선택 사항이다. | 배포 파일 무결성과 macOS 포뮬러 설치·검사가 기록되어 있다. 모든 지원 환경의 새 설치나 재부팅 뒤 무인 운영을 입증하는 검사는 아니다. |
-| AI 선택과 대화 | 구독 CLI 또는 직접 모델 연결, Telegram·Slack·Mattermost, 실행 중 정정과 별도 질문 처리. | 0.3.0부터 관련 변경이 기록되어 있다. 실행 경로 검사와 모의 테스트는 모델별 동작 품질이 같다는 증거가 아니다. 메신저 관찰도 각각의 날짜와 범위를 갖는다. |
-| 기억 | 출처가 있는 사실 저장, 직접 말한 내용과 추론의 구분, 정정·되돌리기, 조용한 하루 단위 정리. | [기억 실험](research/memory-and-dream-experiments-2026-10-22-to-11-05.ko.md)은 대부분 오프라인 재생과 모델 판정이며 전체 실사용 정확도 점수가 아니다. 이후 실험과 소스 변경이 이 배포본에 자동으로 포함되는 것도 아니다. |
-| Google 서비스 | Drive·Gmail 읽기, 별도 허용한 Gmail 정리·필터, Calendar API를 통한 일정 변경. | Gmail 발송과 전달 필터는 지원하지 않는다. 일정 변경에는 별도 쓰기 연결이 필요하며 참석자 이메일은 보내지 않는다. 예전 초안·건별 승인 흐름은 0.3.0에서 제거되었으므로 아래 역사 그림을 현재 사용법으로 읽으면 안 된다. |
-| 예약된 준비 작업 | 수정·일시정지·재개·즉시 실행, 제한된 반복 일정과 준비 작업 제안. | 실제 사용자 환경에서 여러 날 반복 실행되었다는 검증까지 뜻하지 않는다. 제안은 수락되기 전에는 실행 일정이 아니다. 주인의 AI가 스스로 잡은 준비(먼저 하고 알리기, 하루 계획 #780)는 바로 예약되며 읽고 조사하고 보고하는 일만 한다. |
-| 브라우저와 휴대전화 로그인 | macOS WebKit, 로그인 세션, 데스크톱 사이트 선택, 휴대전화 입력 연결 개선. | 모든 사이트의 쇼핑·재고·결제·호환성을 보장하지 않는다. 배포 기록은 최신 포함 변경 뒤의 실제 휴대전화 로그인 관찰을 주장하지 않는다. Linux Chromium은 이후 소스 변경이다. |
-| 회사 환경 | 회사 모드, 지정한 사내 호스트, 클라우드 AI 설정, 사용자가 확인한 MCP 서버. | 모의·로컬 검사는 실제 회사 네트워크·클라우드 제공자·회사 서버에서의 운영을 입증하지 않는다. 회사 모드는 망 분리가 아니다. |
+이름은 1.x 내내 그대로다. `agentos` 명령(`still`도 같은 명령), 데이터 폴더, `AGENTOS_*` 변수다([이름 호환 안내](still-name-compatibility.en.md)).
 
-근거는 [배포 기록](release-manifest.json)의 `carries`, `observed`, `not_claimed` 항목이다. 절차와 적용 범위는 과거 이슈 순서 대신 [연결](guide/connections.en.md), [회사 환경](guide/workplace.en.md), [플랫폼](guide/platforms.en.md) 안내에서 확인한다.
+| 분야 | 기능 | 상태 | 등급 | 근거 | 한계 |
+| --- | --- | --- | --- | --- | --- |
+| 설치와 데이터 보존 | 설치 스크립트, Homebrew, `agentos`·`still` 명령. macOS, Linux, WSL2를 통한 Windows | 안정 | 4 | `tests/test_install_script.py`, `.github/workflows/install-smoke.yml`(2026-12-28 실행에서 Linux·WSL2 작업은 성공, macOS 작업은 취소됨), 각 배포본의 기록 `observed` | 주인이 직접 한 Homebrew 업그레이드는 기록되어 있지 않다. |
+| | 업그레이드, 복원, 이전 버전 복귀에서 데이터 폴더 유지 | 안정 | 4 | `tests/test_upgrade_safety_net_2137.py`(0.1.0~0.9.0 빌드) | 0.9.0 이후 빌드, 예약, 맡긴 일, 위임, 폴더 권한은 아직 이 시험에 없다. |
+| | 백업, 복원, 데이터를 남기는 삭제 | 안정 | 4 | `tests/test_backup_scripts.py`, `tests/test_uninstall.py` | 백업에는 자격 증명, 로그인 세션, 폴더 권한이 빠진다. |
+| 기억 | 사실 저장, 정정, 되돌리기, 정확한 삭제 | 안정 | 4 | `tests/test_memory_save_undo.py`, `tests/test_owner_forget.py` | 얼마나 잘 떠올리는지는 모델에 달렸다. |
+| | 기억 내보내기·가져오기(Still 묶음) | 안정 | 4 | `tests/test_memory_interchange_38.py` | 다른 도구의 묶음은 확인하지 않았다. |
+| | 밤마다 하는 되돌아보기, 꿈, 교훈, 주제별 정리 | 실험 | 4 | `tests/test_owner_model_dream.py`, `tests/test_working_lessons.py` | 오프라인 재생뿐이며 실사용 정확도는 주장하지 않는다. |
+| 대화 | 터미널과 로컬 웹 앱(설정) | 안정 | 4 | `tests/test_terminal_surface.py`, `tests/test_settings_ui.py` | |
+| | Telegram, Slack, Mattermost | 안정 | 3 | `tests/test_telegram_transport_121.py`, `tests/test_slack_surface.py`, `tests/test_mattermost_surface.py` | 실제 계정에서의 관찰은 기록되어 있지 않다. |
+| | iMessage | 실험 | 3 | `tests/test_imessage_surface.py` | Mac 한 대와 macOS 한 버전에서만 확인했다(기록 0.9.0). |
+| | 시작한 일의 중지와 정정 | 안정 | 4 | `tests/test_stop_ends_running_work_2214.py`, `tests/test_steer_running_work.py` | 예약으로 이미 돌고 있는 실행(#2203)과 보내기 직전의 말(#2205)은 열려 있다. |
+| AI 선택 | 메인 AI 고르기와 바꾸기(Codex, Claude Code, 직접 API) | 안정 | 4, 6 | `tests/test_main_ai_routes.py`, `tests/test_main_ai_switch_2139.py`, `tests/test_subscription_engines.py`, 샌드박스 `evals/records/1429-ai-switch/` | 답의 품질은 모델마다 다르며 약속하지 않는다. |
+| | Grok 경로, 여러 AI 함께 쓰기 | 실험 | 4 | `tests/test_grok_judgment.py`, `tests/test_combined_ai_1425.py` | 함께 쓰면 결과가 좋아진다는 측정은 없다(기록 0.9.0). |
+| 연결 | Google Drive·Gmail 읽기, Gmail 정리, Calendar 변경 | 안정 | 3 | `tests/test_gmail.py`, `tests/test_calendar.py`, `tests/test_google_drive_connect.py` | Gmail 발송은 지원하지 않는다. |
+| | 읽기 폴더, 한 번 확인한 뒤의 넓은 폴더 | 안정 | 4 | `tests/test_folder_grants.py`, `tests/test_broad_folder_grants.py` | |
+| | 주인이 확인한 MCP 서버 | 안정 | 3 | `tests/test_mcp_setup.py`, `tests/test_mcp_sdk_bridge.py` | |
+| | 회사 모드와 지정한 사내 호스트 | 안정 | 3 | `tests/test_work_mode.py` | 망 분리가 아니다. |
+| | macOS 브라우저(WebKit, 저장된 로그인) | 안정 | 3 | `tests/test_browser_webkit.py` | 어떤 웹사이트도 보장하지 않는다. 실제 엔진 시험은 `AGENTOS_REAL_BROWSER_TESTS=1`인 Mac에서만 돈다. |
+| | Linux 브라우저(Chromium), 휴대전화 로그인 연결 | 실험 | 3 | `tests/test_linux_browser_setup.py`, `tests/test_browser_worker_chromium.py`, `tests/test_phone_input.py` | 실제 Ubuntu 데스크톱 세션이나 실제 휴대전화 로그인은 기록되어 있지 않다(기록 0.6.0). |
+| | A2A로 다른 AI 에이전트와 대화 | 실험 | 3 | `tests/test_a2a_peers.py`, `tests/test_a2a_compatibility.py` | 실제 외부 에이전트는 기록되어 있지 않다(기록 0.6.0). |
+| 일과 승인 | 결과가 큰 행동의 승인(정확한 한 번, 무엇을 덮는지 함께 표시) | 안정 | 4 | `tests/test_action_bound_approvals_619.py`, `tests/test_approval_says_what_2125.py`, `tests/test_approve_together_2223.py` | 끝난 승인을 다시 묻는 문제(#2206)는 열려 있다. |
+| | 결제는 행동마다 주인의 승인이 필요 | 안정 | 3 | `tests/test_payment_autonomy_662.py`(가짜 전송) | 실제 결제는 기록되어 있지 않다. |
+| | 자율 결제 모드 | 실험 | 3 | `tests/test_payment_autonomy_662.py` | 이 모드의 실제 결제나 증권 주문은 기록되어 있지 않다(기록 0.6.0, 0.10.0). |
+| | 실제 사이트에서의 쇼핑과 장바구니 | 실험 | 6 | 배포 기록 0.9.0 `not_claimed`에 적힌 쇼핑 샌드박스 실행, `tests/test_eval_world_shop.py` | 결과는 사이트와 모델에 달렸고, 장바구니 결과 기록 문제(#2262)는 열려 있다. |
+| | 알림과 수락한 준비(수정, 일시정지, 재개, 복원) | 안정 | 4 | `tests/test_preparations.py`, `tests/test_restore_recent_cancelled_1542.py` | 예약 실행이 제 몫을 했는지는 모델의 판정이며 믿을 만하지 않았다(#2192). |
+| | 하루 앞선 준비 계획과 밤의 제안 | 실험 | 4 | `tests/test_day_plan_780.py` | 실제 인스턴스에서 품질을 측정하지 않았다(기록 0.7.0). |
+| | 번들 스킬, 설치한 스킬, 스킬·패키지 매니페스트 | 안정 | 2, 4 | `tests/test_manifests.py`, `tests/test_agentpackage_v01_schemas.py`, `tests/test_skill_supply.py` | 공개 마켓플레이스와 임의의 제3자 패키지 실행은 제공하지 않는다. |
+| 맡긴 일 | 읽고 조사해 보고하는 맡긴 일: 조각, 정산, 중지 | 안정 | 4 | `tests/test_entrusted_lines_798.py`, `tests/test_line_pieces_938.py` | 실제 인스턴스에서 여러 날 측정하지 않았다(기록 0.8.0). |
+| | 상시 위임과 손실 한도: 설정, 조회, 좁히기, 취소 | 안정 | 4 | `tests/test_standing_delegations_1704.py`, `tests/test_delegation_caps_1832.py` | 어떤 주문을 허용하는지는 다음 행이다. |
+| | 자동매매: 주문을 내는 맡긴 일, 조건 검사, 리허설 | 실험 | 4 | `tests/test_condition_check_orders_1194.py`, `tests/test_line_rehearsal_1274.py`, `tests/test_protective_orders_1851.py` | 모의 재생뿐이다. 매매 결과도, 현재 권한 경로에서 낸 실제 주문도 기록되어 있지 않다(기록 0.10.0). |
 
-### 2026-11-05 확인 이후의 main 소스 변경
-
-확인한 소스에는 Linux 데스크톱용 Chromium 브라우저, 현재 연결·위임 설계에 따른 다른 에이전트와의 작업, 예전 동일 호스트 가족 설정·공유 경로의 제거, 추가 결과·복구 수정이 들어 있다. 그 확인 이후 main에는 #817 소유자 기기 변경(2026-11-14)도 들어왔다. 소유자 자신의 데이터는 가리지 않고, 공개 페이지는 어느 공개 주소에서든 읽으며, 홈 폴더처럼 넓은 폴더는 설정에서 한 번 확인한 뒤 읽기 폴더로 연결하고, 직접 API 모델은 별도 동의 없이 문서를 읽는다. 수락한 준비 작업의 예약 실행은 로그인을 요청하고 한 번 이어서 진행하며, 소유자가 요청하지 않았는데 정해진 준비 작업은 결제하지 않는다. 공개 빌드가 무엇을 담는지는 [배포 매니페스트](release-manifest.json)와 아래 공개 배포본 절만 말해 준다. 최신 태그는 2026-11-05 확인 뒤에 만들어졌고 이 페이지는 그것을 검토하지 않는다.
-
-[Linux 안내](guide/platforms.en.md#browser-on-a-linux-desktop)는 화면 세션·샌드박스·키 저장소 요건을 설명하고 CI 근거와 실제 사용자 데스크톱 관찰을 구분한다. 에이전트 간 위임은 폐기된 가족 설정 지시가 아니라 [현재 연결 기준 문서](connection-delegation-contract.en.md)를 따른다. 지원 여부는 정확한 실행 경로·설정·명시된 테스트나 관찰로 판단해야 한다.
+제공하지 않는 것: 네이티브 Windows([#33](https://github.com/Jongtae/Still/issues/33)), 공개 에이전트 마켓플레이스, 임의의 제3자 패키지 실행. 배포 기록 근거는 [배포 기록](release-manifest.json)의 `carries`, `observed`, `not_claimed` 항목이다. 절차는 [연결](guide/connections.en.md), [회사 환경](guide/workplace.en.md), [플랫폼](guide/platforms.en.md) 안내를 본다.
 
 ### 과거 첫 사용자 감사: 현재 기능표가 아님
 
