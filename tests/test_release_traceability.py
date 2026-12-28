@@ -125,6 +125,8 @@ class ReleaseTraceabilityTests(unittest.TestCase):
         merged children past it.
         """
         published = {row['version'] for row in manifest()['published']}
+        # A recorded candidate is a tagged build too; its in-tree spelling is PEP 440.
+        published |= {row['version'].replace('-rc.', 'rc') for row in manifest().get('candidates', [])}
         self.assertNotIn(
             project_version(), published,
             'pyproject version equals a published release, so source and '
@@ -142,6 +144,18 @@ class ReleaseTraceabilityTests(unittest.TestCase):
                 self.assertIsNone(row['commit'])
                 self.assertTrue(row.get('why_no_commit'))
 
+    def test_a_candidate_is_recorded_apart_from_the_stable_releases(self):
+        """#2283: `published` means stable; the installer and the step-back check read only it."""
+        for row in manifest().get('candidates', []):
+            with self.subTest(version=row['version']):
+                self.assertRegex(row['version'], r'^\d+\.\d+\.\d+-rc\.\d+$')
+                self.assertEqual(row['tag'], 'v' + row['version'])
+                self.assertEqual(row['state'], 'candidate')
+                self.assertRegex(row['archive_sha256'], r'^[0-9a-f]{64}$')
+                self.assertRegex(row['commit'], r'^[0-9a-f]{40}$')
+        for row in manifest()['published']:
+            self.assertNotIn('-rc', row['version'])
+
     def test_every_published_entry_carries_a_real_checksum(self):
         for row in manifest()['published']:
             with self.subTest(version=row['version']):
@@ -151,6 +165,7 @@ class ReleaseTraceabilityTests(unittest.TestCase):
     def test_the_current_version_is_in_the_manifest(self):
         known = {row['version'] for row in manifest()['published']}
         known |= {row['version'] for row in manifest()['unpublished']}
+        known |= {row['version'].replace('-rc.', 'rc') for row in manifest()['unpublished']}
         self.assertIn(project_version(), known,
                       'the version in pyproject.toml is not recorded anywhere')
 

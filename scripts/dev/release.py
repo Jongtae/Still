@@ -8,12 +8,19 @@ temporary copy:
 
 * ``check``    print the in-tree version once it is ready to publish;
 * ``notes``    print the GitHub release notes from its manifest entry;
-* ``newest``   say whether a version is the newest published release on main;
+* ``newest``   say whether a version is the newest published release on main
+               (a release candidate never is);
 * ``formula``  write ``Formula/agentos.rb`` for the published tag archive;
 * ``record``   move the entry to ``published``, re-pin ``scripts/install.sh``,
                update the release-status prose and set the next placeholder;
+               a release candidate moves to ``candidates`` and touches none of those;
 * ``register`` record a maintenance-line release on main (#533);
 * ``pin``      pin the README installer to the commit that installs it.
+
+A release candidate ``vX.Y.Z-rc.N`` (in-tree ``X.Y.ZrcN``, PEP 440) goes through
+the same workflow and approval but is a GitHub pre-release, never "Latest", and
+never moves the installer, the formula, the READMEs or the site. It is recorded
+under ``candidates``; ``published`` keeps meaning stable releases.
 
 A release comes from ``main`` or from a maintenance line ``maint/X.Y`` (#533).
 ``main``'s manifest lists every published release; each branch keeps an
@@ -77,6 +84,10 @@ FIRST_RELEASE_PROSE = {
                  "([source installation](#remote-host--source-installation))."),
 }
 SEMVER = re.compile(r"^\d+\.\d+\.\d+$")
+#: A release candidate in its two spellings: the in-tree version is PEP 440
+#: (`1.0.0rc1`), the tag and the manifest use SemVer (`1.0.0-rc.1`).
+PEP440_RC = re.compile(r"^(\d+\.\d+\.\d+)rc(\d+)$")
+CANDIDATE = re.compile(r"^(\d+\.\d+\.\d+)-rc\.(\d+)$")
 #: A maintenance line: patches of one minor, cut from its newest tag (#533).
 LINE = re.compile(r"^maint/(\d+)\.(\d+)$")
 
@@ -87,6 +98,31 @@ class ReleaseError(RuntimeError):
 
 def version_key(value: str) -> tuple[int, ...]:
     return tuple(int(part) for part in value.split("."))
+
+
+def is_candidate(version: str) -> bool:
+    return bool(CANDIDATE.match(version))
+
+
+def candidate_tag_version(in_tree: str) -> str:
+    """`1.0.0rc1` (PEP 440) -> `1.0.0-rc.1` (the tag and manifest form)."""
+    match = PEP440_RC.match(in_tree)
+    if not match or int(match[2]) < 1 or match[2] != str(int(match[2])):
+        raise ReleaseError(f"{in_tree} is not an X.Y.ZrcN release candidate version")
+    return f"{match[1]}-rc.{match[2]}"
+
+
+def candidate_in_tree_version(version: str) -> str:
+    """`1.0.0-rc.1` (tag form) -> `1.0.0rc1` (PEP 440)."""
+    match = CANDIDATE.match(version)
+    if not match:
+        raise ReleaseError(f"{version} is not an X.Y.Z-rc.N candidate version")
+    return f"{match[1]}rc{match[2]}"
+
+
+def _next_candidate(version: str) -> str:
+    match = CANDIDATE.match(version)
+    return f"{match[1]}-rc.{int(match[2]) + 1}"
 
 
 def project_version(root: Path) -> str:
@@ -117,19 +153,28 @@ def unpublished_entry(data: dict, version: str) -> dict:
 
 
 def check(root: Path, branch: str = "main") -> str:
-    """Return the in-tree version if the preparation PR made it publishable on ``branch``."""
-    version = project_version(root)
-    if not SEMVER.match(version):
-        raise ReleaseError(f"{version} is not a stable X.Y.Z version")
+    """Return the version (tag form) if the preparation PR made it publishable on ``branch``."""
+    in_tree = project_version(root)
+    candidate = bool(PEP440_RC.match(in_tree))
+    if not candidate and not SEMVER.match(in_tree):
+        raise ReleaseError(f"{in_tree} is neither a stable X.Y.Z version nor an X.Y.ZrcN release candidate")
+    version = candidate_tag_version(in_tree) if candidate else in_tree
     line = LINE.match(branch)
     if branch != "main" and not line:
         raise ReleaseError(f"{branch} is neither main nor a maintenance line maint/X.Y")
+    if candidate and branch != "main":
+        raise ReleaseError(f"{version} is a release candidate; candidates are prepared on main only")
     if line and version_key(version)[:2] != (int(line[1]), int(line[2])):
         raise ReleaseError(f"{version} is not a patch of the {branch} line")
     data = load_manifest(root)
     newest = newest_published(data)
-    if newest and version_key(version) <= version_key(newest["version"]):
+    # A candidate's base version is a release still to come, so it must be newer
+    # than every stable release; `1.0.0rc1` sorts before `1.0.0` (PEP 440).
+    base = version.split("-")[0]
+    if newest and version_key(base) <= version_key(newest["version"]):
         raise ReleaseError(f"{version} is not newer than the published v{newest['version']}")
+    if candidate and version in {row["version"] for row in data.get("candidates", [])}:
+        raise ReleaseError(f"{MANIFEST} already records the candidate {version}")
     entry = unpublished_entry(data, version)
     # The post-release placeholder carries no boundary; a prepared release
     # must say what it does not claim before it can be published.
@@ -142,9 +187,30 @@ def check(root: Path, branch: str = "main") -> str:
 def notes(root: Path, version: str, milestone_url: str) -> str:
     entry = unpublished_entry(load_manifest(root), version)
     lines = [entry["carries"].strip(), "", "## Verification at release", "", entry["not_claimed"]]
+    if is_candidate(version):
+        lines += ["", *_candidate_instructions(version)]
     if milestone_url:
         lines += ["", f"[Release milestone]({milestone_url})"]
     return "\n".join(lines) + "\n"
+
+
+def _candidate_instructions(version: str) -> list[str]:
+    url = f"https://github.com/Jongtae/Still/archive/refs/tags/v{version}.tar.gz"
+    return [
+        "## Try this release candidate",
+        "",
+        f"v{version} is a pre-release. The one-line installer, the Homebrew formula and the README still",
+        "install the newest stable release; nothing installs this candidate unless you ask for it.",
+        "",
+        "Back up your data first; moving owner data back to an older build is not promised.",
+        "Compare the archive's SHA-256 with the `candidates` entry of `docs/release-manifest.json`, then install it:",
+        "",
+        "```sh",
+        f'uv tool install --force --python 3.13 "personal-agentos[mcp-host] @ {url}"',
+        "```",
+        "",
+        "To go back, run the one-line installer from the README again; it reinstalls the newest stable release.",
+    ]
 
 
 def newest(root: Path, version: str) -> bool:
@@ -152,8 +218,11 @@ def newest(root: Path, version: str) -> bool:
 
     Run on main's tree: only the newest release moves the formula, the installer
     pin, the README pin, the site and GitHub's "Latest" badge (#533). A re-run
-    after main recorded it still answers true.
+    after main recorded it still answers true. A release candidate is never the
+    newest: it moves none of them.
     """
+    if is_candidate(version):
+        return False
     current = newest_published(load_manifest(root))
     return current is None or version_key(version) >= version_key(current["version"])
 
@@ -233,6 +302,22 @@ def _published_row(entry: dict, version: str, commit: str, sha256: str, tag_date
     }
 
 
+def _candidate_row(entry: dict, version: str, commit: str, sha256: str, tag_date: str) -> dict:
+    return {
+        "version": version,
+        "tag": f"v{version}",
+        "commit": commit,
+        "archive_sha256": sha256,
+        "state": "candidate",
+        "carries": entry["carries"],
+        "tag_date": tag_date,
+        "observed": ("Published as a GitHub pre-release by the release workflow after owner approval. The served "
+                     "tag archive SHA-256 was measured twice and matched. It is not a stable release: the "
+                     "installer, the Homebrew formula, the READMEs and the site were not moved."),
+        "not_claimed": entry["not_claimed"],
+    }
+
+
 def _placeholder(version: str, after: str) -> dict:
     return {
         "version": version,
@@ -293,8 +378,18 @@ def record(root: Path, version: str, commit: str, sha256: str, tag_date: str, fo
     """
     _check_measurements(commit, sha256, tag_date)
     data = load_manifest(root)
-    previous = newest_published(data)
     entry = unpublished_entry(data, version)
+    if is_candidate(version):
+        # Recorded beside the stable releases, never among them; no formula,
+        # installer pin or release-status sentence is touched.
+        following = _next_candidate(version)
+        data.setdefault("candidates", []).append(_candidate_row(entry, version, commit, sha256, tag_date))
+        data["unpublished"].remove(entry)
+        data["unpublished"].append(_placeholder(following, version))
+        save_manifest(root, data)
+        _set_project_version(root, candidate_in_tree_version(following))
+        return following
+    previous = newest_published(data)
     following = _next_patch(version)
     if (root / FORMULA).exists():
         formula(root, version, sha256)
@@ -319,6 +414,8 @@ def register(root: Path, source: Path, version: str, commit: str, sha256: str, t
     main's in-tree version afterwards.
     """
     _check_measurements(commit, sha256, tag_date)
+    if is_candidate(version):
+        raise ReleaseError(f"{version} is a release candidate; candidates are not released from a maintenance line")
     entry = unpublished_entry(load_manifest(source), version)
     data = load_manifest(root)
     if version in {row["version"] for row in data["published"]}:
