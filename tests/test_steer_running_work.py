@@ -426,7 +426,8 @@ class NotASteer(_SteerCase):
         self.assertFalse(any(str(m.get('content', '')).startswith(STEER_LEAD) for m in messages))
         remark = self.jobs()[REMARK]
         self.assertEqual((remark['status'], remark['relation_kind']), ('queued', None))
-        self.assertEqual(self.events(self.jobs()[FIRST]['id'], STEER_EVENT), [])
+        # #2205: told to the running Work as words another Work answers, not as a steer.
+        self.assertEqual([event['status'] for event in self.events(self.jobs()[FIRST]['id'], STEER_EVENT)], ['relayed'])
         self.assertTrue(self.service.run_one())
         self.assertNotEqual(self.jobs()[REMARK]['response'], STEER_FOLDED_TEXT)
         # #308 S4: a new request's own reply is its disposition; no line is added.

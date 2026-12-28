@@ -20,7 +20,7 @@ from personal_agent.messages import msg
 from personal_agent.telegram_presence import CLEAR_REACTION, RECEIVED_REACTION, WaitState
 from personal_agent.quickstart_service import PRESENCE_REACT
 import test_same_chat_stop_2219 as chat_2219
-from test_same_chat_stop_2219 import CHAT, GENERATION, OTHER, STOP, STOPPING, TASK, change
+from test_same_chat_stop_2219 import CHAT, FAILS, GENERATION, OTHER, STOP, STOPPING, TASK, change
 from test_stop_ends_running_work_2214 import CHANGE as change_args, DM, OWNER, WORK_STOP_KEY, FakeSocket
 
 CASES_2120 = Path(__file__).resolve().parents[1] / 'evals/judgments/cases-v7-2120-act-exchange.json'
@@ -605,6 +605,26 @@ class NeverLessThanMain(Asked):
             for work, (ours, theirs) in enumerate(zip(mine, MAIN[key])):
                 with self.subTest(row=key, work=work):
                     self.assertTrue(all(self.ORDER.index(a) >= self.ORDER.index(b) for a, b in zip(ours, theirs)), (ours, theirs))
+
+    def test_a_stop_no_work_was_given_holds_the_next_change_of_both_once(self):
+        """#2205: the judgment left it waiting or failed, so each Work reads the words before a change; it needs no answer."""
+        self.assertEqual(self.row('two in one chat, own chat', 'steer'), [(HELD, HELD), (GO, GO)])
+        self.assertEqual(self.row('two in one chat, own chat', 'beside')[1], (GO, GO), 'an independent message holds nothing')
+        for steer in ('wait', FAILS):
+            with self.subTest(steer=steer):
+                out = []
+
+                def step(tools):
+                    self.other_running()
+                    self.typed()
+                    for work in (self.job(TASK), self.job(OTHER)):
+                        out.append((newer_words_before_effect(self.store, work['id'], 'list_notes', {}),
+                                    self.level(work['message'], True), self.level(work['message'], False), self.level(work['message'], True)))
+                self.setUp()
+                self.answering(steer=steer)
+                self.during(step)
+                self.in_telegram(TASK)
+                self.assertEqual(out, [(None, HELD, HELD, GO)] * 2)
 
 
 class WhatDoesNotChange(Asked):

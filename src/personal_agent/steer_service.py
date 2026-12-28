@@ -54,7 +54,11 @@ class SteerService:
                 # #2233: with several here the message goes its way first, exactly as without this; then the owner is asked.
                 relation=(service.start_early_judgment(task_id,service.continuity_relation,text,current_work_id=task_id,keep=True)
                           if len(running)>1 and service.stop_choices.candidates(job) else None)
-                service.judge_steer(running if service.work_lanes>1 else running[0],task_id,text)
+                if not service.judge_steer(running if service.work_lanes>1 else running[0],task_id,text):
+                    # #2205: given to no Work, so a Work of this chat reads it before its next change.
+                    with service.store.db() as db:
+                        db.execute('INSERT INTO tool_events(job_id,tool,status,detail,created) VALUES (?,?,?,?,?)',
+                                   (task_id,STEER_EVENT,'waits','{}',time.time()))
                 if relation and 'beside' not in service._steer_events(task_id):self.stop_in_chat(relation,running,task_id,text,started)
             finally:
                 with service.side_answer_lock:service.steer_messages.discard(task_id)

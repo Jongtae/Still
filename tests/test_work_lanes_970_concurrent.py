@@ -345,7 +345,7 @@ def test_three_way_disposition_uses_existing_steer_and_full_work_paths(lane, cho
         assert not store.work_steer_texts(running)
     else:
         assert service._claim_queued_work() is False
-        assert not service._steer_events(message)
+        assert service._steer_events(message) == {'waits': {}}
         finish(store, running)
         assert service._claim_queued_work()['id'] == message
 
@@ -418,7 +418,7 @@ def test_wrong_missing_or_malformed_judgment_waits_without_duplicate_run(lane, b
     service.steer_spawn = lambda target: target()
     assert service.consider_steer(message, 'fixture request')
     assert not service.steer_messages and not service.steer_judging
-    assert not service._steer_events(message)
+    assert service._steer_events(message) == {'waits': {}}
     assert not store.work_steer_texts(running)
     assert service._claim_queued_work() is False
     finish(store, running)

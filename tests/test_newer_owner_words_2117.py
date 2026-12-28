@@ -82,7 +82,7 @@ def test_an_earlier_message_counts_only_while_a_work_still_handles_it(store, sta
     time.sleep(0.01)
     run = scheduled(store)
     assert bool(store.newer_owner_messages(run)) is unread
-    assert store.newer_owner_messages(run, since_start=True) == []  # the dispatch hold is for words typed mid-run
+    assert store.newer_owner_messages(run, at_dispatch=True) == []  # the dispatch hold is for words typed mid-run
 
 
 def test_only_the_owners_own_standing_words_count(store):
@@ -297,6 +297,8 @@ class ConnectorInFlight(Mode, effects.EffectBoundary):
         # The call was not run and owes nothing: a worker that follows the steer has not fallen short.
         from personal_agent.effect_ledger import connector_change_refused
         self.assertFalse(connector_change_refused(self.store, self.job['id']))
+        self.assertEqual(self.call()['behavior'], 'deny', 'sent together with the first')
+        time.sleep(self.store.NEWER_WORDS_TURN_SECONDS + 0.05)
         self.assertEqual(self.call()['behavior'], 'allow')
 
     def test_a_stored_secret_in_the_steer_never_reaches_the_worker_2137(self):
