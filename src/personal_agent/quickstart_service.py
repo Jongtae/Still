@@ -2184,14 +2184,8 @@ class AgentService:
                 row_ids=[row_id for row_id,shown_under in display.items() if shown_under==root_id
                          and (by_id[row_id]['root_id'] or not shared(by_id[row_id]['line_id']))]
                 for row_id in row_ids:
-                    row=by_id[row_id]
-                    if row['state']==prep.STATE_RUNNING and row['last_run_job_id']:
-                        # A cancellation lets a running Work finish; a stopped command stops it at its next step,
-                        # as stopping a line does, so it cannot go on under a standing delegation (Codex review).
-                        from .agent_runtime import WORK_STOP_KEEP
-                        self.store.append_config_list(WORK_STOP_KEY,row['last_run_job_id'],WORK_STOP_KEEP,db=db)
-                        db.execute("UPDATE jobs SET status='cancelled',delivery='cancelled' WHERE id=? AND status='queued'",
-                                   (row['last_run_job_id'],))
+                    # Its running Work ends too, so it cannot go on under a standing delegation (Codex review).
+                    self.preparations_service.stop_run(db,by_id[row_id])
                 cancelled=[self.preparations.cancel(row_id,db=db) for row_id in row_ids]
         except owner_roots.RootRefusal:
             raise ValueError(msg('preparations.root_stop_missing')) from None
@@ -2201,13 +2195,13 @@ class AgentService:
         LOG.info('Stopped owner command; cancelled scheduled rows count=%d',len(row_ids))
         return self.preparations_status()
 
-    def cancel_preparation(self, preparation_id, *, include_lineage=True):
+    def cancel_preparation(self, preparation_id, *, include_lineage=True, by_work=None):
         """``Preparations.cancel`` plus withdrawing its run's pending location request (#774).
 
         A run that asked the owner for a location would otherwise continue on
         the answer and run the cancelled preparation's goal again.
         """
-        return self.preparations_service.cancel_preparation(preparation_id,include_lineage=include_lineage)
+        return self.preparations_service.cancel_preparation(preparation_id,include_lineage=include_lineage,by_work=by_work)
 
     def preparation_request(self, body):
         """Owner Settings operations on one preparation (#659, #575)."""

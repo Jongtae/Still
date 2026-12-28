@@ -322,8 +322,9 @@ class ARestartBeforeTheEnd(TwoMessengers):
         self.assertEqual(task['status'], 'interrupted')
         self.assertNotIn(msg('continuity.stopped_here'), ' '.join(self.told()))
 
-    def test_a_work_the_owner_did_not_type_is_interrupted_as_before(self):
-        self.assertEqual(self.cut_off(owner=0)['status'], 'interrupted')
+    def test_a_scheduled_run_the_owner_stopped_ends_as_stopped_too(self):
+        """#2203: the durable stop is only ever the owner's, whoever started the Work."""
+        self.assertEqual(self.cut_off(owner=0)['status'], 'cancelled')
 
     def test_the_old_stop_does_not_hold_the_same_request_made_again(self):
         task, again, codes = self.cut_off(), 'do that again', []

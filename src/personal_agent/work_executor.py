@@ -2466,13 +2466,14 @@ class WorkExecutor:
             service.presence.pop(job['id'],None)
 
     def _settle_stopped(self, run, db):
-        """#2214: a Work the owner started and then stopped ends with one line instead of its answer; False when it was not.
+        """#2214: a Work the owner stopped, a scheduled run too (#2203), ends with one line instead of its answer; False when
+        it was not.
 
         Read in the transaction that ends the Work, so a stop counts until its answer is committed.  An outcome Still
         could not confirm is told as before.
         """
         service,job=self.service,run.job
-        if job.get('owner_typed')!=1 or run.outcome=='unknown' or not service._stopped_in(db,job['id']):return False
+        if run.outcome=='unknown' or not service._stopped_in(db,job['id']):return False
         run.outcome='cancelled'
         run.response=service.continuity.end_stopped(db,job,service.reply_delivery(job),service.work_effect_state(job['id'],run.claimed_at))
         return True

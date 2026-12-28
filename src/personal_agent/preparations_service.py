@@ -2389,13 +2389,30 @@ class PreparationsService:
                 piece['root_id']=display.get(piece['id'])
         return {'preparations':rows,'roots':roots,'piece_groups':groups,'finished_total':service.preparations.finished_total(),'budget':budget,'management':{key:{lang:msg(message_id,lang) for lang in LANGUAGES} for key,message_id in labels.items()}}
 
-    def cancel_preparation(self, preparation_id, *, include_lineage=True):
-        """``Preparations.cancel`` plus withdrawing its run's pending location request (#774).
+    def stop_run(self, db, row):
+        """The owner's stop of a schedule, a line or a command also ends its running Work, at that Work's next step."""
+        if row['state']!=prep.STATE_RUNNING or not row['last_run_job_id']:return
+        self.service.store.append_config_list(WORK_STOP_KEY,row['last_run_job_id'],WORK_STOP_KEEP,db=db)
+        db.execute("UPDATE jobs SET status='cancelled',delivery='cancelled' WHERE id=? AND status='queued'",(row['last_run_job_id'],))
+
+    def cancel_preparation(self, preparation_id, *, include_lineage=True, by_work=None):
+        """``Preparations.cancel`` plus ending its run (#2203) and withdrawing that run's location request (#774).
 
         A run that asked the owner for a location would otherwise continue on
         the answer and run the cancelled preparation's goal again.
+        ``by_work``: the Work that asked, when it was not the owner's own button.  Only the owner's word ends a
+        run: a scheduled run that cancels its own schedule, or another's, still finishes and reports.
         """
-        row=self.service.preparations.cancel(preparation_id,include_lineage=include_lineage)
+        service=self.service
+        asked=service.store.job(by_work) if by_work else None
+        with service.store.db() as db:
+            db.execute('BEGIN IMMEDIATE')
+            service.store.require_read_checkpoint_writer(db)
+            running={found['id']:dict(found) for found in db.execute(
+                'SELECT id,state,last_run_job_id FROM preparations WHERE state=?',(prep.STATE_RUNNING,))}
+            row=service.preparations.cancel(preparation_id,db=db,include_lineage=include_lineage)
+            if by_work is None or (asked and service.owner_typed_work(asked)):
+                for stopped in set(row['stopped_rows'])&set(running):self.stop_run(db,running[stopped])
         self.withdraw_cancelled_location(row)
         for other in row.get('stopped_rows') or ():
             # #1752: the stop also ended the commitment's live row; its run's pending request goes too.
@@ -2437,7 +2454,7 @@ class PreparationsService:
             elif operation=='accept':
                 service.preparations.accept(preparation_id,prep.ACCEPTED_OWNER_SETTINGS)
             else:
-                service.cancel_preparation(preparation_id)
+                service.cancel_preparation(preparation_id,by_work=body.get('by_work'))
         elif operation=='delete':service.preparations.delete(preparation_id)
         elif operation=='pause':service.preparations.pause(preparation_id)
         elif operation=='resume':service.preparations.resume(preparation_id)
@@ -3658,11 +3675,7 @@ class PreparationsService:
             cancelled=[]
             for row in self.line_rows(line_id,db):
                 if row['state'] not in prep.ACTIVE_STATES:continue
-                if row['state']==prep.STATE_RUNNING and row['last_run_job_id']:
-                    # Ordinary row cancellation lets a running Work finish. This stop reaches its next step.
-                    service.store.append_config_list(WORK_STOP_KEY,row['last_run_job_id'],WORK_STOP_KEEP,db=db)
-                    db.execute("UPDATE jobs SET status='cancelled',delivery='cancelled' WHERE id=? AND status='queued'",
-                               (row['last_run_job_id'],))
+                self.stop_run(db,row)
                 cancelled.append(service.preparations.cancel(row['id'],db=db))
             # #1896: the owner's stop ends what the owner entrusted; a restart needs the owner's words again.
             from . import owner_roots

@@ -573,8 +573,8 @@ class Continuity:
         self.service._put_browser_request(work_id,None)
 
     def stopped_by_owner(self, job):
-        """#2214: whether the owner stopped this Work of theirs, however it then ended."""
-        return job.get('owner_typed')==1 and (job.get('status')=='cancelled' or work_stop_requested(self.service.store,job['id']))
+        """#2214: whether the owner stopped this Work, however it then ended.  Only the owner's stop is ever requested."""
+        return work_stop_requested(self.service.store,job['id']) or job.get('owner_typed')==1 and job.get('status')=='cancelled'
 
     def can_preview(self, job):
         """#407: whether this Work's first plan may write a preview the owner reads before it runs.

@@ -335,7 +335,7 @@ class CliProcessStopTests(unittest.TestCase):
         self.assertTrue(service.run_one())
         self.assertLess(time.monotonic() - started, 20)
         self.assertEqual(self.engine_failure(store, job)['failure_class'], 'stopped')
-        self.assertEqual(store.job(job)['status'], 'failed')
+        self.assertEqual(store.job(job)['status'], 'cancelled')   # #2203: the owner's stop is no failure
         self.assertTrue(_gone(int(marker.read_text())))
 
     def test_the_shared_deadline_kills_the_cli_as_deadline_exceeded(self):

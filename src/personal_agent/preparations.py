@@ -3149,7 +3149,8 @@ class Preparations:
         return None
 
     def cancel(self, preparation_id, *, db=None, successor=None, include_lineage=True):
-        """Stop every future run.  A Work already running finishes as its own Work, under no root (``stopped``).
+        """Stop every future run.  A Work already running is left without a root (``stopped``); the owner's own
+        stop also ends it (``PreparationsService.stop_run``).
 
         #1752: a stop (no ``successor``) is the owner's stop of the commitment: it also ends every other active
         row its lineage connects (a revision, a replacement, an undo), in the same transaction, so a stop
