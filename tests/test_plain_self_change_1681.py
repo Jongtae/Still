@@ -40,7 +40,7 @@ def test_a_check_change_reads_as_cadence_and_reason_without_machinery(case):
              lambda lang: msg('preparations.self_change_check_both', lang, before=prep._seconds_text(120, lang),
                               after=prep._seconds_text(60, lang))),
             (event({'check_spec': spec(60)}, {'check_spec': spec(60, code='print(2)')}),
-             lambda lang: msg('preparations.self_change_check', lang))):
+             lambda lang: 'The price moves fast near the open.\n')):   # #2274: the run's sentence leads
         for lang in LANGUAGES:
             told = text(c, receipt, lang)
             assert expected(lang) in told, told
@@ -48,7 +48,22 @@ def test_a_check_change_reads_as_cadence_and_reason_without_machinery(case):
             assert not any(value in told for value in (DIGEST[:12], *HOSTS, SECRET_SET, 'print(')), told
             # The undo stays offered, in the owner's words, with the button's own label.
             assert msg('button.undo', lang) in told
-            assert len(told.split('\n')) == 2, told
+            # What changed, then the undo; the reservation is named once.
+            assert len(told.split('\n')) <= 3 and told.count('Morning price watch') == 1, told
+
+
+def test_a_change_of_the_checks_method_leads_with_what_is_different(case):
+    """#2274: "changed how it checks" is true of every such change, so it is said only when the run gave no reason."""
+    c = case
+    receipt = event({'check_spec': spec(60)}, {'check_spec': spec(60, code='print(2)')})
+    for lang in LANGUAGES:
+        machinery = msg('preparations.self_change_check', lang)
+        told = text(c, receipt, lang)
+        assert told.startswith('The price moves fast near the open.\n') and machinery not in told, told
+        assert machinery in text(c, {**receipt, 'reason': ''}, lang), 'never silent about what changed'
+        # A fact Still observed itself stays first: the run's sentence never stands in for it.
+        cancelled = text(c, event({}, {'state': prep.STATE_CANCELLED}, target='preparations.cancel'), lang)
+        assert cancelled.index(msg('preparations.self_change_cancel', lang)) < cancelled.index('The price moves')
 
 
 def test_a_narrowed_schedule_names_only_what_now_happens(case):

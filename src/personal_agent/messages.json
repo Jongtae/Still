@@ -13136,10 +13136,16 @@
   "zh": "Still 已在设置中记录更改和撤销方法，并在有配对会话时排队发送通知。请在运行答复中说明更改。"
  },
  "preparations.self_change_notice": {
-  "ko": "“{name}”: 예약 실행이 {change}. 실행이 밝힌 이유: {reason}",
-  "en": "“{name}”: its scheduled run {change}. Reason the run gave: {reason}",
-  "ja": "「{name}」: 予約実行が{change}。実行が述べた理由: {reason}",
-  "zh": "“{name}”：定时运行已{change}。运行所述理由：{reason}"
+  "ko": "“{name}”: {change}. 이유: {reason}",
+  "en": "“{name}”: {change}. Why: {reason}",
+  "ja": "「{name}」: {change}。理由: {reason}",
+  "zh": "“{name}”：{change}。原因：{reason}"
+ },
+ "preparations.self_change_check_told": {
+  "ko": "{reason}\n바꾼 곳: “{name}”",
+  "en": "{reason}\nChanged in: “{name}”",
+  "ja": "{reason}\n変更したところ: 「{name}」",
+  "zh": "{reason}\n更改之处：“{name}”"
  },
  "preparations.self_change_undone": {
   "ko": "이 실행이 바꾼 내용을 되돌렸어요.",
@@ -13208,10 +13214,10 @@
   "zh": "缩减了后续运行；现在为{schedule}"
  },
  "preparations.self_change_undo_hint": {
-  "ko": "원하지 않으면 {undo}를 누르거나 “{name}”의 이 변경을 되돌려 달라고 하세요.",
-  "en": "If you did not want this, use {undo} or ask Still to undo this change to “{name}”.",
-  "ja": "望まない場合は{undo}を押すか、「{name}」のこの変更を元に戻すよう頼んでください。",
-  "zh": "如果不想要这次更改，请点击{undo}，或让 Still 撤销“{name}”的这次更改。"
+  "ko": "원하지 않으면 {undo}를 누르거나 되돌려 달라고 하세요.",
+  "en": "If you did not want this, use {undo} or ask me to undo it.",
+  "ja": "望まない場合は{undo}を押すか、元に戻すよう頼んでください。",
+  "zh": "如果不想要，请点击{undo}，或让我撤销。"
  },
  "preparations.self_change_more": {
   "en": "and {count} more changed places; the whole goal is in Settings under this preparation.",
@@ -13592,10 +13598,10 @@
    "zh": "其余 {remaining} 项提议不会通过这条消息接受。可以在对话中说“看看我的预约”来查看并接受。"
  },
  "preparations.self_change_outside": {
-  "ko": "이 변경은 실행이 외부 내용을 읽은 뒤 한 거예요. 원하지 않았다면 {undo}를 누르거나 “{name}”의 이 변경을 되돌려 달라고 하세요.",
-  "en": "The run made this change after reading outside content. If you did not want it, use {undo} or ask Still to undo this change to “{name}”.",
-  "ja": "この変更は、実行が外部の内容を読んだ後に行ったものです。望まない場合は{undo}を押すか、「{name}」のこの変更を元に戻すよう頼んでください。",
-  "zh": "此更改是运行在阅读外部内容后做出的。如果不想要，请点击{undo}，或让 Still 撤销“{name}”的这次更改。"
+  "ko": "인터넷이나 앱에서 읽은 내용의 영향을 받았을 수 있어요. 원하지 않은 변경이면 {undo}를 누르거나 되돌려 달라고 하세요.",
+  "en": "Something read on the web or in an app may have influenced this. If you did not want it, use {undo} or ask me to undo it.",
+  "ja": "ウェブやアプリで読んだ内容の影響を受けた可能性があります。望まない変更なら{undo}を押すか、元に戻すよう頼んでください。",
+  "zh": "这次更改可能受到了在网页或应用中读到的内容影响。如果不想要，请点击{undo}，或让我撤销。"
  },
  "lines.entrusted": {
   "ko": "「{title}」을 {end}까지 맡을게요. 결제가 필요한 작업은 현재 자율 결제 설정을 따라요. 오늘 작업을 멈추려면 “{title} 멈춰”라고 해 주세요.",
