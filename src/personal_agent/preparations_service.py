@@ -1183,8 +1183,11 @@ class PreparationsService:
         name = prep.owner_name({**row, 'id': event['preparation_id']},
                                self.service.preparations.rows(finished_pieces=False),
                                self.service.home_zone(), lang)
-        lines = [msg('preparations.self_change_notice', lang, name=name, change=change,
-                     reason=excerpt(event['reason']) if hunks else event['reason'])]
+        reason = excerpt(event['reason']) if hunks else event['reason']
+        # #2274: that the check's method changed says nothing by itself, so there the run's own sentence leads.
+        told = ('preparations.self_change_check_told' if reason and parts == [msg('preparations.self_change_check', lang)]
+                else 'preparations.self_change_notice')
+        lines = [msg(told, lang, name=name, change=change, reason=reason or msg('label.none', lang))]
         if shown:
             lines.append(prep.hunks_text(shown))
             if len(hunks) > len(shown):
@@ -1192,7 +1195,7 @@ class PreparationsService:
             if shortened:
                 lines.append(msg('preparations.self_change_excerpt', lang))
         lines.append(msg('preparations.self_change_outside' if event.get('outside_content')
-                         else 'preparations.self_change_undo_hint', lang, name=name, undo=msg('button.undo', lang)))
+                         else 'preparations.self_change_undo_hint', lang, undo=msg('button.undo', lang)))
         return self.service._redact_known_secrets('\n'.join(lines))
 
     def budget_notice_destinations(self):

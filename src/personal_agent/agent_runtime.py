@@ -1035,7 +1035,7 @@ SETTINGS_CHANGE_ARGUMENTS={
  'required_skill':('For skills enabled=on also pass required_skill as the exact skill@digest reference from settings_read skills '
   'enabled.required_skills; name the skill this request needs, because unrelated installed skills do not satisfy '
   'it.'),
- 'reason':'One short sentence the owner will read.',
+ 'reason':'One short sentence the owner reads: what is different for them now and why, in everyday words, with no tool, error, code or schedule-internals term.',
  'undo':('Only to set back one change applied earlier in this conversation (#36): its draft_id from that applied '
   'result. Still restores exactly the prior value (category, setting and value are taken from that change, so '
   'pass the same category and setting), refuses when the setting changed again since, and never makes a second '
