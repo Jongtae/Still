@@ -1080,12 +1080,77 @@ class CancelTests(_Case):
         self.assertFalse(self.tick())
         self.assertEqual(self.runs(row['id']), [])
 
-    def test_cancel_while_running_lets_that_work_finish_and_stops_the_next(self):
+    def claimed(self):
+        """A daily row whose run is claimed and queued, and that run's Work id."""
         row = self.scheduled(recurrence='daily')
         self.now += 120
         self.tick()
+        return row, self.service.preparations.get(row['id'])['last_run_job_id']
+
+    def running(self):
+        row, work = self.claimed()
+        with self.store.db() as db:
+            db.execute("UPDATE jobs SET status='running' WHERE id=?", (work,))
+        return row, work
+
+    def test_the_owners_cancel_ends_the_run_that_is_already_going(self):
+        """#2203: the running run reads the durable stop at its next step, as when a line or command is stopped."""
+        row, work = self.running()
+        self.assertFalse(self.service.work_stopped(work))
         self.service.preparation_request({'operation': 'cancel', 'id': row['id']})
-        self.assertTrue(self.service.run_one())
+        self.assertTrue(self.service.work_stopped(work))
+
+    def test_a_run_cancelled_midway_takes_no_further_step_and_says_only_that_it_stopped(self):
+        """#2203: not a failure with a retry to offer; the next search never leaves."""
+        for channel, texts in (('web', []), ('telegram', ['멈췄어요'])):
+            with self.subTest(channel=channel):
+                row = self.scheduled(recurrence='daily', channel=channel)
+                self.now += 120
+                self.tick()
+                work = self.service.preparations.get(row['id'])['last_run_job_id']
+
+                def step(_body, row_id=row['id']):
+                    self.service.preparation_request({'operation': 'cancel', 'id': row_id})
+                    return {'content': None, 'tool_calls': [call('1', 'web_search', query='점심')]}
+                self.script, plans, told = [step], len(self.network.plans), len(self.texts())
+                self.assertTrue(self.service.run_one())
+                self.service.deliver_one()
+                self.assertEqual(len(self.network.plans), plans)
+                self.assertEqual(self.store.job(work)['status'], 'cancelled')
+                self.assertEqual(self.service.preparations.get(row['id'])['state'], 'cancelled')
+                said = self.texts()[told:]
+                self.assertEqual(len(said), len(texts), said)
+                for text, expected in zip(said, texts):
+                    self.assertIn(expected, text)
+                    self.assertNotIn('다시 시도', text)
+
+    def test_a_typed_cancel_ends_the_run_and_a_runs_own_cancel_does_not(self):
+        """#2203: a scheduled run that ends its own schedule still finishes and reports."""
+        row, work = self.running()
+        self.service.preparation_request({'operation': 'cancel', 'id': row['id'], 'by_work': work})
+        self.assertEqual(self.service.preparations.get(row['id'])['state'], 'cancelled')
+        self.assertFalse(self.service.work_stopped(work))
+        row, work = self.running()
+        typed = self.store.enqueue('그 예약 그만해', 'typed-cancel', f'telegram:{GENERATION}', CHAT, owner_typed=True)
+        self.service.preparation_request({'operation': 'cancel', 'id': row['id'], 'by_work': typed})
+        self.assertTrue(self.service.work_stopped(work))
+        # A change the owner confirmed counts too when a retry or a continuation, which nobody typed, proposed it.
+        row, work = self.running()
+        continued = self.store.enqueue('그 예약 그만해', 'continued-cancel', f'telegram:{GENERATION}', CHAT)
+        self.service.preparation_request({'operation': 'cancel', 'id': row['id'], 'by_work': continued})
+        self.assertTrue(self.service.work_stopped(work))
+
+    def test_a_cancel_of_another_row_leaves_a_running_run_alone(self):
+        _row, work = self.running()
+        other = self.scheduled(recurrence='daily', goal='다른 일')
+        self.service.preparation_request({'operation': 'cancel', 'id': other['id']})
+        self.assertFalse(self.service.work_stopped(work))
+
+    def test_cancel_before_the_claimed_run_starts_runs_nothing(self):
+        row, work = self.claimed()
+        self.service.preparation_request({'operation': 'cancel', 'id': row['id']})
+        self.assertEqual(self.store.job(work)['status'], 'cancelled')
+        self.assertFalse(self.service.run_one())
         self.tick()
         self.now += 3 * 86400
         self.tick()

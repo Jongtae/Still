@@ -1866,6 +1866,8 @@ class SettingsOrchestrator:
                     self._check_current(row)
                     parameters['expected_successor'] = (
                         {key: successor[key] for key in ('id', 'updated_at')} if successor else None)
+                if setting == 'cancel':
+                    parameters['by_work'] = row.get('work_id')   # #2203: a run ending its own schedule still finishes
                 if setting == 'edit' and 'max_runs' in parameters:
                     parameters['expected_max_runs'] = parameters['max_runs']
                 try:
