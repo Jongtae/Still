@@ -1413,7 +1413,16 @@ class PreparationsService:
                                                                  work_id=row.get('last_run_job_id'),
                                                                  offer=prep.accepted_offer(row) or None,
                                                                  report_promise=brief['report_promise'] if brief else None)
+            # #2276: a new check that finds nothing is told once, so the owner sees that it works and what it looks at.
+            if judged.outcome==JUDGMENT_NO and self.first_check_result(row):
+                judged=service.decision_judge.first_result_told(row['goal_text'],result,offer=prep.accepted_offer(row) or None,
+                                                                work_id=row.get('last_run_job_id'))
         return {JUDGMENT_YES:'yes',JUDGMENT_NO:'no'}.get(judged.outcome)
+
+    @staticmethod
+    def first_check_result(row):
+        """#2276: whether this is a repeating check, no more often than daily, of which nothing reached the owner yet."""
+        return bool(row.get('recurrence')) and not row.get('every_seconds') and not row.get('last_notified_at')
 
     @contextmanager
     def _judged_for_run(self, row):
