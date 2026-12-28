@@ -2,7 +2,7 @@
 
 [Quick start](QUICKSTART.md) · [Operating guides](guide/operations.en.md) · [한국어](product-status.ko.md)
 
-This page distinguishes **release coverage**, **newer source changes**, and **what was actually observed**. The current-status review below is dated 2026-11-05 and uses source revision `6edc3380b613ab0c2897ba7a913ab658150a68f4`. It is not an end-to-end test report.
+This page distinguishes **release coverage**, **newer source changes**, and **what was actually observed**. The table below carries its own date and revision. It is not an end-to-end test report.
 
 ## How to read the evidence
 
@@ -18,29 +18,49 @@ The main demo is edited from seven Telegram/browser recordings made on 2026-10-1
 These are **edited screen recordings**, not an independent account-state or payment trace. They do not identify a build and model or establish release-wide repeatability. The separate [AI-switch recording manifest](assets/readme/ai-switch/manifest.json) documents conversation continuity across worker changes; that is not independent verification of every reported cart effect.
 
 <!-- readme-section:status -->
-## Current coverage and remaining limits
+## Stable and experimental features
 
-### In the 0.5.0 release line (the release current at the 2026-11-05 review)
+This table is checked against `main` at `db50da84` (2026-12-28). It is not an end-to-end test report.
 
-The table summarizes the manifest's recorded source coverage, including changes carried forward from earlier Still releases. **Included code is not the same as a verified live-service journey.**
+- **Stable** means the feature is on the [release policy's compatibility surface](governance/release-policy.en.md#public-compatibility-surface): through 1.x an upgrade keeps the owner's state and setup for it working, and a break is a major release. It does not promise any model's answers, wording or a website's behavior.
+- **Experimental** means it may change or go away in a minor release. Owner data it wrote is still kept. A feature with no named evidence below is experimental.
+- **Class** is the highest [evidence class](development-constitution.en.md#c6-evidence-before-capability-claims) the named evidence reaches: 2 static/schema, 3 mock/fixture, 4 local deterministic, 6 sandbox world. No row has class 7 or 8: no stable row rests on an observation on an owner's machine or at a live service.
 
-| Capability | Recorded release coverage | Evidence and limits |
-| --- | --- | --- |
-| Install and first conversation | One-line installer or Apple silicon Homebrew; terminal setup leads into conversation. Telegram is optional. | Archive integrity and macOS formula installation/test are recorded. A clean installation on every supported platform and unattended operation after reboot are not established by those checks. |
-| AI choice and conversation | Subscription CLIs or direct model connections; Telegram, Slack and Mattermost; mid-work corrections and an independent question while a Work runs. | Coverage is recorded from 0.3.0 onward. Route qualification and fixture checks do not prove equal behavior across models. Messenger observations have their own dated scope. |
-| Memory | Attributable saved facts, stated/inferred provenance, correction and undo, and quiet daily consolidation. | The [memory experiments](research/memory-and-dream-experiments-2026-10-22-to-11-05.ko.md) are mostly offline replay with model judgments, not an overall live accuracy score. Later experiments and source changes are not automatically in this release. |
-| Google services | Drive and Gmail reads; separately authorized Gmail organizing and filters; Calendar event changes through the API. | Gmail sending and forwarding filters are not supported. Calendar changes use a separate write connection and force no attendee email. The older draft/per-change approval flow was removed in 0.3.0; do not use the historical illustrations below as current instructions. |
-| Scheduled preparations | Edit, pause, resume and run now; bounded recurring schedules and offered preparations. | Release coverage does not establish a preparation firing correctly over real days on an owner's machine. A proposal is not a running schedule until accepted; what the owner's AI sets up itself (act, then tell, and the daily plan, #780) is scheduled at once and only reads, researches and reports. |
-| Browser and phone sign-in | macOS WebKit, signed-in sessions, desktop-site choice and phone-input handoff improvements. | No universal shopping, inventory, checkout or website-compatibility claim. The release does not claim a live phone sign-in after the latest included changes. Linux Chromium support belongs to newer source. |
-| Company use | Work mode, declared intranet hosts, cloud AI configuration and owner-confirmed MCP servers. | Company-network, cloud-provider and company-server operation are not established by the fixture/local checks. Work mode is not an air gap. |
+The names stay for all of 1.x: the `agentos` command (with `still` as an equal command), the data folder and the `AGENTOS_*` variables ([name compatibility](still-name-compatibility.en.md)).
 
-Source: the `carries`, `observed` and `not_claimed` fields in the [manifest](release-manifest.json). Use [connections](guide/connections.en.md), [workplace](guide/workplace.en.md) and [platforms](guide/platforms.en.md) for the procedure and its scope, not the old issue chronology.
+| Area | Feature | Status | Class | Named evidence | Limit |
+| --- | --- | --- | --- | --- | --- |
+| Install and keep your data | Installer, Homebrew, `agentos` and `still` commands; macOS, Linux, Windows through WSL2 | Stable | 4 | `tests/test_install_script.py`; `.github/workflows/install-smoke.yml` (Linux and WSL2 jobs succeeded on 2026-12-28, the macOS jobs of that run were cancelled); the manifest's `observed` for each release | An owner-run Homebrew upgrade is not recorded. |
+| | Upgrade keeps your data folder, restore, step back | Stable | 4 | `tests/test_upgrade_safety_net_2137.py` (builds 0.1.0 to 0.9.0) | Builds after 0.9.0, schedules, entrusted work, delegations and folder grants are not in that test yet. |
+| | Backup, restore, uninstall that keeps data | Stable | 4 | `tests/test_backup_scripts.py`, `tests/test_uninstall.py` | Backups leave out credentials, sign-in sessions and folder grants. |
+| Memory | Saved facts, correction, undo, exact forget | Stable | 4 | `tests/test_memory_save_undo.py`, `tests/test_owner_forget.py` | How well it is recalled depends on the model. |
+| | Memory export and import (Still bundles) | Stable | 4 | `tests/test_memory_interchange_38.py` | Bundles from other tools are not checked. |
+| | Nightly look back, dream, lessons, topic pages | Experimental | 4 | `tests/test_owner_model_dream.py`, `tests/test_working_lessons.py` | Offline replay only; no live accuracy is claimed. |
+| Talk to Still | Terminal and local web app (Settings) | Stable | 4 | `tests/test_terminal_surface.py`, `tests/test_settings_ui.py` | |
+| | Telegram, Slack, Mattermost | Stable | 3 | `tests/test_telegram_transport_121.py`, `tests/test_slack_surface.py`, `tests/test_mattermost_surface.py` | No live-account observation is recorded. |
+| | iMessage | Experimental | 3 | `tests/test_imessage_surface.py` | Checked on one Mac and one macOS version only (manifest 0.9.0). |
+| | Stop and correct work you started | Stable | 4 | `tests/test_stop_ends_running_work_2214.py`, `tests/test_steer_running_work.py` | A run already in progress from a schedule (#2203) and a message about to be sent (#2205) are open. |
+| Choose the AI | Pick and switch the Main AI (Codex, Claude Code, direct API) | Stable | 4, 6 | `tests/test_main_ai_routes.py`, `tests/test_main_ai_switch_2139.py`, `tests/test_subscription_engines.py`; sandbox `evals/records/1429-ai-switch/` | Answer quality differs by model and is not promised. |
+| | Grok route, several AIs together | Experimental | 4 | `tests/test_grok_judgment.py`, `tests/test_combined_ai_1425.py` | No measurement shows combined use improves results (manifest 0.9.0). |
+| Connections | Google Drive and Gmail reads, Gmail organizing, Calendar changes | Stable | 3 | `tests/test_gmail.py`, `tests/test_calendar.py`, `tests/test_google_drive_connect.py` | Gmail sending is not supported. |
+| | Read folders, broad folder after one confirmation | Stable | 4 | `tests/test_folder_grants.py`, `tests/test_broad_folder_grants.py` | |
+| | MCP servers you confirm | Stable | 3 | `tests/test_mcp_setup.py`, `tests/test_mcp_sdk_bridge.py` | |
+| | Work mode and declared intranet hosts | Stable | 3 | `tests/test_work_mode.py` | Not an air gap. |
+| | Browser on macOS (WebKit, saved sign-ins) | Stable | 3 | `tests/test_browser_webkit.py` | No claim about any website; real-engine tests run only on a Mac with `AGENTOS_REAL_BROWSER_TESTS=1`. |
+| | Browser on Linux (Chromium), phone sign-in handoff | Experimental | 3 | `tests/test_linux_browser_setup.py`, `tests/test_browser_worker_chromium.py`, `tests/test_phone_input.py` | No real Ubuntu desktop session or live phone sign-in is recorded (manifest 0.6.0). |
+| | Other AI agents over A2A | Experimental | 3 | `tests/test_a2a_peers.py`, `tests/test_a2a_compatibility.py` | No real external agent is recorded (manifest 0.6.0). |
+| Work and approval | Approval for consequential actions, exact and one-use, shown with what it covers | Stable | 4 | `tests/test_action_bound_approvals_619.py`, `tests/test_approval_says_what_2125.py`, `tests/test_approve_together_2223.py` | Asking again after an approval ended (#2206) is open. |
+| | Payment needs your approval for each action | Stable | 3 | `tests/test_payment_autonomy_662.py` (fake transports) | No live payment is recorded. |
+| | Payment autonomy mode | Experimental | 3 | `tests/test_payment_autonomy_662.py` | No live payment or securities order under it is recorded (manifest 0.6.0, 0.10.0). |
+| | Shopping and carts on real sites | Experimental | 6 | the shop sandbox runs recorded in the manifest's 0.9.0 `not_claimed`; `tests/test_eval_world_shop.py` | Results depend on the site and the model; cart-result recording is open (#2262). |
+| | Reminders and accepted preparations (edit, pause, resume, restore) | Stable | 4 | `tests/test_preparations.py`, `tests/test_restore_recent_cancelled_1542.py` | Whether a scheduled round did its job is a model judgment and has been unreliable (#2192). |
+| | Daily prepare-ahead plan and nightly proposals | Experimental | 4 | `tests/test_day_plan_780.py` | Quality is not measured on a live instance (manifest 0.7.0). |
+| | Bundled skills, installed skills, skill and package manifests | Stable | 2, 4 | `tests/test_manifests.py`, `tests/test_agentpackage_v01_schemas.py`, `tests/test_skill_supply.py` | A public marketplace and running arbitrary third-party packages are not offered. |
+| Entrusted work | Entrusted lines that read, research and report; pieces, accounts, stop | Stable | 4 | `tests/test_entrusted_lines_798.py`, `tests/test_line_pieces_938.py` | Not measured over several days on a live instance (manifest 0.8.0). |
+| | Standing delegations and loss caps: set, list, narrow, revoke | Stable | 4 | `tests/test_standing_delegations_1704.py`, `tests/test_delegation_caps_1832.py` | What orders they allow is the next row. |
+| | Automated trading: lines that place orders, condition checks, rehearsal | Experimental | 4 | `tests/test_condition_check_orders_1194.py`, `tests/test_line_rehearsal_1274.py`, `tests/test_protective_orders_1851.py` | Simulated replays only; no trading result and no live order under the current authority path is recorded (manifest 0.10.0). |
 
-### Main source after the 2026-11-05 review
-
-At the reviewed revision, main includes a Linux desktop Chromium browser path, peer-agent work under the current connection/delegation design, retirement of the old same-host family setup/sharing paths, and additional result/recovery fixes. Since that review, main also includes the #817 owner's-machine changes (2026-11-14): the owner's own data is not masked, public pages are read at any public address, a broad folder such as home is granted as a read folder after one confirmation in Settings, a direct-API model reads documents without a separate consent, and a scheduled run of an accepted preparation may ask for sign-in and continue once, while a preparation set up without the owner asking never pays. What a published build carries is stated only by the [release manifest](release-manifest.json) and the published-release section below; the newest tag was cut after the 2026-11-05 review and this page does not review it.
-
-The [Linux platform guide](guide/platforms.en.md#browser-on-a-linux-desktop) states display, sandbox and keyring requirements and separates CI evidence from an owner's desktop session. For peer delegation, use the [current connection contract](connection-delegation-contract.en.md), not a retired family setup prompt. Current support still depends on the exact route, configuration and named tests or observations.
+Not offered: native Windows ([#33](https://github.com/Jongtae/Still/issues/33)), a public agent marketplace, running arbitrary third-party packages. Source for the manifest rows: the `carries`, `observed` and `not_claimed` fields of the [manifest](release-manifest.json). For procedures use [connections](guide/connections.en.md), [workplace](guide/workplace.en.md) and [platforms](guide/platforms.en.md).
 
 ### Historical first-user audit — not today's capability list
 

@@ -4,6 +4,8 @@
 
 Still was imported on 2026-10-17 from the private predecessor repository `Jongtae/agentos` (#46). The product name changed; several technical names did not. This page lists the names that were kept on purpose, so a reader can tell a deliberate compatibility name from a missed rename ([#4](https://github.com/Jongtae/Still/issues/4)).
 
+**Decision for 1.x (owner decision 2026-12-28, [#2278](https://github.com/Jongtae/Still/issues/2278), [#2284](https://github.com/Jongtae/Still/issues/2284)).** Every name below stays for all of 1.x, and `still` stays an equal command. Moving them would risk the upgrade promise and give the owner nothing. A rename is a breaking change under the release policy's [public compatibility surface](governance/release-policy.en.md#public-compatibility-surface) and needs its own issue with a migration and rollback path. The stable and experimental features are in [product status](product-status.en.md#stable-and-experimental-features).
+
 Renaming any entry below changes an installed owner's commands, data location, background service or stored secrets. Such a change needs its own issue with a migration and rollback path. It is not a documentation cleanup.
 
 ## Retained names
