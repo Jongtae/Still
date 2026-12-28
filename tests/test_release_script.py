@@ -324,7 +324,7 @@ class ReleaseScriptTests(unittest.TestCase):
 
     def test_newest_compares_with_mains_newest_published_release(self):
         previous = self.publish_previous()
-        major, minor, patch = release.version_key(previous['version'])
+        major, minor, patch = release.version_key(previous['version'])[:3]
         self.assertTrue(release.newest(self.root, release._next_patch(previous['version'])))
         self.assertTrue(release.newest(self.root, previous['version']), 'a re-run after register still moves on')
         older = f'{major}.{minor - 1}.99' if minor else f'{major - 1}.99.99'
@@ -370,7 +370,7 @@ class ReleaseScriptTests(unittest.TestCase):
     def test_register_keeps_a_main_already_ahead_of_the_patch(self):
         previous = self.publish_previous()
         patch = release._next_patch(previous['version'])
-        major, minor, _ = release.version_key(previous['version'])
+        major, minor, _ = release.version_key(previous['version'])[:3]
         self.prepare(version=f'{major}.{minor + 1}.0')
         release.register(self.root, self.line_source(patch), patch, COMMIT, SHA, '2026-11-02', 'formula-pr')
         self.assertEqual(self.in_tree(), f'{major}.{minor + 1}.0')
@@ -397,6 +397,23 @@ class ReleaseScriptTests(unittest.TestCase):
         self.assertEqual((row['commit'], row['archive_sha256']), ('c' * 40, 'e' * 64))
         self.assertIn('left on the newer release', row['observed'])
         self.assertEqual([row['version'] for row in data['unpublished']], ['9.0.1'])
+
+    def test_register_keeps_a_main_that_carries_a_candidate(self):
+        """#2290: a patch published while main is on a candidate is recorded, and main stays on the candidate."""
+        patch = release._next_patch(release.newest_published(release.load_manifest(self.root))['version'])
+        data = release.load_manifest(self.root)
+        data['unpublished'] = [release._placeholder('9.0.0-rc.2', '9.0.0-rc.1')]
+        release.save_manifest(self.root, data)
+        release._set_project_version(self.root, '9.0.0rc2')
+        in_tree = release.register(self.root, self.line_source(patch), patch, COMMIT, SHA, '2026-11-02', 'formula-pr')
+        self.assertEqual((in_tree, release.project_version(self.root)), ('9.0.0rc2', '9.0.0rc2'))
+        after = release.load_manifest(self.root)
+        self.assertIn(patch, [row['version'] for row in after['published']])
+        self.assertEqual([row['version'] for row in after['unpublished']], ['9.0.0-rc.2'])
+
+    def test_a_candidate_sorts_just_before_its_final_release(self):
+        ordered = ['0.12.1', '1.0.0rc1', '1.0.0-rc.2', '1.0.0rc10', '1.0.0', '1.0.1']
+        self.assertEqual(sorted(reversed(ordered), key=release.version_key), ordered)
 
     def test_register_refuses_a_release_main_already_records(self):
         previous = self.publish_previous()
@@ -490,6 +507,13 @@ class ReleaseScriptTests(unittest.TestCase):
         self.assertIn('newest stable release', text)
         self.prepare()
         self.assertNotIn('Try this release candidate', release.notes(self.root, '9.0.0', ''))
+
+    def test_candidate_notes_install_what_the_installer_installs(self):
+        """#2290: the installer adds the Linux browser on glibc Linux; the notes name both forms."""
+        text = '\n'.join(release._candidate_instructions('9.0.0-rc.1'))
+        installer = (ROOT / 'scripts/install.sh').read_text(encoding='utf-8')
+        for extras in re.findall(r'extras="([^"]+)"', installer):
+            self.assertIn(f'personal-agentos[{extras}] @', text)
 
     def test_recording_a_candidate_moves_nothing_that_owners_install(self):
         """A candidate cannot move the formula, the installer, the READMEs or the stable record."""

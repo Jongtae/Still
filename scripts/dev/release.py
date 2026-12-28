@@ -96,8 +96,11 @@ class ReleaseError(RuntimeError):
     pass
 
 
-def version_key(value: str) -> tuple[int, ...]:
-    return tuple(int(part) for part in value.split("."))
+def version_key(value: str) -> tuple[float, ...]:
+    """Sort key of a version in either spelling: a candidate sorts just before its final release."""
+    candidate = PEP440_RC.match(value) or CANDIDATE.match(value)
+    base, number = (candidate[1], int(candidate[2])) if candidate else (value, float("inf"))
+    return (*(int(part) for part in base.split(".")), number)
 
 
 def is_candidate(version: str) -> bool:
@@ -206,7 +209,10 @@ def _candidate_instructions(version: str) -> list[str]:
         "Compare the archive's SHA-256 with the `candidates` entry of `docs/release-manifest.json`, then install it:",
         "",
         "```sh",
+        "# macOS, and Alpine Linux",
         f'uv tool install --force --python 3.13 "personal-agentos[mcp-host] @ {url}"',
+        "# other Linux and WSL2",
+        f'uv tool install --force --python 3.13 "personal-agentos[mcp-host,linux-browser] @ {url}"',
         "```",
         "",
         "To go back, run the one-line installer from the README again; it reinstalls the newest stable release.",
@@ -333,7 +339,7 @@ def _placeholder(version: str, after: str) -> dict:
 
 
 def _next_patch(version: str) -> str:
-    major, minor, patch = version_key(version)
+    major, minor, patch = version_key(version)[:3]
     return f"{major}.{minor}.{patch + 1}"
 
 
