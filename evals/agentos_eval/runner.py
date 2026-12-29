@@ -893,6 +893,7 @@ def work_verdict(data, task_id):
         job = db.execute('SELECT status, goal_outcome, effect_state FROM jobs WHERE id=?', (task_id,)).fetchone()
         events = db.execute("SELECT tool, status, detail FROM tool_events WHERE job_id=? AND (tool='orchestrator' AND "
                             "status='evaluated' OR status IN ('failed','unknown','rejected')) ORDER BY id", (task_id,)).fetchall()
+        asked = [json.loads(row[0]) for row in db.execute("SELECT record FROM work_decisions WHERE job_id=? ORDER BY id", (task_id,))]
     finally:
         db.close()
     attempts, unfinished = [], []
@@ -907,7 +908,10 @@ def work_verdict(data, task_id):
         else:
             unfinished.append({'tool': tool, 'status': status, 'code': detail.get('code')})
     return {**dict(zip(('status', 'goal_outcome', 'effect_state'), job or (None,) * 3)), 'attempts': attempts,
-            'unfinished': unfinished}
+            'unfinished': unfinished,
+            # An answer below the confidence bar counts as no verdict, so what the judge said is kept with how sure it was.
+            'outcome_judgments': [{key: row.get(key) for key in ('model', 'outcome', 'answer', 'confidence', 'failure')}
+                                  for row in asked if row.get('purpose') == 'goal-reached']}
 
 
 def world_checks(scenario, turns, answers, decisions, world_result):

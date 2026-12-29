@@ -619,6 +619,7 @@ def test_the_report_says_why_still_ended_a_run_as_it_did(tmp_path):
     with sqlite3.connect(data / 'private' / 'quickstart.db') as db:
         db.execute('CREATE TABLE jobs(id TEXT, status TEXT, goal_outcome TEXT, effect_state TEXT)')
         db.execute('CREATE TABLE tool_events(id INTEGER PRIMARY KEY, job_id TEXT, tool TEXT, status TEXT, detail TEXT, created REAL)')
+        db.execute('CREATE TABLE work_decisions(id INTEGER PRIMARY KEY, job_id TEXT, record TEXT, created REAL)')
     asked = []
 
     class Client(WorldClient):
@@ -626,6 +627,9 @@ def test_the_report_says_why_still_ended_a_run_as_it_did(tmp_path):
             asked.append(task_id)
             with sqlite3.connect(data / 'private' / 'quickstart.db') as db:
                 db.execute("INSERT INTO jobs VALUES (?,'partial','not_reached','applied')", (task_id,))
+                for purpose in ('steer', 'goal-reached'):
+                    db.execute('INSERT INTO work_decisions(job_id,record,created) VALUES (?,?,1)', (task_id, json.dumps(
+                        {'purpose': purpose, 'model': 'm', 'outcome': 'decided', 'answer': False, 'confidence': 0.6, 'route': 'x'})))
                 for tool, status, detail in (
                         ('orchestrator', 'evaluated', {'attempt': 1, 'outcome': 'partial', 'judged': 'not_reached', 'gap': 'no total', 'text': 'x'}),
                         ('browser_click', 'failed', {'code': 'target_not_found', 'args': 'left out'}), ('browser_read', 'succeeded', {})):
@@ -642,7 +646,8 @@ def test_the_report_says_why_still_ended_a_run_as_it_did(tmp_path):
     assert asked and isinstance(verdict.pop('answer'), str)
     assert verdict == {'status': 'partial', 'goal_outcome': 'not_reached', 'effect_state': 'applied',
                        'attempts': [{'attempt': 1, 'outcome': 'partial', 'judged': 'not_reached', 'gap': 'no total', 'stop': None}],
-                       'unfinished': [{'tool': 'browser_click', 'status': 'failed', 'code': 'target_not_found'}]}
+                       'unfinished': [{'tool': 'browser_click', 'status': 'failed', 'code': 'target_not_found'}],
+                       'outcome_judgments': [{'model': 'm', 'outcome': 'decided', 'answer': False, 'confidence': 0.6, 'failure': None}]}
 
 
 def test_a_shop_sweep_with_both_runs_each_scenario_on_each_route(tmp_path):
