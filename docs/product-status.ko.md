@@ -20,7 +20,7 @@
 <!-- readme-section:status -->
 ## 안정 기능과 실험 기능
 
-이 표는 `main`의 `db50da84`(2026-12-28) 기준이다. 전체 흐름을 시험한 보고서는 아니다.
+이 표는 `main`의 `db50da84`(2026-12-28) 기준이고, 업그레이드, 중지, 승인, 예약 실행 줄은 `92a36e34`(2026-12-29) 기준이다. 전체 흐름을 시험한 보고서는 아니다.
 
 - **안정**은 [릴리스 정책의 호환 범위](governance/release-policy.en.md#public-compatibility-surface)에 든다는 뜻이다. 1.x 동안 업그레이드해도 그 기능에 관한 주인의 상태와 설정이 계속 동작하며, 깨지면 메이저 릴리스다. 모델의 답이나 말투, 웹사이트의 동작은 약속하지 않는다.
 - **실험**은 마이너 릴리스에서 바뀌거나 없어질 수 있다는 뜻이다. 그 기능이 남긴 주인의 데이터는 그대로 보관한다. 아래에 근거를 적지 못한 기능은 실험이다.
@@ -31,7 +31,7 @@
 | 분야 | 기능 | 상태 | 등급 | 근거 | 한계 |
 | --- | --- | --- | --- | --- | --- |
 | 설치와 데이터 보존 | 설치 스크립트, Homebrew, `agentos`·`still` 명령. macOS, Linux, WSL2를 통한 Windows | 안정 | 4 | `tests/test_install_script.py`, `.github/workflows/install-smoke.yml`(2026-12-28 실행에서 Linux·WSL2 작업은 성공, macOS 작업은 취소됨), 각 배포본의 기록 `observed` | 주인이 직접 한 Homebrew 업그레이드는 기록되어 있지 않다. |
-| | 업그레이드, 복원, 이전 버전 복귀에서 데이터 폴더 유지 | 안정 | 4 | `tests/test_upgrade_safety_net_2137.py`(0.1.0~0.9.0 빌드) | 0.9.0 이후 빌드, 예약, 맡긴 일, 위임, 폴더 권한은 아직 이 시험에 없다. |
+| | 업그레이드, 복원, 이전 버전 복귀에서 데이터 폴더 유지 | 안정 | 4 | `tests/test_upgrade_safety_net_2137.py`(공개된 모든 릴리스와 그 예약, 맡긴 일, 위임, 폴더 권한) | 설치본의 업그레이드는 기록되지 않았다. |
 | | 백업, 복원, 데이터를 남기는 삭제 | 안정 | 4 | `tests/test_backup_scripts.py`, `tests/test_uninstall.py` | 백업에는 자격 증명, 로그인 세션, 폴더 권한이 빠진다. |
 | 기억 | 사실 저장, 정정, 되돌리기, 정확한 삭제 | 안정 | 4 | `tests/test_memory_save_undo.py`, `tests/test_owner_forget.py` | 얼마나 잘 떠올리는지는 모델에 달렸다. |
 | | 기억 내보내기·가져오기(Still 묶음) | 안정 | 4 | `tests/test_memory_interchange_38.py` | 다른 도구의 묶음은 확인하지 않았다. |
@@ -39,7 +39,7 @@
 | 대화 | 터미널과 로컬 웹 앱(설정) | 안정 | 4 | `tests/test_terminal_surface.py`, `tests/test_settings_ui.py` | |
 | | Telegram, Slack, Mattermost | 안정 | 3 | `tests/test_telegram_transport_121.py`, `tests/test_slack_surface.py`, `tests/test_mattermost_surface.py` | 실제 계정에서의 관찰은 기록되어 있지 않다. |
 | | iMessage | 실험 | 3 | `tests/test_imessage_surface.py` | Mac 한 대와 macOS 한 버전에서만 확인했다(기록 0.9.0). |
-| | 시작한 일의 중지와 정정 | 안정 | 4 | `tests/test_stop_ends_running_work_2214.py`, `tests/test_steer_running_work.py` | 예약으로 이미 돌고 있는 실행(#2203)과 보내기 직전의 말(#2205)은 열려 있다. |
+| | 시작한 일의 중지와 정정 | 안정 | 4 | `tests/test_stop_ends_running_work_2214.py`, `tests/test_steer_running_work.py` | 승인이 필요 없는 변경은 중지를 읽기 전에 코드 실행에서 나갈 수 있고, 어떤 말이 중지인지 판단하는 동안 결제는 기다리지 않는다. |
 | AI 선택 | 메인 AI 고르기와 바꾸기(Codex, Claude Code, 직접 API) | 안정 | 4, 6 | `tests/test_main_ai_routes.py`, `tests/test_main_ai_switch_2139.py`, `tests/test_subscription_engines.py`, 샌드박스 `evals/records/1429-ai-switch/` | 답의 품질은 모델마다 다르며 약속하지 않는다. |
 | | Grok 경로, 여러 AI 함께 쓰기 | 실험 | 4 | `tests/test_grok_judgment.py`, `tests/test_combined_ai_1425.py` | 함께 쓰면 결과가 좋아진다는 측정은 없다(기록 0.9.0). |
 | 연결 | Google Drive·Gmail 읽기, Gmail 정리, Calendar 변경 | 안정 | 3 | `tests/test_gmail.py`, `tests/test_calendar.py`, `tests/test_google_drive_connect.py` | Gmail 발송은 지원하지 않는다. |
@@ -49,11 +49,11 @@
 | | macOS 브라우저(WebKit, 저장된 로그인) | 안정 | 3 | `tests/test_browser_webkit.py` | 어떤 웹사이트도 보장하지 않는다. 실제 엔진 시험은 `AGENTOS_REAL_BROWSER_TESTS=1`인 Mac에서만 돈다. |
 | | Linux 브라우저(Chromium), 휴대전화 로그인 연결 | 실험 | 3 | `tests/test_linux_browser_setup.py`, `tests/test_browser_worker_chromium.py`, `tests/test_phone_input.py` | 실제 Ubuntu 데스크톱 세션이나 실제 휴대전화 로그인은 기록되어 있지 않다(기록 0.6.0). |
 | | A2A로 다른 AI 에이전트와 대화 | 실험 | 3 | `tests/test_a2a_peers.py`, `tests/test_a2a_compatibility.py` | 실제 외부 에이전트는 기록되어 있지 않다(기록 0.6.0). |
-| 일과 승인 | 결과가 큰 행동의 승인(정확한 한 번, 무엇을 덮는지 함께 표시) | 안정 | 4 | `tests/test_action_bound_approvals_619.py`, `tests/test_approval_says_what_2125.py`, `tests/test_approve_together_2223.py` | 끝난 승인을 다시 묻는 문제(#2206)는 열려 있다. |
+| 일과 승인 | 결과가 큰 행동의 승인(정확한 한 번, 무엇을 덮는지 함께 표시) | 안정 | 4 | `tests/test_action_bound_approvals_619.py`, `tests/test_approval_says_what_2125.py`, `tests/test_approve_together_2223.py`, `tests/test_ended_approval_asked_again_2206.py`, `tests/test_declined_step_2293.py` | 거절은 같은 요청 안에서 유지된다. 양식이나 페이지 상태가 바뀌면 다른 단계로 본다. |
 | | 결제는 행동마다 주인의 승인이 필요 | 안정 | 3 | `tests/test_payment_autonomy_662.py`(가짜 전송) | 실제 결제는 기록되어 있지 않다. |
 | | 자율 결제 모드 | 실험 | 3 | `tests/test_payment_autonomy_662.py` | 이 모드의 실제 결제나 증권 주문은 기록되어 있지 않다(기록 0.6.0, 0.10.0). |
-| | 실제 사이트에서의 쇼핑과 장바구니 | 실험 | 6 | 배포 기록 0.9.0 `not_claimed`에 적힌 쇼핑 샌드박스 실행, `tests/test_eval_world_shop.py` | 결과는 사이트와 모델에 달렸고, 장바구니 결과 기록 문제(#2262)는 열려 있다. |
-| | 알림과 수락한 준비(수정, 일시정지, 재개, 복원) | 안정 | 4 | `tests/test_preparations.py`, `tests/test_restore_recent_cancelled_1542.py` | 예약 실행이 제 몫을 했는지는 모델의 판정이며 믿을 만하지 않았다(#2192). |
+| | 실제 사이트에서의 쇼핑과 장바구니 | 실험 | 6 | 배포 기록 0.9.0 `not_claimed`에 적힌 쇼핑 샌드박스 실행, `tests/test_eval_world_shop.py` | 결과는 사이트와 모델에 달렸고, 맞게 한 일이 일부만 완료로 기록될 때가 있다(#2262). |
+| | 알림과 수락한 준비(수정, 일시정지, 재개, 복원) | 안정 | 4 | `tests/test_preparations.py`, `tests/test_restore_recent_cancelled_1542.py` | 예약 실행이 제 몫을 했는지는 모델의 판정이라 틀릴 수 있다. 하루치 실제 실행에서는 거짓 완료가 없었고, 이전 버전은 끝난 실행을 미완료로 자주 판정했다. |
 | | 하루 앞선 준비 계획과 밤의 제안 | 실험 | 4 | `tests/test_day_plan_780.py` | 실제 인스턴스에서 품질을 측정하지 않았다(기록 0.7.0). |
 | | 번들 스킬, 설치한 스킬, 스킬·패키지 매니페스트 | 안정 | 2, 4 | `tests/test_manifests.py`, `tests/test_agentpackage_v01_schemas.py`, `tests/test_skill_supply.py` | 공개 마켓플레이스와 임의의 제3자 패키지 실행은 제공하지 않는다. |
 | 맡긴 일 | 읽고 조사해 보고하는 맡긴 일: 조각, 정산, 중지 | 안정 | 4 | `tests/test_entrusted_lines_798.py`, `tests/test_line_pieces_938.py` | 실제 인스턴스에서 여러 날 측정하지 않았다(기록 0.8.0). |

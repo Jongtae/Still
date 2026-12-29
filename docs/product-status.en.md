@@ -20,7 +20,7 @@ These are **edited screen recordings**, not an independent account-state or paym
 <!-- readme-section:status -->
 ## Stable and experimental features
 
-This table is checked against `main` at `db50da84` (2026-12-28). It is not an end-to-end test report.
+This table is checked against `main` at `db50da84` (2026-12-28), and its rows on upgrades, stops, approvals and scheduled rounds at `92a36e34` (2026-12-29). It is not an end-to-end test report.
 
 - **Stable** means the feature is on the [release policy's compatibility surface](governance/release-policy.en.md#public-compatibility-surface): through 1.x an upgrade keeps the owner's state and setup for it working, and a break is a major release. It does not promise any model's answers, wording or a website's behavior.
 - **Experimental** means it may change or go away in a minor release. Owner data it wrote is still kept. A feature with no named evidence below is experimental.
@@ -31,7 +31,7 @@ The names stay for all of 1.x: the `agentos` command (with `still` as an equal c
 | Area | Feature | Status | Class | Named evidence | Limit |
 | --- | --- | --- | --- | --- | --- |
 | Install and keep your data | Installer, Homebrew, `agentos` and `still` commands; macOS, Linux, Windows through WSL2 | Stable | 4 | `tests/test_install_script.py`; `.github/workflows/install-smoke.yml` (Linux and WSL2 jobs succeeded on 2026-12-28, the macOS jobs of that run were cancelled); the manifest's `observed` for each release | An owner-run Homebrew upgrade is not recorded. |
-| | Upgrade keeps your data folder, restore, step back | Stable | 4 | `tests/test_upgrade_safety_net_2137.py` (builds 0.1.0 to 0.9.0) | Builds after 0.9.0, schedules, entrusted work, delegations and folder grants are not in that test yet. |
+| | Upgrade keeps your data folder, restore, step back | Stable | 4 | `tests/test_upgrade_safety_net_2137.py` (every published release, with its schedules, entrusted lines, delegations and folder grants) | An upgrade of an installed copy is not recorded. |
 | | Backup, restore, uninstall that keeps data | Stable | 4 | `tests/test_backup_scripts.py`, `tests/test_uninstall.py` | Backups leave out credentials, sign-in sessions and folder grants. |
 | Memory | Saved facts, correction, undo, exact forget | Stable | 4 | `tests/test_memory_save_undo.py`, `tests/test_owner_forget.py` | How well it is recalled depends on the model. |
 | | Memory export and import (Still bundles) | Stable | 4 | `tests/test_memory_interchange_38.py` | Bundles from other tools are not checked. |
@@ -39,7 +39,7 @@ The names stay for all of 1.x: the `agentos` command (with `still` as an equal c
 | Talk to Still | Terminal and local web app (Settings) | Stable | 4 | `tests/test_terminal_surface.py`, `tests/test_settings_ui.py` | |
 | | Telegram, Slack, Mattermost | Stable | 3 | `tests/test_telegram_transport_121.py`, `tests/test_slack_surface.py`, `tests/test_mattermost_surface.py` | No live-account observation is recorded. |
 | | iMessage | Experimental | 3 | `tests/test_imessage_surface.py` | Checked on one Mac and one macOS version only (manifest 0.9.0). |
-| | Stop and correct work you started | Stable | 4 | `tests/test_stop_ends_running_work_2214.py`, `tests/test_steer_running_work.py` | A run already in progress from a schedule (#2203) and a message about to be sent (#2205) are open. |
+| | Stop and correct work you started | Stable | 4 | `tests/test_stop_ends_running_work_2214.py`, `tests/test_steer_running_work.py` | A change that needs no approval can leave a code run before a stop is read; a payment does not wait while Still judges whether a message is a stop. |
 | Choose the AI | Pick and switch the Main AI (Codex, Claude Code, direct API) | Stable | 4, 6 | `tests/test_main_ai_routes.py`, `tests/test_main_ai_switch_2139.py`, `tests/test_subscription_engines.py`; sandbox `evals/records/1429-ai-switch/` | Answer quality differs by model and is not promised. |
 | | Grok route, several AIs together | Experimental | 4 | `tests/test_grok_judgment.py`, `tests/test_combined_ai_1425.py` | No measurement shows combined use improves results (manifest 0.9.0). |
 | Connections | Google Drive and Gmail reads, Gmail organizing, Calendar changes | Stable | 3 | `tests/test_gmail.py`, `tests/test_calendar.py`, `tests/test_google_drive_connect.py` | Gmail sending is not supported. |
@@ -49,11 +49,11 @@ The names stay for all of 1.x: the `agentos` command (with `still` as an equal c
 | | Browser on macOS (WebKit, saved sign-ins) | Stable | 3 | `tests/test_browser_webkit.py` | No claim about any website; real-engine tests run only on a Mac with `AGENTOS_REAL_BROWSER_TESTS=1`. |
 | | Browser on Linux (Chromium), phone sign-in handoff | Experimental | 3 | `tests/test_linux_browser_setup.py`, `tests/test_browser_worker_chromium.py`, `tests/test_phone_input.py` | No real Ubuntu desktop session or live phone sign-in is recorded (manifest 0.6.0). |
 | | Other AI agents over A2A | Experimental | 3 | `tests/test_a2a_peers.py`, `tests/test_a2a_compatibility.py` | No real external agent is recorded (manifest 0.6.0). |
-| Work and approval | Approval for consequential actions, exact and one-use, shown with what it covers | Stable | 4 | `tests/test_action_bound_approvals_619.py`, `tests/test_approval_says_what_2125.py`, `tests/test_approve_together_2223.py` | Asking again after an approval ended (#2206) is open. |
+| Work and approval | Approval for consequential actions, exact and one-use, shown with what it covers | Stable | 4 | `tests/test_action_bound_approvals_619.py`, `tests/test_approval_says_what_2125.py`, `tests/test_approve_together_2223.py`, `tests/test_ended_approval_asked_again_2206.py`, `tests/test_declined_step_2293.py` | A no holds within the same request; a changed form or page state is a different step. |
 | | Payment needs your approval for each action | Stable | 3 | `tests/test_payment_autonomy_662.py` (fake transports) | No live payment is recorded. |
 | | Payment autonomy mode | Experimental | 3 | `tests/test_payment_autonomy_662.py` | No live payment or securities order under it is recorded (manifest 0.6.0, 0.10.0). |
-| | Shopping and carts on real sites | Experimental | 6 | the shop sandbox runs recorded in the manifest's 0.9.0 `not_claimed`; `tests/test_eval_world_shop.py` | Results depend on the site and the model; cart-result recording is open (#2262). |
-| | Reminders and accepted preparations (edit, pause, resume, restore) | Stable | 4 | `tests/test_preparations.py`, `tests/test_restore_recent_cancelled_1542.py` | Whether a scheduled round did its job is a model judgment and has been unreliable (#2192). |
+| | Shopping and carts on real sites | Experimental | 6 | the shop sandbox runs recorded in the manifest's 0.9.0 `not_claimed`; `tests/test_eval_world_shop.py` | Results depend on the site and the model; correct work is sometimes recorded as partly done (#2262). |
+| | Reminders and accepted preparations (edit, pause, resume, restore) | Stable | 4 | `tests/test_preparations.py`, `tests/test_restore_recent_cancelled_1542.py` | Whether a scheduled round did its job is a model judgment and can be wrong. One day of live runs showed no false completion; earlier versions often judged finished rounds as unfinished. |
 | | Daily prepare-ahead plan and nightly proposals | Experimental | 4 | `tests/test_day_plan_780.py` | Quality is not measured on a live instance (manifest 0.7.0). |
 | | Bundled skills, installed skills, skill and package manifests | Stable | 2, 4 | `tests/test_manifests.py`, `tests/test_agentpackage_v01_schemas.py`, `tests/test_skill_supply.py` | A public marketplace and running arbitrary third-party packages are not offered. |
 | Entrusted work | Entrusted lines that read, research and report; pieces, accounts, stop | Stable | 4 | `tests/test_entrusted_lines_798.py`, `tests/test_line_pieces_938.py` | Not measured over several days on a live instance (manifest 0.8.0). |
