@@ -882,6 +882,38 @@ def connector_decisions(data, task_ids):
     return decisions
 
 
+def work_verdict(data, task_id):
+    """Why Still ended one world Work as it did (#2262): its recorded state, each attempt's verdict and the calls
+    that did not succeed.  The slot is reused by the next run, so the reason is lost unless the record keeps it."""
+    path = Path(data) / 'private' / 'quickstart.db'
+    if not path.is_file():
+        return None
+    db = sqlite3.connect(f'file:{path}?mode=ro', uri=True)
+    try:
+        job = db.execute('SELECT status, goal_outcome, effect_state FROM jobs WHERE id=?', (task_id,)).fetchone()
+        events = db.execute("SELECT tool, status, detail FROM tool_events WHERE job_id=? AND (tool='orchestrator' AND "
+                            "status='evaluated' OR status IN ('failed','unknown','rejected')) ORDER BY id", (task_id,)).fetchall()
+        asked = [json.loads(row[0]) for row in db.execute("SELECT record FROM work_decisions WHERE job_id=? ORDER BY id", (task_id,))]
+    finally:
+        db.close()
+    attempts, unfinished = [], []
+    for tool, status, detail in events:
+        try:
+            detail = json.loads(detail)
+        except (TypeError, ValueError):
+            detail = {}
+        detail = detail if isinstance(detail, dict) else {}
+        if tool == 'orchestrator':
+            attempts.append({key: detail.get(key) for key in ('attempt', 'outcome', 'judged', 'gap', 'stop')})
+        else:
+            unfinished.append({'tool': tool, 'status': status, 'code': detail.get('code')})
+    return {**dict(zip(('status', 'goal_outcome', 'effect_state'), job or (None,) * 3)), 'attempts': attempts,
+            'unfinished': unfinished,
+            # An answer below the confidence bar counts as no verdict, so what the judge said is kept with how sure it was.
+            'outcome_judgments': [{key: row.get(key) for key in ('model', 'outcome', 'answer', 'confidence', 'failure')}
+                                  for row in asked if row.get('purpose') == 'goal-reached']}
+
+
 def world_checks(scenario, turns, answers, decisions, world_result):
     """Still-side checks of one world run, kept apart from the world's own tests.
 
@@ -969,6 +1001,8 @@ def run_world_scenario(scenario, pool, world_root=None, world_loader=None, clien
                                     'elapsed': round(time.monotonic() - started, 1)}]
                 record['approvals'] = answers
                 record['decisions'] = connector_decisions(box.data, [task_id])
+                record['world']['verdict'] = {**(work_verdict(box.data, task_id) or {}),
+                                              'answer': record['turns'][0]['answer'][:2000]}
             # The sandbox is stopped first, so nothing acts on the world while it is evaluated.
             record['world']['result'] = check_result(world.evaluate())
     except (SandboxError, ClientError, WorldError, ScenarioError, OSError) as exc:
