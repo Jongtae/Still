@@ -59,10 +59,10 @@ The sign-in link is cropped out and the name is blurred. [Open full size](docs/a
 
 You need **macOS, Linux or Windows with [WSL2](docs/QUICKSTART.md#windows-wsl2)**, plus one configured AI connection: Codex, Claude Code, an API or an already running Ollama server. Subscription routes need the appropriate CLI access and sign-in; AI subscriptions, API usage and model downloads are separate from Still. See [AI setup](docs/QUICKSTART.md#connect-an-ai).
 
-Inspect the [pinned installer](https://github.com/Jongtae/Still/blob/bd54fab4e6c6409591b71a462056da281cc96782/scripts/install.sh), then run this in a macOS or Linux terminal, or inside Ubuntu on WSL2:
+Inspect the [pinned installer](https://github.com/Jongtae/Still/blob/5cff3a391e991e8b9de9e0285cc3980b25bd2073/scripts/install.sh), then run this in a macOS or Linux terminal, or inside Ubuntu on WSL2:
 
 ```sh
-curl -LsSf https://raw.githubusercontent.com/Jongtae/Still/bd54fab4e6c6409591b71a462056da281cc96782/scripts/install.sh | sh
+curl -LsSf https://raw.githubusercontent.com/Jongtae/Still/5cff3a391e991e8b9de9e0285cc3980b25bd2073/scripts/install.sh | sh
 ```
 
 No preinstalled Python, Homebrew or Docker is needed. The installer supplies its Python environment and checks the release archive against the recorded SHA-256.
