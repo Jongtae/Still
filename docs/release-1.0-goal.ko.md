@@ -23,29 +23,22 @@
 
 ## 순서
 
-### 1단계: v0.11.0, 믿고 맡기기
+### 1단계: v0.11.0, 믿고 맡기기 (2026-12-29 공개)
 
-| 일 | 이슈 | 남은 부분 (2026-12-28 확인) |
-| --- | --- | --- |
-| 업그레이드 시험 | [#2279](https://github.com/Jongtae/Still/issues/2279) | 시험은 이미 있음(#2147, v0.1.0~v0.9.0). v0.10.0과 그 뒤 버전, 예약·맡긴 일·위임·폴더 권한이 빠져 있음 |
-| 예약 실행 중지 | [#2203](https://github.com/Jongtae/Still/issues/2203) | 이미 돌고 있는 예약 실행. 주인이 시작한 일의 중지는 해결됨 |
-| 보내기 직전의 중지 | [#2205](https://github.com/Jongtae/Still/issues/2205) | 판정은 됐지만 아직 전달되지 않은 말, 판정이 불분명한 말 |
-| 끝난 승인 다시 묻기 | [#2206](https://github.com/Jongtae/Still/issues/2206) | 전부 |
-| 오래된 "계속할까요"가 새 승인을 가로챔 | [#2111](https://github.com/Jongtae/Still/issues/2111) | 승인을 읽는 쪽은 #2121에서 고침. 제안의 만료가 남음 |
-| 다른 메신저에서 한 중지 | [#2214](https://github.com/Jongtae/Still/issues/2214) | #2217에서 고침. 남은 조각을 확인하고 닫음 |
-| 예약 실행의 결과 판정 | [#2192](https://github.com/Jongtae/Still/issues/2192) | 두 번의 시도가 채택되지 않음. 고치거나 알려진 한계로 명시 |
-| 장바구니 일의 결과 기록 | [#2262](https://github.com/Jongtae/Still/issues/2262) | 원인 하나는 #2264에서 고침. 응답 언어와 미확인 2건이 남음 |
+업그레이드 시험의 범위를 넓히고, 중지·승인·거절이 지켜지지 않던 경우를 고쳤다. 증거는 [마일스톤 v0.11.0](https://github.com/Jongtae/Still/milestones?state=closed)의 이슈와 PR에 있다. 장바구니 일의 결과 기록([#2262](https://github.com/Jongtae/Still/issues/2262))은 알려진 한계로 남겼다.
 
-### 2단계: v0.12.0, 마지막으로 바꾸기
+### 2단계: 마지막으로 바꾸기 (v0.11.0에 포함)
 
-- 이름과 설정의 유지 또는 이전을 결정하고 반영한다. 옮긴다면 옛 이름도 계속 동작해야 한다.
-- 기능별 안정/실험 표를 만든다. 자동매매는 실험으로 둔다. 그래서 [#2178](https://github.com/Jongtae/Still/issues/2178)은 rc.1을 막지 않는다.
-- [보안 문서](../.github/SECURITY.md)와 [제품 상태](product-status.en.md)를 현재 버전에 맞춘다.
-- 릴리스 후보(RC)를 내는 절차를 만든다. 지금 릴리스 워크플로는 RC 태그를 처리하지 않는다.
+주인이 2026-12-29에 v0.12.0을 따로 내지 않고 바로 rc.1로 가기로 했다.
+
+- 이름: `agentos` 명령, 데이터 폴더, `AGENTOS_*` 변수는 1.x 동안 유지한다([이름 유지 결정](still-name-compatibility.en.md)).
+- 기능별 안정/실험 표는 [제품 상태](product-status.ko.md)에 있다. 자동매매는 실험이라 [#2178](https://github.com/Jongtae/Still/issues/2178)은 rc.1을 막지 않는다.
+- 보안 문서와 제품 상태를 현재 버전에 맞췄고, 릴리스 후보는 릴리스 워크플로로 낸다([#2283](https://github.com/Jongtae/Still/issues/2283)).
 
 ### 3단계: v1.0.0-rc.1
 
 - 새 기능을 멈춘다. 결함 수정과 문서만 받는다.
+- 릴리스가 제공한 명령, 옵션, 환경 변수, 패키지 문서 형식이 사라지면 실패하는 시험을 넣는다([#2301](https://github.com/Jongtae/Still/issues/2301)).
 - 업그레이드 시험, `validate`, `full-validate`, 설치 시험, 바뀐 흐름의 실제 모델 확인을 같은 커밋에서 통과시킨다.
 - 릴리스 결정 요약을 쓰고, 주인이 승인하면 사전 릴리스로 공개한다. 기본 설치 경로는 계속 안정 버전을 설치한다.
 
