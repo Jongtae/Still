@@ -258,18 +258,20 @@ STEWARD_ISSUES = {"STEWARD-SPEC-01": 1829, "STEWARD-PACE-01": 1830, "STEWARD-TER
 
 
 
-def test_v1_rc_is_the_selected_goal_and_leaves_publication_to_the_owner():
-    """#2278: the owner selected V1-RC-01 on 2026-12-28."""
+def test_v1_rc_is_closed_without_a_successor_and_left_v1_to_the_owner():
+    """#2278: V1-RC-01 closed out on 2026-12-30 with v1.0.0-rc.1 published; nothing is selected after it."""
     current = plan()
     program = current["programs"]["V1-RC-01"]
-    assert invariants.assert_declared_goal_shape(TestCase(), plan=current) == "goal-ready"
-    assert current["next_goal"]["id"] == "V1-RC-01"
+    assert invariants.assert_declared_goal_shape(TestCase(), plan=current) == "terminal"
+    assert current["next_goal"]["id"] is None and current["next_goal"]["status"] == invariants.CLOSED_OUT
+    assert "No successor is selected" in current["next_goal"]["action"]
+    assert "V1-RC-01" in invariants.closed_out_programs(current)
     assert program["issue"] == program["activated_by"]["issue"] == 2278
-    contract = items_of(current)["V1-RC-01"]["contract"]
-    assert (ROOT / "docs" / contract).is_file()
+    assert items_of(current)["V1-RC-01"]["activation_status"] == invariants.CLOSED_ON_MERGE
     assert "owner approves every publication" in program["allowed_authority"]
     for excluded in ("Live account orders", "widening", "restarting", "publishing v1.0.0"):
         assert excluded in program["non_goals"]
+    invariants.assert_completed_work_is_unselectable(TestCase(), current)
 
 
 def test_auto_trade_is_closed_and_grants_no_live_orders():
