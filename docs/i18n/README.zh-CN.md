@@ -59,10 +59,10 @@
 
 你需要 **macOS、Linux 或使用 [WSL2](../../docs/QUICKSTART.md#windows-wsl2) 的 Windows**，以及一个配置好的 AI 连接：Codex、Claude Code、API，或已经运行的 Ollama。订阅方式需要相应的 CLI 使用资格和登录；AI 订阅、API 使用和模型下载与 Still 分开。详见 [AI 连接说明](../../docs/QUICKSTART.md#connect-an-ai)。
 
-先检查[固定提交的安装脚本](https://github.com/Jongtae/Still/blob/bd54fab4e6c6409591b71a462056da281cc96782/scripts/install.sh)，再在 macOS、Linux 的终端或 WSL2 的 Ubuntu 内运行：
+先检查[固定提交的安装脚本](https://github.com/Jongtae/Still/blob/5cff3a391e991e8b9de9e0285cc3980b25bd2073/scripts/install.sh)，再在 macOS、Linux 的终端或 WSL2 的 Ubuntu 内运行：
 
 ```sh
-curl -LsSf https://raw.githubusercontent.com/Jongtae/Still/bd54fab4e6c6409591b71a462056da281cc96782/scripts/install.sh | sh
+curl -LsSf https://raw.githubusercontent.com/Jongtae/Still/5cff3a391e991e8b9de9e0285cc3980b25bd2073/scripts/install.sh | sh
 ```
 
 不必预先安装 Python、Homebrew 或 Docker。安装脚本会准备 Python 环境，并将发行归档的 SHA-256 与记录值核对。
