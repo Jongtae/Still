@@ -5361,6 +5361,9 @@ class AgentService:
             def self_set_submit_asked(self,binding):
                 from .self_set_writes import submit_state
                 return submit_state(service,job,binding)[0] is not None
+            def self_set_declined(self,binding):
+                from .self_set_writes import declined_step
+                return declined_step(service,job,binding)
             def network_cap_refusal(self, origin):
                 authority = service.payment_authority
                 code = authority.caps_blocking_payment(job, (origin,), latch=True)

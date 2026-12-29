@@ -2476,7 +2476,10 @@ class BrowserSession:
         # Any page-triggered submit is separately caught by the native form guard.
         write_ticket = None
         gate = getattr(self.approvals, 'self_set_write', None)
-        if not required and callable(gate) and (effect == 'mutate' or args.get('submit') or args.get('key') == 'Enter'):
+        # #2293: typing the owner said no to goes through the gate whatever the step now declares.
+        refused = getattr(self.approvals, 'self_set_declined', None)
+        if not required and callable(gate) and (effect == 'mutate' or args.get('submit') or args.get('key') == 'Enter'
+                                                or callable(refused) and refused(binding)):
             write_ticket = gate(binding, None, 'browser_type', page_reference(snapshot['_page']),
                                 self._write_metadata(snapshot, element), description=shown,
                                 note=approval_summary(words, description) if words else '', require_note=True,

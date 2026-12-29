@@ -146,12 +146,24 @@ def _hold_submit(service, job, digest, press):
 
 
 def declined(service, job_id, items):
-    """Record the owner's no to the held submits among these requests (#2206)."""
+    """Record the owner's no to each of these requested changes (#2206, #2293)."""
     with service.store.db() as db:
         for item in items:
-            if item.get('source_action') == 'browser_submit':
+            if item.get('action') == ACTION:
                 db.execute('INSERT INTO tool_events(job_id,tool,status,detail,created) VALUES (?,?,?,?,?)',
                            (job_id, ACTION, 'declined', json.dumps({'digest': item['digest']}), time.time()))
+
+
+def was_declined(service, job, digest):
+    """Whether the owner ever said no to this step in this Work, also while a newer request for it waits (#2293)."""
+    with service.store.db() as db:
+        return db.execute("SELECT 1 FROM tool_events WHERE job_id=? AND tool=? AND status='declined' "
+                          "AND json_extract(detail,'$.digest')=? LIMIT 1", (job['id'], ACTION, digest)).fetchone() is not None
+
+
+def declined_step(service, job, binding):
+    """``was_declined`` of the step ``binding`` names."""
+    return was_declined(service, job, service._browser_step_keys(scoped_binding(binding))['digest'])
 
 
 def _asked_for_since(service, job, since, operation, target, names, values):
@@ -368,9 +380,9 @@ def authorize(service, job, binding, connection, operation, target, names=(), *,
     scoped = scoped_binding(binding)
     digest = service._browser_step_keys(scoped)['digest']
     submit = operation == 'browser_submit'
-    # #2206: a submit the owner was asked about stays irreversible, whatever is judged or lifted since: only an
-    # approval of exactly it sends it.
-    asked = submit and step_state(service, job, digest)[0] is not None
+    # #2206: a submit the owner was asked about, and any change they said no to (#2293), stays irreversible, whatever
+    # is judged or lifted since: only an approval of exactly it makes it.
+    asked = submit and step_state(service, job, digest)[0] is not None or was_declined(service, job, digest)
     if asked:
         effect, caps_only = 'irreversible', False
     barrier = service.__dict__.get('_native_intake_barriers', {}).get(job['id'])
@@ -396,7 +408,7 @@ def authorize(service, job, binding, connection, operation, target, names=(), *,
         if holding and browser_press:
             # #1849: every link press is followed (a GET navigation, no page handler runs), never pressed.  Any other
             # press is a change unless judged a read or navigation; an unanswered judgment is a change.
-            if (link or href) and operation == 'browser_click':
+            if (link or href) and operation == 'browser_click' and not asked:
                 from .browser_session import FOLLOW_LINK
                 return FOLLOW_LINK
             if effect is None:
@@ -431,7 +443,7 @@ def authorize(service, job, binding, connection, operation, target, names=(), *,
     # Browsing to read keeps its zero-question path. Use the existing minimized
     # judgment, never the owner's request/body, to classify a non-floor press.
     # Non-browser writes in owner Works skip this effect classification.
-    if not cap_code and not prejudged and (
+    if not asked and not cap_code and not prejudged and (
             (marked or awaiting) and browser_press or effect is None and service.self_set_run(job)):
         if link and connection is None and operation == 'browser_click':
             # #971: a GET navigation, opened like browser_open; no judgment and no ticket.
@@ -475,7 +487,7 @@ def authorize(service, job, binding, connection, operation, target, names=(), *,
     # #1159 review: the judgment sees the whole state or does not run; a cut value could hide the
     # recipient or record, so a state larger than the bound falls back to the owner's explicit approval.
     whole = json.dumps(values, ensure_ascii=False) if values is not None else ''
-    if (write and not cap_code and not reversible and not allowed and len(whole) <= PRESS_REQUESTED_VALUES_LIMIT
+    if (write and not asked and not cap_code and not reversible and not allowed and len(whole) <= PRESS_REQUESTED_VALUES_LIMIT
             and not service.unattended_work(job) and service.owner_typed_work(job)):
         try:
             from .browser_session import page_reference
@@ -486,9 +498,9 @@ def authorize(service, job, binding, connection, operation, target, names=(), *,
             # #1159 review: the owner's corrections while the Work runs are part of what they asked;
             # the ticket keeps their count so a newer correction voids it before dispatch.
             steers = service.store.work_steer_texts(job['id'])
-            asked = (service.store.job(job['id']) or job).get('message') or ''
+            words = (service.store.job(job['id']) or job).get('message') or ''
             earlier = service.store.owner_fact_words(job['id'])
-            if earlier and earlier[0] == asked:
+            if earlier and earlier[0] == words:
                 earlier = earlier[1:]
             # #1862 review: earlier turns are kept whole, newest first, within an explicit budget; the
             # current request and corrections are never cut (the judgment widens its bound for them).
@@ -500,13 +512,13 @@ def authorize(service, job, binding, connection, operation, target, names=(), *,
                 budget -= len(text)
             earlier = kept
             if earlier:
-                asked = ('Earlier messages typed by the owner (oldest first):\n' + '\n'.join(reversed(earlier))
-                         + '\n\nThe owner started this Work by saying:\n' + asked)
+                words = ('Earlier messages typed by the owner (oldest first):\n' + '\n'.join(reversed(earlier))
+                         + '\n\nThe owner started this Work by saying:\n' + words)
             if steers:
-                asked += '\n\nLater, while this Work ran, the owner said (oldest first; the latest wins):\n' + \
+                words += '\n\nLater, while this Work ran, the owner said (oldest first; the latest wins):\n' + \
                     '\n'.join(f'- {text}' for text in steers)
             requested = service.decision_judge.press_requested(
-                asked, operation, tuple(names), job['id'],
+                words, operation, tuple(names), job['id'],
                 page=service._redact_known_secrets(destination),
                 values=service._redact_known_secrets(whole)).outcome == JUDGMENT_YES
         except Exception:
