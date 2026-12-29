@@ -92,7 +92,19 @@
       "AUTO-TRADE-WORK-OUTCOME-01",
       "AUTO-TRADE-SKILL-COMMIT-01",
       "AUTO-TRADE-SKILL-PIN-01",
-      "AUTO-TRADE-01"
+      "AUTO-TRADE-01",
+      "V1-RC-UPGRADE-01",
+      "V1-RC-DOCS-01",
+      "V1-RC-CANDIDATE-01",
+      "V1-RC-JUDGMENT-STATUS-01",
+      "V1-RC-CANCEL-01",
+      "V1-RC-STOP-01",
+      "V1-RC-APPROVAL-01",
+      "V1-RC-DECLINED-01",
+      "V1-RC-V0110-01",
+      "V1-RC-SURFACE-01",
+      "V1-RC-RC1-01",
+      "V1-RC-01"
     ]
   },
   "iterations": [
@@ -1939,13 +1951,92 @@
       "issue": 2278,
       "milestone": "v1-rc",
       "kind": "implementation",
-      "activation_status": "owner-activated-goal-ready",
+      "activation_status": "complete-on-merge",
       "contract": "release-1.0-goal.ko.md",
       "tests": [
         "PYTHONPATH=src python3 -m pytest -q tests/test_fresh_delivery_plan.py"
       ],
       "summary": "Reach v1.0.0-rc.1 (#2278): tested upgrades from earlier releases, the remaining stop, approval and outcome-verdict faults, the last surface changes, stable and experimental features named, current security and status pages, and a release-candidate procedure.",
-      "depends_on": []
+      "depends_on": [],
+      "completed_substeps": {
+        "V1-RC-UPGRADE-01": {
+          "issue": 2279,
+          "pull_request": 2281,
+          "merge_commit": "b2c3d2897e602423402230af3f1b62ff852c6248",
+          "status": "complete-on-merge",
+          "decision": "The upgrade test covers every published release and its schedules, entrusted lines, delegations and folder grants."
+        },
+        "V1-RC-DOCS-01": {
+          "issue": 2284,
+          "pull_request": 2285,
+          "merge_commit": "d40b1e7782a87ca7ff47e49f805d40f4a97e9934",
+          "status": "complete-on-merge",
+          "decision": "Stable and experimental features are named; names stay for 1.x; the security and status pages match the release."
+        },
+        "V1-RC-CANDIDATE-01": {
+          "issue": 2283,
+          "pull_request": 2286,
+          "merge_commit": "d312096ac2e591266ba87741d8a5d4dd36073ecd",
+          "status": "complete-on-merge",
+          "decision": "Release candidates go through the release workflow and never become the default install."
+        },
+        "V1-RC-JUDGMENT-STATUS-01": {
+          "issue": 2261,
+          "pull_request": 2292,
+          "merge_commit": "a09472e503267acde412c666b63464e1a187f6e6",
+          "status": "complete-on-merge",
+          "decision": "A superseded check no longer hides the new Main AI's check."
+        },
+        "V1-RC-CANCEL-01": {
+          "issue": 2203,
+          "pull_request": 2288,
+          "merge_commit": "daa30c30faca53742e5890c2f7699a66f6b44417",
+          "status": "complete-on-merge",
+          "decision": "The owner's cancel of a schedule also ends the run already going."
+        },
+        "V1-RC-STOP-01": {
+          "issue": 2205,
+          "pull_request": 2287,
+          "merge_commit": "11af9405a11da40fa557741ba1ddbbac95511ab2",
+          "status": "complete-on-merge",
+          "decision": "A stop or correction typed in the same chat is read before a code run's request leaves."
+        },
+        "V1-RC-APPROVAL-01": {
+          "issue": 2206,
+          "pull_request": 2289,
+          "merge_commit": "6bd0449935e5cef7dc96c7eb4af0d6ad20924388",
+          "status": "complete-on-merge",
+          "decision": "A held submit whose approval ended is asked for again and leaves only on its own approval."
+        },
+        "V1-RC-DECLINED-01": {
+          "issue": 2293,
+          "pull_request": 2294,
+          "merge_commit": "f9cd6259b2327d45032d4b98d7026d0d77ded963",
+          "status": "complete-on-merge",
+          "decision": "A change the owner declined is not made by a later, milder judgment."
+        },
+        "V1-RC-V0110-01": {
+          "issue": 2295,
+          "pull_request": 2297,
+          "merge_commit": "49ddf9abeea2626eebd5ede73786557c93950518",
+          "status": "complete-on-merge",
+          "decision": "v0.11.0 was published on 2026-12-29 after the owner's approval."
+        },
+        "V1-RC-SURFACE-01": {
+          "issue": 2301,
+          "pull_request": 2302,
+          "merge_commit": "bc673d04e8502e642187b0193e2d7967605142a2",
+          "status": "complete-on-merge",
+          "decision": "A command, option, variable or package document that a release offered cannot disappear unnoticed."
+        },
+        "V1-RC-RC1-01": {
+          "issue": 2304,
+          "pull_request": 2305,
+          "merge_commit": "bf98556e5b437fdf01b4cb9da6486c4e69b7a5e0",
+          "status": "complete-on-merge",
+          "decision": "v1.0.0-rc.1 was published as a pre-release on 2026-12-30 (KST) after the owner's approval."
+        }
+      }
     }
   ],
   "milestones": {
@@ -2732,26 +2823,58 @@
       "closeout": "Closed out 2026-12-21 on the owner's decision (#2057). Completion was judged on full-day live-twin replays of 2026-12-14 to 2026-12-18 (sandbox world, C6 class 6): every round on the replayed days recorded regime to method except a few single rounds the owner accepted, no entry was made without a signal, the one unexecuted signal on 2026-12-15 was the loss-ledger safety gate working, a sourced method was found, gated, adopted and traded end to end on 2026-12-16 and 2026-12-18, and the net-of-cost result was reported against cash, KODEX 200 and the recorded result. Merged on their own PRs: the units above and the intraday skill versions v20 to v30. Live account orders, widening authority, releases and deployment were not done; the live skill pin was not moved by this program; record misses continue as a follow-up (#2082). No successor is selected and the delivery heartbeat stayed paused throughout."
     },
     "V1-RC-01": {
-      "status": "owner-activated-goal-ready",
+      "status": "complete",
       "issue": 2278,
       "activated_by": {
         "issue": 2278,
         "date": "2026-12-28",
         "reason": "In conversation on 2026-12-28 the owner agreed to the proposed 1.0 criteria, asked for them as a goal document and asked to carry the work through to the v1.0.0-rc.1 release."
       },
-      "ordered_substeps": [],
+      "ordered_substeps": [
+        "V1-RC-UPGRADE-01",
+        "V1-RC-DOCS-01",
+        "V1-RC-CANDIDATE-01",
+        "V1-RC-JUDGMENT-STATUS-01",
+        "V1-RC-CANCEL-01",
+        "V1-RC-STOP-01",
+        "V1-RC-APPROVAL-01",
+        "V1-RC-DECLINED-01",
+        "V1-RC-V0110-01",
+        "V1-RC-SURFACE-01",
+        "V1-RC-RC1-01"
+      ],
       "active_substeps": [],
-      "completed_substeps": [],
+      "completed_substeps": [
+        "V1-RC-UPGRADE-01",
+        "V1-RC-DOCS-01",
+        "V1-RC-CANDIDATE-01",
+        "V1-RC-JUDGMENT-STATUS-01",
+        "V1-RC-CANCEL-01",
+        "V1-RC-STOP-01",
+        "V1-RC-APPROVAL-01",
+        "V1-RC-DECLINED-01",
+        "V1-RC-V0110-01",
+        "V1-RC-SURFACE-01",
+        "V1-RC-RC1-01"
+      ],
       "allowed_authority": "Repository code, tests, evals, release tooling and documents that serve docs/release-1.0-goal.ko.md; one issue-linked PR per change; focused tests and budgeted sandbox runs on the owner's machine; normal squash merge after required checks. A unit that crosses a Constitution escalation boundary is merged by the owner after the Codex review of its exact final head. The owner approves every publication, including the release candidate.",
       "non_goals": "Live account orders; any widening of a delegation, Grant or other authority; restarting or redeploying the owner's running Still; new account connections or paid use; the use period and outside trials after rc.1; publishing v1.0.0; trading results; a marketplace; native Windows; automatic successor selection.",
       "escalated_review": "Risk-triggered under the Development Constitution; each PR names whether it crosses an escalation boundary, and an escalated PR is merged by the owner.",
-      "completion_rule": "v1.0.0-rc.1 is published as a pre-release after the owner's approval, and every criterion the goal document places before rc.1 is linked to its evidence on #2278; then a closeout entry. Completing the program selects no successor."
+      "completion_rule": "v1.0.0-rc.1 is published as a pre-release after the owner's approval, and every criterion the goal document places before rc.1 is linked to its evidence on #2278; then a closeout entry. Completing the program selects no successor.",
+      "decisions": {
+        "skip-v0.12.0": {
+          "issue": 2278,
+          "date": "2026-12-30",
+          "decision": "v0.12.0 is not published: its work shipped in v0.11.0. Proposed to the owner, answered in conversation, and carried by the owner's approval of v1.0.0-rc.1."
+        }
+      },
+      "closeout": "Closed out 2026-12-30 (#2278). v0.11.0 and the pre-release v1.0.0-rc.1 were published after the owner's approval of each. The criteria the goal places before rc.1 are linked to their evidence on #2278: tested upgrades from every published release, names kept and checked, the stop, approval and declined-change faults fixed, stable and experimental features named, and current security and status pages. Evidence is local deterministic and sandbox world; an install of the published candidate and the way back to v0.11.0 were observed on one Mac with a clean home. Known limitation: #2262. Not done here and not authorised: the weeks of daily use, other people's trials, v1.0.0, live orders and restarting the owner's Still. No successor is selected and the delivery heartbeat stayed paused throughout."
     }
   },
   "completion_claims": {},
   "next_goal": {
-    "id": "V1-RC-01",
-    "status": "owner-activated-goal-ready",
-    "action": "Owner request 2026-12-28 (#2278) selects V1-RC-01: phases v0.11.0, v0.12.0 and v1.0.0-rc.1 of docs/release-1.0-goal.ko.md. Scoped PRs and normal merge after required checks are authorized; the owner merges escalated units and approves each publication. Live account orders and restarting the owner's Still are not. The delivery heartbeat stays paused, and no successor is selected on completion."
+    "id": null,
+    "status": "complete",
+    "action": "V1-RC-01 closed out on #2278 (v1.0.0-rc.1 published 2026-12-30). No successor is selected; only an explicit owner active transition authorizes work. The delivery heartbeat stays paused."
   }
 }
