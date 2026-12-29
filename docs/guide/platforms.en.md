@@ -8,12 +8,12 @@ The application service, subscription CLI, browser tool and background service h
 | --- | --- | --- | --- |
 | Still service | Supported installation path | Supported installation path | Run inside WSL2; native Windows is separate work |
 | Subscription CLI | Install and sign in locally | Install and sign in in Linux; route qualification is separate | Install and sign in inside the WSL2 distribution |
-| Browser | System WebKit | Newer main source: Chromium on a glibc desktop; not in v0.5.0 | WSLg display use has not been observed |
+| Browser | System WebKit | Chromium on a glibc desktop (experimental) | WSLg display use has not been observed |
 | Managed background service | Explicit launchd registration | No equivalent managed service documented | No equivalent managed service documented |
 
 ## Browser on a Linux desktop
 
-This section describes the source implementation merged under [#34](https://github.com/Jongtae/Still/issues/34), checked at `6edc3380b613ab0c2897ba7a913ab658150a68f4` on 2026-11-05. It is **not** a claim that v0.5.0 contains the Linux browser. See the [source installation](operations.en.md#remote-host--source-installation) instructions for the `linux-browser` extra.
+This section describes the source implementation merged under [#34](https://github.com/Jongtae/Still/issues/34), checked at `6edc3380b613ab0c2897ba7a913ab658150a68f4` on 2026-11-05. Releases from v0.6.0 carry it, and the one-line installer adds its `linux-browser` extra on glibc Linux. It is [experimental](../product-status.en.md#stable-and-experimental-features). For a source installation, see [these instructions](operations.en.md#remote-host--source-installation).
 
 On a glibc Linux desktop, x86_64 or arm64, the browser uses a pinned Google Chrome for Testing build driven through Playwright. The reviewed source pins 156.0.8078.4; the code, not this prose, owns future version changes. The first browser request downloads roughly 200 MB into `~/.local/share/agentos/tools/chromium`. The archive must match its pinned SHA-256 and the executable digest is checked again before each start. No system-wide browser is installed, and `playwright install` is not run. Alpine and other musl environments do not have this browser tool.
 

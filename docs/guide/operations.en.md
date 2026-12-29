@@ -87,7 +87,7 @@ python3 -m venv ~/.venvs/agentos
 ~/.venvs/agentos/bin/agentos start --no-browser
 ```
 
-For the newer browser implementation on a glibc Linux desktop, use `'.[mcp-host,linux-browser]'` instead; this is a source-only addition relative to v0.5.0. The `mcp-host` extra adds the MCP stdio client and Claude Agent SDK; the base installation omits them. Contributors should use the locked environment in CONTRIBUTING rather than this end-user source-install example.
+For the browser on a glibc Linux desktop, use `'.[mcp-host,linux-browser]'` instead. The `mcp-host` extra adds the MCP stdio client and Claude Agent SDK; the base installation omits them. Contributors should use the locked environment in CONTRIBUTING rather than this end-user source-install example.
 
 Keep a remote service on loopback and use SSH forwarding:
 
