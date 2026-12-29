@@ -523,13 +523,15 @@ class ReleaseScriptTests(unittest.TestCase):
         formula.write_text(release.render_formula(previous['version'], 'd' * 64), encoding='utf-8')
         before = (self.snapshot(), formula.read_text(encoding='utf-8'))
         stable = json.dumps(release.load_manifest(self.root)['published'])
+        earlier = release.load_manifest(self.root)['candidates']   # this repository's own recorded candidates
         self.prepare_candidate()
         following = release.record(self.root, '9.0.0-rc.1', COMMIT, SHA, '2026-11-02', '')
         self.assertEqual(following, '9.0.0-rc.2')
         self.assertEqual((self.snapshot(), formula.read_text(encoding='utf-8')), before)
         data = release.load_manifest(self.root)
         self.assertEqual(json.dumps(data['published']), stable)
-        [row] = data['candidates']
+        self.assertEqual(data['candidates'][:-1], earlier)
+        row = data['candidates'][-1]
         self.assertEqual((row['version'], row['tag'], row['commit'], row['archive_sha256'], row['state']),
                          ('9.0.0-rc.1', 'v9.0.0-rc.1', COMMIT, SHA, 'candidate'))
         self.assertEqual(release.newest_published(data)['version'], previous['version'])
