@@ -2099,6 +2099,12 @@
   "zh": "本次运行的回答是那份报告之后的下一次更新。先写以主人想要的结果为准的结论，以及那份报告之后的变化，省略那份报告已经说过的内容。来源只在发生变化或失败时说明，未能确认的点只在会改变主人的判断或行动时说明，其余留在主人可以打开查看的本次工作的记录中。需要遵守的规则或注意事项，只在决定了本次结果或那份报告没有提到时才提及。"
  },
 
+ "preparations.unsent_answers": {
+  "ko": "아래는 이 확인의 앞선 실행이 쓴 답인데 보내지 않아서 소유자는 이 내용을 몰라요. 소유자가 가진 것, 받을 것, 낼 것, 날짜까지 해야 할 것에 관한 사실이 지금도 맞으면 이번 답에 넣으세요. 나머지는 되풀이하지 말고, 이미 알렸다고 쓰지 마세요.",
+  "en": "Below are answers earlier runs of this check wrote that were not sent, so the owner does not know what they say. Where a fact in them about what the owner has, will receive, owes or must do by a date still holds, put it in this answer. Repeat nothing else of them, and do not say the owner was told.",
+  "ja": "以下はこの確認の以前の実行が書いた回答ですが、送っていないため、オーナーは内容を知りません。オーナーが持っているもの、受け取るもの、支払うもの、期日までにすることに関する事実がいまも正しければ、今回の回答に入れてください。ほかは繰り返さず、すでに伝えたとは書かないでください。",
+  "zh": "以下是此项检查先前运行写下但未发送的回答，主人并不知道其中内容。其中关于主人拥有、将收到、需支付或须在某日前完成之事的事实，如果现在仍然成立，请写入本次回答。其余不要重复，也不要写成已经告知主人。"
+ },
  "preparations.run_fact": {
   "ko": "이 Work는 소유자가 수락한 준비를 Still이 일정대로 실행한 것이에요. 일정을 이어 가고 결과를 소유자에게 전하는 일은 Still이 하므로, 이 Work의 답은 이번 실행의 결과예요.",
   "en": "This Work is a run of a preparation the owner accepted, which Still runs on its schedule. Still keeps the schedule and brings the result to the owner, so this Work's reply is this run's result.",
