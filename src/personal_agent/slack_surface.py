@@ -135,9 +135,24 @@ def web_client(token, guard):
 
 
 def socket_client(app_token, client):
-    """The SDK's built-in Socket Mode client; every URL it opens comes from ``client`` (guarded)."""
+    """The SDK's built-in Socket Mode client; every URL it opens comes from ``client`` (guarded).
+
+    #2308: each session is read on its own thread, as slackapi/python-slack-sdk#2269 proposes for #2268.  A
+    connection dropped without a TLS close leaves an error in the reading thread's OpenSSL queue, which only a
+    handshake clears; the SDK reads every session on one thread and handshakes on another, so each later session
+    failed at its first read until Still was restarted.  Remove this when a released SDK holds the fix.
+    """
     from slack_sdk.socket_mode.builtin import SocketModeClient
-    return SocketModeClient(app_token=app_token, web_client=client, logger=SDK_LOG, concurrency=2)
+
+    class ReaderPerSession(SocketModeClient):
+        def _run_current_session(self):
+            if not self.is_connected():
+                return
+            reader = threading.Thread(target=super()._run_current_session, name='slack-reader', daemon=True)
+            reader.start()
+            reader.join()
+
+    return ReaderPerSession(app_token=app_token, web_client=client, logger=SDK_LOG, concurrency=2)
 
 
 def message_id(ts):
