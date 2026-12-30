@@ -102,6 +102,8 @@ class SteerService:
                                    (task_id,STEER_EVENT,'beside','{}',time.time()))
                     return True
                 if judged.outcome!='steer' or judged.value not in {job['id'] for job in running}:return False
+                # #2324: a steer carries words only; the photo would be lost, so the message keeps its own turn.
+                if service.store.telegram_photo_file_ids(task_id):return False
                 running_id=judged.value
             else:
                 job=service.store.job(running_id)
@@ -110,7 +112,7 @@ class SteerService:
                                                                shown_plan=service.store.shown_preview(running_id),**replied)
                 if judged.outcome==JUDGMENT_NO:
                     return service.start_side_answer(job,task_id)
-                if judged.outcome!=JUDGMENT_YES:return False
+                if judged.outcome!=JUDGMENT_YES or service.store.telegram_photo_file_ids(task_id):return False
             with service.store.db() as db:
                 db.execute('BEGIN IMMEDIATE')
                 # #308 S1: read under the write lock the finish guard closes with, so a steer is

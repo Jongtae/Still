@@ -451,13 +451,19 @@ class WorkExecutor:
             # background lane for line runs (with three lanes or more, so one still stays the owner's).
             reserve=service.work_lanes>2 and line_pace.any_paced(service.store,db)
             waiting=set()
+            #: #2324: conversations with an earlier message that has a photo and still waits.
+            photo_waiting=set()
             for rank,_order,job,chain,lane,owner in sorted(candidates,key=lambda item:item[:2]):
                 conversation=(job['channel'],job.get('chat_id'))
                 beside=(service.work_lanes>1 and owner and lane==LANE_WORK and len(chain)==1
                         and db.execute("SELECT 1 FROM tool_events WHERE job_id=? AND tool='owner_steer' AND status='beside' LIMIT 1",
                                        (job['id'],)).fetchone() is not None
                         and not db.execute("SELECT 1 FROM messages WHERE job_id=? AND role='user' LIMIT 1",
-                                           (job['id'],)).fetchone())
+                                           (job['id'],)).fetchone()
+                        and conversation not in photo_waiting)
+                if owner and lane==LANE_WORK and db.execute('SELECT 1 FROM telegram_photo_attachments WHERE job_id=?',(job['id'],)).fetchone():
+                    # Claiming this one returns, so whatever comes after it in this pass finds it still waiting.
+                    photo_waiting.add(conversation)
                 settled=(owner and lane==LANE_WORK and job.get('relation_kind')=='steer'
                          and not service.store.work_starts(job['id'],db=db) and service.steer_service.steer_settled(job))
                 if owner and lane==LANE_WORK and conversation in waiting and not (beside or settled):continue
