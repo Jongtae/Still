@@ -190,6 +190,7 @@ def strongest_qualified(route):
 #: #2249: the models the short outcome rubric (``prompts/goal_reached_rubric.md``) was measured on and passed with, best
 #: first.  On the route's small model the same text lets too many shortfalls through, so a route with none of these keeps
 #: ``prompts/goal_reached.md``.  A model joins only with its own measurement on the registered rule of #2249.
+#: #2277: the notify judgment of a scheduled run is asked of the same model, measured on that judgment too.
 MEASURED_OUTCOME_MODELS = {'codex': ('gpt-6.2-sol',)}
 
 
