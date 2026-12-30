@@ -53,6 +53,8 @@ DAY_RULE_EVENT = 'line_day_rule'
 PAST_DAY_RULES = 20
 TASK_CHARS = RULE_CHARS = PROMISE_CHARS = 300
 TITLE_CHARS = 40
+#: #2326: how much of an untitled line's first sentence heads its part of a report bundle.
+HEADING_CHARS = 120
 OPEN_CHARS = 1000
 MAX_RULES = 20
 #: The periodic account (part of the default report promise); the owner changes the interval:
@@ -112,12 +114,12 @@ def normalize_title(value):
     return _text(value, TITLE_CHARS, 'line_invalid_title')
 
 
-def line_name(brief, clean=lambda text: text):
-    """The owner's short title, or a bounded first sentence for an untitled brief."""
+def line_name(brief, clean=lambda text: text, limit=TITLE_CHARS):
+    """The owner's short title, or a first sentence of at most ``limit`` characters for an untitled brief."""
     if brief.get('title'):
         return clean(brief['title'])
     first = re.split(r'(?<=[.!?])\s+|(?<=[。！？])', clean(brief['task']), maxsplit=1)[0]
-    return excerpt(first.rstrip('.!?。！？') or first, TITLE_CHARS)
+    return excerpt(first.rstrip('.!?。！？') or first, limit)
 
 
 def validate(brief):
@@ -466,7 +468,8 @@ class EntrustedLines:
                                                      for g in groups[BUNDLE_LINE_LIMIT:])) if len(groups)>len(shown) else '')
         # Reserve space for labels/footer first; split the remaining report space fairly.
         more=excerpt(more,400) if more else ''
-        labels=[line_name(g[0]['brief'],redact) for g in shown]
+        # #2326: a heading has the message's width; 40 characters cut an untitled one in the middle of a word.
+        labels=[line_name(g[0]['brief'],redact,HEADING_CHARS) for g in shown]
         share=max(200,(BUNDLE_CHARS-len(heading)-len(footer)-len(more)-sum(map(len,labels))-60)//len(shown))
         blocks=[]
         for label,group in zip(labels,shown):

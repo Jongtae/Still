@@ -355,7 +355,7 @@ class ProfileSupplyToEveryReader(_OwnerSurface):
         self.said(*[f'최근 {index}' for index in range(16)], days_ago=0)
         section = self.service.owner_profile_snapshot('마트 장바구니 쿠폰')
         self.assertIn('마트 장바구니는 동네 마트 앱으로', section)
-        self.assertIn(str(sent),section)
+        self.assertIn('"said_at":"2026-10-02 01:30"', section, "#2326: a readable time in the owner's zone")
         self.assertTrue(information_use.profile_keys(section)[0].startswith('earlier exchanges (2 exchanges; messages '))
         crowded = '\n'.join(f'profile.k{index}: v (saved 2026-10-01)' for index in range(60)) + '\n' + section
         self.assertEqual(information_use.profile_keys(crowded)[0], information_use.profile_keys(section)[0],
@@ -381,7 +381,7 @@ class ProfileSupplyToEveryReader(_OwnerSurface):
             db.execute("UPDATE jobs SET created=?, source_at=NULL WHERE message='마트 장바구니는 동네 마트 앱으로'", (received,))
             db.execute("UPDATE messages SET created=? WHERE content='마트 장바구니는 동네 마트 앱으로'", (received + 1800,))
         self.said(*[f'최근 {index}' for index in range(16)], days_ago=0)
-        self.assertIn(str(received), self.service.owner_profile_snapshot('마트 장바구니'))
+        self.assertIn('"said_at":"2026-10-01 23:50"', self.service.owner_profile_snapshot('마트 장바구니'))
 
     def test_a_message_holding_a_replaced_or_removed_secret_is_never_recalled(self):
         """Codex review on #227: after rotation the current redaction no longer knows the old value."""
