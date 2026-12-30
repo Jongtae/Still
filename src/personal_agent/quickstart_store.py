@@ -1154,6 +1154,43 @@ class QuickStore:
         self.link_work_relation(source_job_id,job_id,'steer',db=db)
         return True
 
+    #: #2322: how much of the message the owner replied to goes with theirs.
+    REPLIED_TO_CHARS=800
+
+    def replied_message(self, job_id, db=None):
+        """#2322: the text of the assistant's message the owner's message ``job_id`` replied to, or None.
+
+        Found by the message id the reply names, among this chat's replies and sent notices.  A forgotten one is None.
+        """
+        if db is None:
+            with self.db() as conn:return self.replied_message(job_id,db=conn)
+        if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='telegram_turns'").fetchone():return None
+        turn=db.execute('SELECT chat_id,reply_to_message_id AS target FROM telegram_turns WHERE job_id=?',(job_id,)).fetchone()
+        if not turn or turn['target'] is None:return None
+        # Another pairing of this bot may have used the same message id, so the conversation must match too.
+        found=db.execute('SELECT t.job_id FROM telegram_turns t JOIN jobs j ON j.id=t.job_id JOIN jobs o ON o.id=? '
+                         'WHERE t.chat_id=? AND t.reply_message_id=? AND j.channel=o.channel ORDER BY t.created DESC LIMIT 1',
+                         (job_id,turn['chat_id'],turn['target'])).fetchone() or db.execute(
+                         "SELECT n.job_id FROM telegram_notifications n JOIN jobs o ON o.id=? WHERE n.surface='telegram' AND n.chat_id=? "
+                         "AND n.message_id=? AND o.channel='telegram:'||n.generation ORDER BY n.created DESC LIMIT 1",
+                         (job_id,turn['chat_id'],turn['target'])).fetchone()
+        reply=self.last_reply(found['job_id'],db=db) if found else None
+        return self.shown_excerpt(reply['content']) if reply else None
+
+    @classmethod
+    def shown_excerpt(cls, text):
+        text=str(text or '').strip()
+        return (text if len(text)<=cls.REPLIED_TO_CHARS else text[:cls.REPLIED_TO_CHARS-1]+'…') or None
+
+    def _steers_with_replied(self, rows, db):
+        """The steers as a worker reads them: each with the message it replied to.  Never what the owner is held to have said."""
+        from .agent_runtime import replied_to_note
+        out=[]
+        for row in rows:
+            shown=self.replied_message(row['source_job_id'],db=db)
+            out.append(row['content']+('\n'+replied_to_note(shown) if shown else ''))
+        return out
+
     def claim_steers(self, job_id, *, ledger=None):
         """The owner messages for running Work ``job_id`` not yet handed to its worker, marked handed (#999)."""
         with self.db() as db:
@@ -1166,7 +1203,7 @@ class QuickStore:
                             (job_id,)).fetchall()
             if rows:
                 db.execute('UPDATE work_steers SET delivered_at=? WHERE job_id=? AND delivered_at IS NULL',(time.time(),job_id))
-        return [row['content'] for row in rows]
+            return self._steers_with_replied(rows,db)
 
     #: Seconds under which a call cannot be a worker's answer to words it was just handed (a model turn takes longer).
     NEWER_WORDS_TURN_SECONDS=0.25
@@ -1295,8 +1332,8 @@ class QuickStore:
         if not self.unanswered_steers(job_id,since,db=db):return []
         db.execute('UPDATE work_steers SET delivered_at=? WHERE job_id=? AND answered_at IS NULL AND (delivered_at IS NULL OR delivered_at<?)',
                    (max(time.time(),since),job_id,since))
-        return [row['content'] for row in db.execute('SELECT content FROM work_steers WHERE job_id=? AND answered_at IS NULL ORDER BY created',
-                                                     (job_id,))]
+        return self._steers_with_replied(db.execute('SELECT source_job_id,content FROM work_steers WHERE job_id=? AND answered_at IS NULL '
+                                                    'ORDER BY created',(job_id,)).fetchall(),db)
 
     def answer_steers(self, job_id, since, db):
         """Mark answered the steers claimed by the attempt (started at ``since``) whose reply is delivered (#308 S1)."""
@@ -1385,9 +1422,9 @@ class QuickStore:
         found=db.execute("SELECT MIN(id) AS id FROM messages WHERE job_id=? AND role='user'",(row['source_work'],)).fetchone()
         return found['id'] if found and found['id'] is not None else None
 
-    def last_reply(self, job_id, *, with_created=False):
+    def last_reply(self, job_id, *, with_created=False, db=None):
         """#367: a Work's last assistant transcript row an AI reader may see (``None`` when absent or forgotten)."""
-        with self.db() as db:
+        with (self.db() if db is None else nullcontext(db)) as db:
             # #407: a plan preview or an interim message the owner was shown is not the Work's reply (#1853: nor a notice).
             return db.execute(f"SELECT content{',created' if with_created else ''} FROM messages WHERE job_id=? AND role='assistant' "
                               f"AND COALESCE(delivery_projection,'') NOT IN ({','.join('?' * len(NON_REPLY_PROJECTIONS))}) "

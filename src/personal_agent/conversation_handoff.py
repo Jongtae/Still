@@ -774,15 +774,17 @@ class ConversationJudgments:
         return Judgment(JUDGMENT_UNAVAILABLE if verdict == 'unknown' else verdict,
                         source=decision.confidence.provider or decision.outcome)
 
-    def steers_running_work(self, running_request, utterance, shown_plan=''):
+    def steers_running_work(self, running_request, utterance, shown_plan='', replied_to=None):
         """Route an owner message against running Work (#999, #970 D6).
 
         A list supplies the conversation's running Works for the three-way
         choice. A single request retains the single-lane binary/side-answer
         contract. Unknown never releases a queued message to another lane.
+        ``replied_to`` (#2322) is the assistant's message the owner's message replied to.
         """
+        replied={'owner_replied_to': replied_to} if replied_to else {}
         if isinstance(running_request, list):
-            facts={'owner_message':utterance}
+            facts={'owner_message':utterance,**replied}
             candidates=['beside','wait']
             for work in running_request:
                 work_id=work['id']
@@ -799,7 +801,7 @@ class ConversationJudgments:
             return Judgment(choice,source=decision.confidence.provider or decision.outcome)
         context = self._context('running-work-steer',
                                 {'running_request': running_request, 'owner_message': utterance,
-                                 **({'shown_plan': shown_plan} if shown_plan else {})},
+                                 **({'shown_plan': shown_plan} if shown_plan else {}), **replied},
                                 uncut='owner_message')
         decision = self.engine.judge(context, STEER_PROPOSITION)
         verdict = self.policy.binary(decision)
@@ -955,7 +957,7 @@ class ConversationJudgments:
             return Judgment(JUDGMENT_NO, source=decision.confidence.provider or decision.outcome)
         return Judgment(JUDGMENT_UNAVAILABLE, source=decision.outcome)
 
-    def followup_relation(self, utterance, works, *, awaiting_owner=()):
+    def followup_relation(self, utterance, works, *, awaiting_owner=(), replied_to=None):
         """Which recent Work one short turn continues, and how, read in context (#1087).
 
         ``works`` are the candidates, most recent first: dicts with ``request``,
@@ -982,6 +984,10 @@ class ConversationJudgments:
         facts = {'owner_message': utterance,
                  'awaiting_owner': ', '.join(sorted(set(awaiting_owner))) or 'nothing'}
         texts = []
+        if replied_to:
+            # #2322: the message this one replied to, which the words alone may not name.
+            facts['owner_replied_to'] = bounded(replied_to)
+            texts.append('owner_replied_to')
         for number, work in enumerate(works, 1):
             label = f'w{number}'
             facts.update({

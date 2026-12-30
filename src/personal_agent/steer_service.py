@@ -80,6 +80,8 @@ class SteerService:
     def judge_steer(self, running_id, task_id, text):
         service=self.service
         try:
+            shown=service.store.replied_message(task_id)
+            replied={'replied_to':shown} if shown else {}
             if isinstance(running_id,list):
                 running=[job for work_id in running_id if (job:=service.store.job(work_id)) and job['status']=='running']
                 if not running:return False
@@ -89,7 +91,7 @@ class SteerService:
                           if len(running)==1 and running[0].get('owner_typed')==1 else None)
                 judged=service.decision_judge.steers_running_work([
                     {'id':job['id'],'message':job['message'],'shown_plan':service.store.shown_preview(job['id'])}
-                    for job in running],text)
+                    for job in running],text,**replied)
                 if relation and self.stop_in_chat(relation,[running[0]['id']],task_id,text,started):return True
                 if judged.outcome=='beside':
                     with service.store.db() as db:
@@ -105,7 +107,7 @@ class SteerService:
                 job=service.store.job(running_id)
                 if not job or job.get('status')!='running':return False
                 judged=service.decision_judge.steers_running_work(job.get('message') or '',text,
-                                                               shown_plan=service.store.shown_preview(running_id))
+                                                               shown_plan=service.store.shown_preview(running_id),**replied)
                 if judged.outcome==JUDGMENT_NO:
                     return service.start_side_answer(job,task_id)
                 if judged.outcome!=JUDGMENT_YES:return False
