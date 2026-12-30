@@ -21,18 +21,21 @@ class Dated(unittest.TestCase):
         self.store = QuickStore(temp.name)
 
     def said(self, text, days):
-        work = self.store.enqueue(text, f'key-{days}', 'web', None, owner_typed=True)
+        work = self.store.enqueue(text, f'key-{days}', 'web', None, owner_typed=True, owner_words=True)
         at = time.time() - days * DAY
         with self.store.db() as db:
             db.execute("UPDATE jobs SET status='succeeded',created=?,source_at=? WHERE id=?", (at, at, work))
             db.execute("INSERT INTO messages(role,content,channel,created,job_id) VALUES ('user',?,'web',?,?)", (text, at, work))
+            db.execute("INSERT INTO messages(role,content,channel,created,job_id) VALUES ('assistant','Noted.','web',?,?)", (at + 1, work))
         return work, at
 
     def test_the_block_dates_each_exchange_and_carries_no_unix_time(self):
         old, at = self.said('lunch was noodles', 92)
         self.said('lunch today', 0)
-        self.said('the request being answered', -1)  # the newest turn is never recalled
-        rows = self.store.search_conversation('lunch', skip_recent=1)
+        with self.store.db() as db:  # the recent window is never recalled
+            db.executemany("INSERT INTO messages(role,content,channel,created) VALUES ('user',?,'web',?)",
+                           [(f'unrelated {n}', time.time()) for n in range(20)])
+        rows = self.store.search_conversation('lunch')
         block = conversation_block(rows)
         shown = {row['work_id']: row for row in (json.loads(line[len('[exchange] '):]) for line in block.splitlines()[1:])}
         self.assertEqual((shown[old]['days_ago'], shown[old]['said_at']), (92, time.strftime('%Y-%m-%d %H:%M', time.localtime(at))))
