@@ -15,6 +15,7 @@ GUIDES = (
     "docs/guide/connections.en.md",
     "docs/guide/workplace.en.md",
     "docs/guide/platforms.en.md",
+    "docs/guide/permissions.en.md",
 )
 MEMORY = "docs/engineering/contracts/memory.en.md"
 DOCUMENTS = (

@@ -88,7 +88,7 @@ Native Windows support is separate work ([#33](https://github.com/Jongtae/Still/
 
 Run `agentos guide` for credential-free setup and recovery information. If the browser did not open, use the local setup link in `~/.local/share/agentos/private/setup-link.txt`; do not share it. For an occupied port, use `agentos start --port 8788`. Do not repeatedly resend an action whose external result is unknown.
 
-For [restart, update and uninstall](guide/operations.en.md), [messengers and Google](guide/connections.en.md), or [company networks and MCP servers](guide/workplace.en.md), use the relevant guide rather than repeating setup from scratch.
+For [restart, update and uninstall](guide/operations.en.md), [messengers and Google](guide/connections.en.md), [permissions and payments](guide/permissions.en.md), or [company networks and MCP servers](guide/workplace.en.md), use the relevant guide rather than repeating setup from scratch.
 
 ## Further configuration
 

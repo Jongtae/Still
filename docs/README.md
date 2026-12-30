@@ -5,7 +5,7 @@ Start with the question you have, not the order in which the project created fil
 | Reading path | Start here | Purpose |
 | --- | --- | --- |
 | Install and try Still | [Quick start](QUICKSTART.md) | Install, connect one AI and reach a first conversation |
-| Use and maintain it | [Connections](guide/connections.en.md), [operations](guide/operations.en.md), [company networks](guide/workplace.en.md), [platforms](guide/platforms.en.md) | Task-specific setup, recovery and operating limits |
+| Use and maintain it | [Connections](guide/connections.en.md), [operations](guide/operations.en.md), [permissions and payments](guide/permissions.en.md), [company networks](guide/workplace.en.md), [platforms](guide/platforms.en.md) | Task-specific setup, recovery and operating limits |
 | Check current coverage | [Product status](product-status.en.md), [한국어](product-status.ko.md) | Published coverage, newer source, observations and historical evidence kept separate |
 | Understand the ideas | [Concepts — seven connected chapters (Korean)](concepts/README.md), [VISION](VISION.md) | Ownership, ontology, memory, judgment, Presence, authority and ecosystem hypotheses |
 | Change the implementation | [Contributor onboarding](contributor-onboarding.en.md), the contracts below | Current rules, code responsibilities and relevant tests |
