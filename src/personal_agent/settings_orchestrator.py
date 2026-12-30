@@ -2548,8 +2548,10 @@ class SettingsOrchestrator:
             if action == "settings_read":
                 category = args.get("category") or None
                 reservation = args.get("reservation") or None
-                if reservation and category != "preparations":
-                    raise SettingsError(msg('settings_orchestrator.reservation_category'))
+                if reservation and category is None:
+                    category = "preparations"
+                elif category != "preparations":
+                    reservation = None  # #2309: it means nothing there; the category asked for is what is read.
                 result = self.read(owner, category, listed=True, reservation=reservation)
                 return {key: result[key] for key in ("category", "settings", "connections", "pending_changes", "response") if key in result}
             if args.get("continue_work", "no") not in ("yes", "no"):

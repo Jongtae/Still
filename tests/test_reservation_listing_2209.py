@@ -54,12 +54,16 @@ class ReservationListingTests(unittest.TestCase):
         self.assertEqual([row['id'] for row in one], [self.rows[1]['id']])
         self.assertTrue(one[0]['brief'].endswith(TAIL))
 
-    def test_an_unknown_id_or_another_category_is_refused(self):
+    def test_an_unknown_id_is_refused(self):
         with self.assertRaises(SettingsError):
             self.listed(reservation='nope')
-        for args in ({'reservation': self.rows[0]['id']}, {'category': 'skills', 'reservation': self.rows[0]['id']}):
-            with self.assertRaises(SettingsError):
-                self.tools('settings_read', args)
+
+    def test_an_id_alone_reads_that_reservation_and_beside_another_category_changes_nothing(self):
+        item = self.rows[0]['id']
+        alone = self.tools('settings_read', {'reservation': item})
+        self.assertEqual([row['id'] for row in alone['settings']['preparations']['reservations']], [item])
+        self.assertEqual(self.tools('settings_read', {'category': 'current_context', 'reservation': item}),
+                         self.tools('settings_read', {'category': 'current_context'}))
 
     def test_an_ended_one_is_listed_for_what_may_be_undone_and_read_by_id(self):
         self.service.cancel_preparation(self.rows[0]['id'])

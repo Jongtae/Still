@@ -4781,12 +4781,6 @@
   "ja": "その ID の予約は現在の一覧にありません。",
   "zh": "当前列表中没有该 ID 的预约。"
  },
- "settings_orchestrator.reservation_category": {
-  "ko": "reservation은 category가 preparations일 때만 쓸 수 있어요.",
-  "en": "reservation can be used only with category preparations.",
-  "ja": "reservation は category が preparations のときだけ使えます。",
-  "zh": "reservation 只能在 category 为 preparations 时使用。"
- },
  "settings_orchestrator.cancel_reservation_format": {
   "ko": "취소할 예약의 id",
   "en": "Reservation ID to cancel",
