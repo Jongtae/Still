@@ -1400,8 +1400,9 @@ def run_sent_payment(db, work_request_key):
     return db.execute(
         'SELECT 1 FROM jobs j JOIN tool_events e ON e.job_id=j.id WHERE (j.request_key=? OR j.request_key GLOB ?) AND ('
         "(e.tool='api_dispatch' AND e.status NOT IN ('claimed','cancelled') AND json_extract(e.detail,'$.evidence.effect')='payment') "
-        "OR (e.tool IN ('browser_click','browser_type') AND e.status='succeeded' "
-        "AND json_extract(e.detail,'$.declared_effect')='payment')) LIMIT 1",
+        # #2328: a press that reached the page and could not be confirmed is recorded as failed, its effect unknown.
+        "OR (e.tool IN ('browser_click','browser_type') AND json_extract(e.detail,'$.declared_effect')='payment' "
+        "AND (e.status='succeeded' OR e.status='failed' AND json_extract(e.detail,'$.effect')='unknown'))) LIMIT 1",
         (slot, slot + CONTINUATION_SEPARATOR + '*')).fetchone() is not None
 
 
