@@ -53,6 +53,11 @@ class PaymentRunsAreTold(_WatchCase):
     def test_a_payment_pressed_in_the_browser_is_told(self):
         self.assertEqual(self.run_slot('Paid.', ('browser_click', 'succeeded', {'declared_effect': 'payment'})), TOLD)
 
+    def test_a_browser_payment_that_could_not_be_confirmed_is_told(self):
+        """#2328: the press reached the page; whether it paid is unknown."""
+        self.assertEqual(self.run_slot('The payment could not be confirmed.', (
+            'browser_click', 'failed', {'declared_effect': 'payment', 'code': 'press_unconfirmed', 'effect': 'unknown'})), TOLD)
+
     def held(self, *event):
         self.assertEqual(self.run_slot('No payment was sent.', event), HELD)
         self.assertEqual(self.sent('No payment was sent.'), 0)
@@ -64,7 +69,7 @@ class PaymentRunsAreTold(_WatchCase):
         self.held('api_dispatch', 'cancelled', {'evidence': {'effect': 'payment'}})
 
     def test_a_refused_payment_press_stays_with_the_judgment(self):
-        self.held('browser_click', 'failed', {'declared_effect': 'payment'})
+        self.held('browser_click', 'failed', {'declared_effect': 'payment', 'effect': 'none'})
 
     def test_a_change_that_is_no_payment_stays_with_the_judgment(self):
         self.held('api_dispatch', 'observed', {'evidence': {'effect': 'mutate'}})

@@ -53,6 +53,17 @@ class WhichMessage(_SteerCase):
             with self.subTest(target=target):
                 self.assertEqual(self.store.replied_message(reply(self, f'{THIS} {target}', target)), expected)
 
+    def test_a_notice_is_quoted_as_it_was_sent_never_as_its_works_reply(self):
+        """#2328: a prompt or proposal has its own words; when they were not kept, nothing is quoted."""
+        work = shown_reply(self, OTHER, NOTICE, key='b', notice=True)
+        with self.store.db() as db:
+            db.execute("UPDATE telegram_notifications SET kind='browser_login_needed' WHERE id='n-b'")
+        self.assertIsNone(self.store.replied_message(reply(self, THIS, NOTICE)))
+        with self.store.db() as db:
+            self.store.record_delivered_notice(db, 'n-b', 'Please sign in to the shop.', f'telegram:{GENERATION}')
+        self.assertEqual(self.store.replied_message(reply(self, THIS + ' again', NOTICE)), 'Please sign in to the shop.')
+        self.assertEqual(self.store.last_reply(work)['content'], OTHER)
+
     def test_another_pairings_message_with_the_same_id_is_not_it(self):
         shown_reply(self, REPORT, SHOWN, key='a', channel='telegram:earlier-pairing')
         self.assertIsNone(self.store.replied_message(reply(self, THIS, SHOWN)))

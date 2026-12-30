@@ -1170,11 +1170,20 @@ class QuickStore:
         # Another pairing of this bot may have used the same message id, so the conversation must match too.
         found=db.execute('SELECT t.job_id FROM telegram_turns t JOIN jobs j ON j.id=t.job_id JOIN jobs o ON o.id=? '
                          'WHERE t.chat_id=? AND t.reply_message_id=? AND j.channel=o.channel ORDER BY t.created DESC LIMIT 1',
-                         (job_id,turn['chat_id'],turn['target'])).fetchone() or db.execute(
-                         "SELECT n.job_id FROM telegram_notifications n JOIN jobs o ON o.id=? WHERE n.surface='telegram' AND n.chat_id=? "
-                         "AND n.message_id=? AND o.channel='telegram:'||n.generation ORDER BY n.created DESC LIMIT 1",
                          (job_id,turn['chat_id'],turn['target'])).fetchone()
-        reply=self.last_reply(found['job_id'],db=db) if found else None
+        if not found:
+            notice=db.execute("SELECT n.id,n.job_id,n.kind FROM telegram_notifications n JOIN jobs o ON o.id=? WHERE n.surface='telegram' "
+                              "AND n.chat_id=? AND n.message_id=? AND o.channel='telegram:'||n.generation ORDER BY n.created DESC LIMIT 1",
+                              (job_id,turn['chat_id'],turn['target'])).fetchone()
+            if not notice:return None
+            # #2328: a notice is its own text.  A scheduled run's result is not kept twice: its notice is that reply.
+            sent=db.execute(f'SELECT content,id IN ({FORGOTTEN_MESSAGE_IDS}) AS forgotten FROM messages WHERE notification_id=?',
+                            (notice['id'],)).fetchone()
+            if sent:return None if sent['forgotten'] else self.shown_excerpt(sent['content'])
+            from .preparations import NOTIFY_KIND
+            if notice['kind']!=NOTIFY_KIND:return None
+            found=notice
+        reply=self.last_reply(found['job_id'],db=db)
         return self.shown_excerpt(reply['content']) if reply else None
 
     @classmethod
