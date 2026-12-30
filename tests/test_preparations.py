@@ -278,6 +278,46 @@ class PreparationEarlierReportTests(_Case):
                        ('user', row['goal_text'], 'telegram' if chat_id else 'web', self.now + number, ident))
         return self.store.job(ident)
 
+    def test_an_answer_held_back_is_no_report_and_is_shown_as_unsent(self):
+        """#2313: a when_needed answer nobody sent was named the report the owner got, so the next run left it out."""
+        row = self.scheduled(recurrence='daily')
+        with self.store.db() as db:
+            db.execute('UPDATE preparations SET delivery_mode=? WHERE id=?', (prep.DELIVERY_WHEN_NEEDED, row['id']))
+        told = self.run_job(row, 1, response='Told report')
+        self.store.telegram.queue_notification(told['id'], CHAT, GENERATION, prep.NOTIFY_KIND, 'one')
+        with self.store.db() as db:
+            db.execute("UPDATE telegram_notifications SET state='sent'")
+        self.run_job(row, 2, response='A refund of 5 arrives on the 4th')
+        history = self.service.preparation_history(self.run_job(row, 3, status='queued'))
+        self.assertEqual(history[0]['content'], 'Told report')
+        asked = history[-1]['content']
+        self.assertIn(msg('preparations.unsent_answers'), asked)
+        self.assertIn('A refund of 5 arrives on the 4th', asked)
+        self.assertNotIn('Told report', asked)
+        # Once a later answer reached the owner, what was held back before it is not shown again.
+        later = self.run_job(row, 4, response='The refund of 5 arrives on the 4th')
+        self.store.telegram.queue_notification(later['id'], CHAT, GENERATION, prep.NOTIFY_KIND, 'two')
+        with self.store.db() as db:
+            db.execute("UPDATE telegram_notifications SET state='sent'")
+        self.assertNotIn(msg('preparations.unsent_answers'),
+                         self.service.preparation_history(self.run_job(row, 5, status='queued'))[-1]['content'])
+
+    def test_a_report_of_another_row_of_the_line_does_not_hide_what_this_check_kept(self):
+        check, other = self.scheduled(recurrence='daily'), self.scheduled(goal='Weekly replacement', recurrence='weekly')
+        with self.store.db() as db:
+            db.execute("UPDATE preparations SET delivery_mode=?,line_id='line-1'", (prep.DELIVERY_WHEN_NEEDED,))
+        self.run_job(check, 1, response='A refund of 5 arrives on the 4th')
+        told = self.run_job(other, 2, response='Nothing to replace')
+        self.store.telegram.queue_notification(told['id'], CHAT, GENERATION, prep.NOTIFY_KIND, 'one')
+        with self.store.db() as db:
+            db.execute("UPDATE telegram_notifications SET state='sent'")
+        with patch.object(self.service.preparations_service, 'line_run_input', return_value=''):
+            asked = self.service.preparation_history(self.run_job(check, 3, status='queued'))[-1]['content']
+            self.assertIn('A refund of 5 arrives on the 4th', asked)
+            replacing = self.service.preparation_history(self.run_job(other, 4, status='queued'))
+        self.assertEqual(replacing[0]['content'], 'Nothing to replace')
+        self.assertNotIn('A refund of 5', replacing[-1]['content'])
+
     def test_latest_earlier_delivered_result_is_selected_structurally(self):
         row = self.scheduled()
         first = self.run_job(row, 1, response='First report')

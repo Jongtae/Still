@@ -130,6 +130,20 @@ LIVE_SCHEDULE_STATES=(prep.STATE_RUNNING,prep.STATE_SCHEDULED)
 #: ``_record_line_read``: take the day-rule mark at the moment of recording.
 CURRENT_MARK=object()
 
+
+#: A run's job row (``j``) with whether its result reached the owner by its watch notification or in a bundle.
+#: One parameter: ``prep.NOTIFY_KIND``.
+REACHED_COLUMNS=("j.*,EXISTS(SELECT 1 FROM telegram_notifications n WHERE n.job_id=j.id AND n.kind=? AND n.state='sent') "
+                 "AS notified, EXISTS(SELECT 1 FROM tool_events b JOIN jobs bundle ON bundle.id=json_extract(b.detail,'$.bundle_id') "
+                 "WHERE b.job_id=j.id AND b.tool='line_bundled' "
+                 "AND NOT EXISTS(SELECT 1 FROM tool_events s WHERE s.job_id=b.job_id AND s.tool='line_bundle_suppressed' "
+                 "AND json_extract(s.detail,'$.bundle_id')=bundle.id "
+                 "AND json_extract(s.detail,'$.line_id')=json_extract(b.detail,'$.line_id')) "
+                 "AND (bundle.delivery='sent' OR (bundle.channel='web' AND bundle.delivery='none'))) AS bundled")
+#: #2313: how many held-back answers a run is shown, and how much of each.
+UNSENT_ANSWERS,UNSENT_CHARS=3,1500
+
+
 class PreparationsService:
     """Preparation operations over one owning service's existing state."""
 
@@ -1812,25 +1826,33 @@ class PreparationsService:
         # #692: this preparation's latest earlier run that delivered a result, read from its own runs
         # (not the bounded recent window), so the run can say what changed since the last report.
         preparation_id=prep.preparation_of(job.get('request_key'))
-        previous=None
+        previous,unsent=None,[]
         # #798: a line's runs read the reports of every row of the line, not only this row's.
         own=[preparation_id]
         if row and row.get('line_id'):
             own=[item['id'] for item in self.line_rows(row['line_id'])] or own
         if preparation_id and job.get('created') is not None:
             # #938: a line's rows by subquery (a line done in pieces has many); one row by its own key.
-            keys,key=((prep.line_works_sql('request_key'),row['line_id']) if row and row.get('line_id')
-                      else ('request_key LIKE ?',prep.REQUEST_KEY_PREFIX+preparation_id+':%'))
+            keys,key=((prep.line_works_sql('j.request_key'),row['line_id']) if row and row.get('line_id')
+                      else ('j.request_key LIKE ?',prep.REQUEST_KEY_PREFIX+preparation_id+':%'))
             with service.store.db() as db:
                 candidates=[dict(item) for item in db.execute(
-                    f"SELECT * FROM jobs WHERE created<? AND id<>? AND ({keys}) "
-                    "AND response IS NOT NULL AND TRIM(response)<>'' "
-                    "AND (delivery='sent' OR (chat_id IS NULL AND delivery='none')) ORDER BY created DESC,id DESC",
-                    (job['created'],job['id'],key))]
-            previous=next((item for item in candidates
-                           if prep.preparation_of(item['request_key']) in own and item['response'].strip()
-                           and ws.has_delivered_result(item['status'])
-                           and not service.store.work_request_forgotten(item['id'])),None)
+                    f"SELECT {REACHED_COLUMNS} FROM jobs j WHERE j.created<? AND j.id<>? AND ({keys}) "
+                    "AND j.response IS NOT NULL AND TRIM(j.response)<>'' "
+                    "AND (j.delivery='sent' OR (j.chat_id IS NULL AND j.delivery='none')) ORDER BY j.created DESC,j.id DESC",
+                    (prep.NOTIFY_KIND,job['created'],job['id'],key))]
+            candidates=[item for item in candidates
+                        if prep.preparation_of(item['request_key']) in own and item['response'].strip()
+                        and ws.has_delivered_result(item['status'])
+                        and not service.store.work_request_forgotten(item['id'])]
+            # #2313: an answer the notify judgment held back was never told, so it is no earlier report.
+            held={item['id'] for item in candidates if self.held_back(item)}
+            previous=next((item for item in candidates if item['id'] not in held),None)
+            if not (row or {}).get('every_seconds'):
+                # Only this check's own answers: a report of another row of the line says nothing of what this one kept.
+                mine=[item for item in candidates if prep.preparation_of(item['request_key'])==preparation_id]
+                told=next((item['created'] for item in mine if item['id'] not in held),float('-inf'))
+                unsent=[item for item in mine if item['id'] in held and item['created']>told][:UNSENT_ANSWERS]
         if previous:
             rows.append({'role':'assistant','content':service.scrub_work_text(previous['id'],previous['response']),
                          'job_id':previous['id'],'channel':previous.get('channel'),'qualifier':None,
@@ -1846,6 +1868,11 @@ class PreparationsService:
             content+='\n\n'+msg('preparations.previous_report',at=prep.local_text(previous['created'],row_zone))
             # #1035: a run after a delivered report writes the next update of a series, not a fresh answer.
             content+='\n'+msg('preparations.series_update')
+        if unsent:
+            zone=(row or {}).get('timezone')
+            content+='\n\n'+msg('preparations.unsent_answers')+''.join(
+                f"\n\n[{prep.local_text(item['created'],zone)}]\n{el.excerpt(service.scrub_work_text(item['id'],item['response']),UNSENT_CHARS)}"
+                for item in reversed(unsent))
         premises=self.premise_note(job,row)
         if premises:content+='\n\n'+premises
         if row and prep.offered(row):
@@ -1866,6 +1893,17 @@ class PreparationsService:
         rows.append({'role':'user','content':content,'job_id':job['id'],'channel':job.get('channel'),'qualifier':None,
                      'request_key':job.get('request_key'),'created':job.get('created')})
         return rows
+
+    def held_back(self, item):
+        """#2313: whether this run's answer (``REACHED_COLUMNS``) stayed in Still though the owner has a messenger.
+
+        A ``when_needed`` run is stored the way an answer read on this computer is; what tells them apart is that
+        neither a notification nor a bundle took it to the owner.
+        """
+        if item['delivery']=='sent' or item['chat_id'] is not None or item['notified'] or item['bundled']:return False
+        row=self.service.preparations.get(prep.preparation_of(item['request_key'])) or {}
+        return (row.get('delivery_mode')==prep.DELIVERY_WHEN_NEEDED
+                and any(surface.pairing() is not None for surface in self.service.surfaces))
 
     def declare_premises(self, db, row, work_id, names, now):
         """#1796: record what a row outside a line rests on, as the owner's AI named it; the names that hold no value.
@@ -3187,14 +3225,7 @@ class PreparationsService:
             # #938: a line done in pieces has a row per piece (``line_works_sql``).
             keys=prep.line_works_sql('j.request_key')
             jobs=[dict(row) for row in db.execute(
-                f"SELECT j.*,EXISTS(SELECT 1 FROM telegram_notifications n WHERE n.job_id=j.id AND n.kind=? AND n.state='sent') "
-                f"AS notified, EXISTS(SELECT 1 FROM tool_events b JOIN jobs bundle ON bundle.id=json_extract(b.detail,'$.bundle_id') "
-                f"WHERE b.job_id=j.id AND b.tool='line_bundled' "
-                f"AND NOT EXISTS(SELECT 1 FROM tool_events s WHERE s.job_id=b.job_id AND s.tool='line_bundle_suppressed' "
-                f"AND json_extract(s.detail,'$.bundle_id')=bundle.id "
-                f"AND json_extract(s.detail,'$.line_id')=json_extract(b.detail,'$.line_id')) "
-                f"AND (bundle.delivery='sent' OR (bundle.channel='web' AND bundle.delivery='none'))) "
-                f"AS bundled FROM jobs j WHERE ({keys}) AND j.id IS NOT ? ORDER BY j.created DESC,j.id DESC LIMIT ?",
+                f"SELECT {REACHED_COLUMNS} FROM jobs j WHERE ({keys}) AND j.id IS NOT ? ORDER BY j.created DESC,j.id DESC LIMIT ?",
                 (prep.NOTIFY_KIND,line_id,exclude,limit*4 if limit is not None else -1))]
         out=[]
         for job in jobs:
