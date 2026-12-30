@@ -7,8 +7,7 @@ import tempfile
 import types
 import unittest
 
-from personal_agent.conversation_handoff import (GOAL_REACHED_PROPOSITION, GOAL_REACHED_RUBRIC, WATCH_NOTIFY_PROPOSITION,
-                                                 ConversationJudgments)
+from personal_agent.conversation_handoff import GOAL_REACHED_PROPOSITION, GOAL_REACHED_RUBRIC, ConversationJudgments
 from personal_agent.decision import (MEASURED_MODEL_UNAVAILABLE, OUTCOME_DECIDED, OUTCOME_TIMEOUT, OUTCOME_UNAVAILABLE,
                                      BinaryDecision, DecisionConfidence, DecisionContext, DecisionEngine, RoutedDecisionEngine,
                                      fixture_confidence)
@@ -56,30 +55,6 @@ class Pairing(unittest.TestCase):
                 verdict, asked = self.asked(Scripted('tested', failure, outcome))
                 self.assertNotIn(verdict, ('yes', 'no'))
                 self.assertEqual(asked, [(True, GOAL_REACHED_RUBRIC)])
-
-
-class Notify(unittest.TestCase):
-    """#2277: whether a scheduled run's result reaches the owner is asked of the measured model too, with one text."""
-
-    def asked(self, engine):
-        result = ConversationJudgments(RoutedDecisionEngine(lambda: engine)).watch_notification_needed(
-            'goal', 'Ordered and filled.', None, offer='The fills are told.')
-        return result.outcome, engine.asked
-
-    def test_the_measured_model_is_asked_once(self):
-        self.assertEqual(self.asked(Scripted('tested')), ('yes', [(True, WATCH_NOTIFY_PROPOSITION)]))
-
-    def test_a_route_without_it_or_refused_on_it_keeps_the_route_model(self):
-        self.assertEqual(self.asked(Scripted(None)), ('yes', [(False, WATCH_NOTIFY_PROPOSITION)]))
-        for failure in ('request-rejected', MEASURED_MODEL_UNAVAILABLE):
-            with self.subTest(failure=failure):
-                self.assertEqual(self.asked(Scripted('tested', failure)),
-                                 ('yes', [(True, WATCH_NOTIFY_PROPOSITION), (False, WATCH_NOTIFY_PROPOSITION)]))
-
-    def test_another_failure_is_left_to_the_callers_fallback(self):
-        verdict, asked = self.asked(Scripted('tested', 'timeout', OUTCOME_TIMEOUT))
-        self.assertNotIn(verdict, ('yes', 'no'))
-        self.assertEqual(asked, [(True, WATCH_NOTIFY_PROPOSITION)])
 
 
 class Adapter(unittest.TestCase):

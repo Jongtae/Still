@@ -1,6 +1,6 @@
 # 2277: a run that placed orders is told
 
-Status: **closed; adopted.** [#2277](https://github.com/Jongtae/Still/issues/2277). Class 6 at most: subscription route, 0 USD. The rule for choosing and the bar for the second check were written on the issue before each run.
+Status: **closed; adopted, then withdrawn (below).** [#2277](https://github.com/Jongtae/Still/issues/2277). Class 6 at most: subscription route, 0 USD. The rule for choosing and the bar for the second check were written on the issue before each run.
 
 The notify judgment, same text, on recorded scheduled runs of a private local store copy (counts only): 10 runs that sent an order and 20 quiet rounds drawn by seed, two trials each.
 
@@ -20,3 +20,7 @@ A code rule instead of a judgment. The one frequent rows use (`judged_send_force
 - Nine more order runs could not be rebuilt: their schedule rows are gone.
 - The wording change of #2276 already tells the run that opened the issue. The one the small model still holds back is an order cancelled unfilled.
 - Ten order runs are few, all from one owner and one kind of work. Not observed live.
+
+## Withdrawn, 2026-12-30 ([#2318](https://github.com/Jongtae/Still/issues/2318))
+
+Live, the larger model sent an hourly round that had found no change. Replayed on that day's ten hourly rounds, five trials each, it judged 18 of 50 worth telling; the small model 3 of 50. The quiet rounds of the comparison above named no figures, so they did not show this. The judgment is back on the route's model, and the narrowed code rule tells the runs that sent an order.
