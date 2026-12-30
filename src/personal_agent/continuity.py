@@ -75,10 +75,12 @@ class Continuity:
         if not candidates:
             return None
         works,awaiting=service.followup_context(candidates,current_work_id)
-        facts=(prompt.strip(),awaiting,[(work['id'],{key:value for key,value in entry.items() if not key.endswith('_at')})
+        replied=service.store.replied_message(current_work_id) if isinstance(current_work_id,str) else None
+        facts=(prompt.strip(),awaiting,replied,[(work['id'],{key:value for key,value in entry.items() if not key.endswith('_at')})
                                         for work,entry in zip(candidates,works)])
         kept,judged=self.asked.pop(current_work_id,(None,None))
-        if kept!=facts:judged=service.decision_judge.followup_relation(prompt,works,awaiting_owner=awaiting)
+        if kept!=facts:judged=service.decision_judge.followup_relation(prompt,works,awaiting_owner=awaiting,
+                                                                              **({'replied_to':replied} if replied else {}))
         if keep and judged.outcome!=JUDGMENT_UNAVAILABLE:
             self.asked={**dict(list(self.asked.items())[-20:]),current_work_id:(facts,judged)}
         if judged.outcome!=JUDGMENT_YES or judged.value not in {

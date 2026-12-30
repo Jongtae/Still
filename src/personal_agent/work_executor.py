@@ -19,7 +19,7 @@ from .messages import msg
 from .refusal_resolutions import queue_refusal_notice
 from .telegram_locale import owner_language
 from .work_execution import PROCEED, REDELEGATED, WorkRun
-from .agent_runtime import Capabilities, ToolError, cut_to_fit, loop_definitions, run_agent, STEER_EVENT, steer_note, evidence_summary, turn_context, render_turn_prompt, attachment_facts, context_sections, ENGINE_UNMEDIATED, base_label, LedgerSuperseded, WorkLedger, NOTES_SUMMARY_COMMANDS
+from .agent_runtime import Capabilities, ToolError, cut_to_fit, loop_definitions, run_agent, STEER_EVENT, replied_to_note, steer_note, evidence_summary, turn_context, render_turn_prompt, attachment_facts, context_sections, ENGINE_UNMEDIATED, base_label, LedgerSuperseded, WorkLedger, NOTES_SUMMARY_COMMANDS
 from .agent_runtime import effect_continuation_scope, recorded_effects_response, revisable_record_note, MEMORY_OWNER, SAVED_RESULTS_ROOT
 from .agent_runtime import read_result_label, unique_read_results, utf8_prefix
 from .current_context import redact_known_secrets
@@ -734,6 +734,12 @@ class WorkExecutor:
                 self._plan_again_early(run)
         elif job.get('relation_kind') in (FOLLOWUP_REFERENCE,FOLLOWUP_CORRECTION):
             run.related_work_id=job.get('related_job_id')
+        if not replayed and not owner_command and job.get('owner_typed')==1:
+            # #2322: a reply's own words often name nothing; what it replied to goes with them.
+            shown=service.store.replied_message(job['id'])
+            if shown:
+                note=replied_to_note(service._redact_known_secrets(shown))
+                run.retry_note=run.retry_note+'\n\n'+note if run.retry_note else note
         if run.continued and run.retry_note is None:
             # #774 (C8): the continuation runs the asking Work's message again.
             # Nothing is replayed blindly: the worker reads, before it, which
