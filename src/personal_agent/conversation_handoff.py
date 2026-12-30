@@ -1643,20 +1643,8 @@ class ConversationJudgments:
             facts['accepted_offer'] = offer
         if report_promise:
             facts['report_promise'] = report_promise
-
-        def ask(measured):
-            context = self._context('watch-notification', facts, work_id=work_id)
-            context.measured = measured
-            return self.engine.judge(context, WATCH_NOTIFY_PROPOSITION)
-
-        # #2277: the route's small model held back runs that had placed orders the owner was promised to hear of; the
-        # measured model (#2249) told every recorded one.  A route without it, or one it is refused on, keeps its model.
-        find = getattr(self.engine, 'measured_outcome_model', None)
-        measured = bool(find()) if callable(find) else False
-        decision = ask(measured)
-        if measured and decision.outcome == OUTCOME_UNAVAILABLE \
-                and decision.confidence.failure in ('request-rejected', MEASURED_MODEL_UNAVAILABLE):
-            decision = ask(False)
+        context = self._context('watch-notification', facts, work_id=work_id)
+        decision = self.engine.judge(context, WATCH_NOTIFY_PROPOSITION)
         verdict = self.policy.binary(decision)
         return Judgment(JUDGMENT_UNAVAILABLE if verdict == 'unknown' else verdict,
                         source=decision.confidence.provider or decision.outcome)

@@ -85,6 +85,7 @@ REASON_WINDOW_CLOSED = 'window-closed-report'
 REASON_PROMISED_REPORT = 'promised-report-due'
 #: #1688: a frequent ``send`` run under the notify judgment reaches the owner by code, whatever the judgment says,
 #: when it placed an effect or waits for the owner (the window's close and a promised report keep their reasons).
+#: #2318: a ``when_needed`` run that sent a payment or an order (``run_sent_payment``) is told for the same reason.
 REASON_EFFECT_PLACED = 'effect-placed'
 REASON_OWNER_WAITING = 'owner-waiting'
 #: The Telegram notification kind of a ``notify`` decision.
@@ -1387,6 +1388,21 @@ def run_placed_effect(db, work_request_key):
         "SELECT 1 FROM tool_events e WHERE e.job_id=j.id AND e.tool='api_dispatch' "
         "AND e.status NOT IN ('claimed','cancelled') AND json_extract(e.detail,'$.evidence.effect') IN (?,?))) LIMIT 1",
         (slot, slot + CONTINUATION_SEPARATOR + '*', *BACKOFF_EFFECT_STATES, *BACKOFF_DISPATCH_EFFECTS)).fetchone() is not None
+
+
+def run_sent_payment(db, work_request_key):
+    """Whether one run (its continuations included) sent, or may have sent, a payment or an order (#2318).
+
+    Narrower than ``run_placed_effect``, whose Work-level ``effect_state`` also covers what a run changes in Still
+    itself: read for a watch that reports when needed, that would tell nearly every run.
+    """
+    slot = slot_key(work_request_key)
+    return db.execute(
+        'SELECT 1 FROM jobs j JOIN tool_events e ON e.job_id=j.id WHERE (j.request_key=? OR j.request_key GLOB ?) AND ('
+        "(e.tool='api_dispatch' AND e.status NOT IN ('claimed','cancelled') AND json_extract(e.detail,'$.evidence.effect')='payment') "
+        "OR (e.tool IN ('browser_click','browser_type') AND e.status='succeeded' "
+        "AND json_extract(e.detail,'$.declared_effect')='payment')) LIMIT 1",
+        (slot, slot + CONTINUATION_SEPARATOR + '*')).fetchone() is not None
 
 
 def frequent_send_row(row):
@@ -4527,6 +4543,11 @@ class Preparations:
                     promised = judged_send_forced(db, row, finished, now)
             else:
                 promised = window_report_reason(row, now)
+                if promised is None and str(answer or '').strip():
+                    # #2318: money moved, so the owner is told; the notify judgment held some of these runs back.
+                    with self.store.db() as db:
+                        if run_sent_payment(db, finished['request_key']):
+                            promised = REASON_EFFECT_PLACED
             if (close is not None and not judged and row.get('recurrence') == RECURRENCE_WINDOW
                     and not row.get('run_return_state') and promised != REASON_WINDOW_CLOSED
                     and finished['status'] == 'succeeded' and str(answer or '').strip()):
