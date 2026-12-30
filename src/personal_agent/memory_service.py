@@ -43,6 +43,21 @@ OWNER_WORDS_HEADING = ("earlier exchanges (may or may not be relevant; model-sta
                        "about the owner or world, nor commitments; source conversation history):")
 
 
+def dated_exchanges(exchanges, now=None):
+    """``exchanges`` with when each was said, readable: ``said_at`` (this computer's local time) and ``days_ago`` (#2326).
+
+    A turn's own times are Unix numbers, so an exchange of months ago read as today's.  As ``read_pages`` says it.
+    """
+    today=datetime.fromtimestamp(time.time() if now is None else now).date()
+    out=[]
+    for row in exchanges:
+        moment=next((turn.get('source_at') or turn.get('created') for turn in row.get('turns') or ()
+                     if turn.get('source_at') or turn.get('created')),None)
+        said=datetime.fromtimestamp(moment) if isinstance(moment,(int,float)) else None
+        out.append({**({'said_at':said.strftime('%Y-%m-%d %H:%M'),'days_ago':max(0,(today-said.date()).days)} if said else {}),**row})
+    return out
+
+
 def conversation_block(exchanges, budget=OWNER_WORDS_BYTES):
     """Same bounded rendering for profile supply and tool observations; whole exchanges only.
 
@@ -53,8 +68,10 @@ def conversation_block(exchanges, budget=OWNER_WORDS_BYTES):
     lines=[OWNER_WORDS_HEADING]
     used=len(lines[0].encode())
     # At most three exchanges, as before #1754: a judgment's own observations keep their room.
-    for exchange in exchanges[:3]:
-        exchange={**exchange,'turns':[clipped_turn(turn) for turn in exchange.get('turns') or ()]}
+    for exchange in dated_exchanges(exchanges[:3]):
+        # The readable date stands for the turns' Unix times here.
+        exchange={**exchange,'turns':[{key:value for key,value in clipped_turn(turn).items() if key not in ('created','source_at')}
+                                      for turn in exchange.get('turns') or ()]}
         line='[exchange] '+json.dumps(exchange,ensure_ascii=False,separators=(',',':'))
         if used+len(line.encode())+1>budget:break
         lines.append(line);used+=len(line.encode())+1
@@ -109,7 +126,7 @@ def recalled_tool_exchanges(store, work_id):
                                         turn_chars=OWNER_WORDS_LINE_CHARS)
         allowed=set(ref['message_ids'])
         rows.extend({**row,'matched_id':ref['matched_id'],'turns':[turn for turn in row['turns'] if turn['id'] in allowed]} for row in found)
-    return rows
+    return dated_exchanges(rows)
 
 
 PROFILE_SECTION_CHARS = PROFILE_SNAPSHOT_CHARS + PROFILE_SECTION_EXTRA_CHARS
