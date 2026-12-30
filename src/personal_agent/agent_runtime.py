@@ -4459,7 +4459,7 @@ class Capabilities:
   self.evidence.append({'tool':name,'result':evidence_summary(name,result)}); return result
 
  def _run_search_conversation(self,tool_id,name,args,action,settings_draft_only):
-  from .memory_service import clipped_exchanges, conversation_refs, dated_exchanges
+  from .memory_service import clipped_exchanges, conversation_refs, dated_exchanges, owner_clock
   from .quickstart_store import CONVERSATION_LIMIT_MAX, CONVERSATION_WORK_CHARS, CONVERSATION_WORK_EXCHANGES
   # Held Evidence has not reached the log yet; reserve returned refs under the same lock as the search.
   with self._conversation_lock:
@@ -4490,7 +4490,7 @@ class Capabilities:
                                           order=args.get('order','relevance'),offset=offset)
     rows=lookup['exchanges'] if args.get('work_id') is not None else lookup
    except ValueError as exc:raise ToolError(str(exc),'invalid_arguments',**ran_field(exc)) from None
-   result={'exchanges':dated_exchanges(rows) if remaining else [],'budget_exhausted':not remaining,
+   result={'exchanges':dated_exchanges(rows,zone=owner_clock(self.store)) if remaining else [],'budget_exhausted':not remaining,
            'label':"earlier exchanges; may or may not be relevant; owner-stated turns are the owner's words, still-written turns are briefs Still wrote, model-stated turns are not facts or commitments"}
    if remaining and args.get('work_id') is None and rows and isinstance(offset,int):
     # Rows may stop at the payload bound before ``limit``; offer the next page whenever this one had rows.

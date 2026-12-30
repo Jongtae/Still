@@ -6,7 +6,7 @@ from personal_agent import agent_runtime, mcp_bridge
 from personal_agent.agent_runtime import Capabilities, MEMORY_OWNER, ToolError
 from personal_agent.bounded_execution import AgentOSMcpTools
 from personal_agent.decision import BinaryDecision, FixtureDecisionEngine, OUTCOME_DECIDED, audit_record, fixture_confidence
-from personal_agent.memory_service import conversation_block_refs, conversation_refs, recalled_tool_exchanges, dated_exchanges
+from personal_agent.memory_service import conversation_block_refs, conversation_refs, recalled_tool_exchanges, dated_exchanges, owner_clock
 from personal_agent.owner_forget import OwnerForget
 import test_conversation_recall as recall_helpers
 import test_information_use as audit_helpers
@@ -100,7 +100,7 @@ class ConversationByWork(audit_helpers._ServiceBase):
         [replayed] = recalled_tool_exchanges(self.store, caps.job_id)
         self.assertEqual(replayed['turns'], exchange['turns'][:1])
         [stored] = self.store.search_conversation('', message_ids=[owner, assistant], limit=1, sources='all', turn_chars=180)
-        self.assertEqual(dated_exchanges([stored]), [replayed])  # #2326: dated as the tool result was
+        self.assertEqual(dated_exchanges([stored], zone=owner_clock(self.store)), [replayed])  # #2326: dated as the tool result was
 
     def test_old_and_recent_work_return_the_same_exchange_shape_and_timestamps(self):
         old = self.exchange(delivery='sent')

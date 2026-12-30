@@ -2372,8 +2372,8 @@ class AgentService:
 
     def conversation_block_for_work(self, work_id, exchanges, **options):
         """Render bounded recall and persist the marks of exactly the exchanges it carries."""
-        from .memory_service import conversation_block, conversation_block_refs
-        block=conversation_block(exchanges, **options)
+        from .memory_service import conversation_block, conversation_block_refs, owner_clock
+        block=conversation_block(exchanges, zone=owner_clock(self.store), **options)
         self.store.inherit_outside_content(work_id, (row['work_id'] for row in conversation_block_refs(block)),
                                           'earlier-exchanges')
         return block

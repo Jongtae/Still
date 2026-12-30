@@ -8,6 +8,7 @@ from __future__ import annotations
 import re
 import time
 from datetime import datetime, timezone
+from zoneinfo import ZoneInfo
 
 from .prompt_files import prompt
 
@@ -43,22 +44,29 @@ OWNER_WORDS_HEADING = ("earlier exchanges (may or may not be relevant; model-sta
                        "about the owner or world, nor commitments; source conversation history):")
 
 
-def dated_exchanges(exchanges, now=None):
-    """``exchanges`` with when each was said, readable: ``said_at`` (this computer's local time) and ``days_ago`` (#2326).
+def owner_clock(store):
+    """The owner's time zone, else this computer's (``resolve_local_timezone``); None when it cannot be read."""
+    from .current_context import resolve_local_timezone
+    try:return ZoneInfo(resolve_local_timezone(store))
+    except Exception:return None
+
+
+def dated_exchanges(exchanges, now=None, zone=None):
+    """``exchanges`` with when each was said, readable: ``said_at`` in ``zone`` (``owner_clock``) and ``days_ago`` (#2326).
 
     A turn's own times are Unix numbers, so an exchange of months ago read as today's.  As ``read_pages`` says it.
     """
-    today=datetime.fromtimestamp(time.time() if now is None else now).date()
+    today=datetime.fromtimestamp(time.time() if now is None else now,zone).date()
     out=[]
     for row in exchanges:
         moment=next((turn.get('source_at') or turn.get('created') for turn in row.get('turns') or ()
                      if turn.get('source_at') or turn.get('created')),None)
-        said=datetime.fromtimestamp(moment) if isinstance(moment,(int,float)) else None
+        said=datetime.fromtimestamp(moment,zone) if isinstance(moment,(int,float)) else None
         out.append({**({'said_at':said.strftime('%Y-%m-%d %H:%M'),'days_ago':max(0,(today-said.date()).days)} if said else {}),**row})
     return out
 
 
-def conversation_block(exchanges, budget=OWNER_WORDS_BYTES):
+def conversation_block(exchanges, budget=OWNER_WORDS_BYTES, zone=None):
     """Same bounded rendering for profile supply and tool observations; whole exchanges only.
 
     #1754: a tool read may hold long turns; each turn is clipped to ``OWNER_WORDS_LINE_CHARS`` here, so a
@@ -68,7 +76,7 @@ def conversation_block(exchanges, budget=OWNER_WORDS_BYTES):
     lines=[OWNER_WORDS_HEADING]
     used=len(lines[0].encode())
     # At most three exchanges, as before #1754: a judgment's own observations keep their room.
-    for exchange in dated_exchanges(exchanges[:3]):
+    for exchange in dated_exchanges(exchanges[:3],zone=zone):
         # The readable date stands for the turns' Unix times here.
         exchange={**exchange,'turns':[{key:value for key,value in clipped_turn(turn).items() if key not in ('created','source_at')}
                                       for turn in exchange.get('turns') or ()]}
@@ -126,7 +134,7 @@ def recalled_tool_exchanges(store, work_id):
                                         turn_chars=OWNER_WORDS_LINE_CHARS)
         allowed=set(ref['message_ids'])
         rows.extend({**row,'matched_id':ref['matched_id'],'turns':[turn for turn in row['turns'] if turn['id'] in allowed]} for row in found)
-    return dated_exchanges(rows)
+    return dated_exchanges(rows,zone=owner_clock(store))
 
 
 PROFILE_SECTION_CHARS = PROFILE_SNAPSHOT_CHARS + PROFILE_SECTION_EXTRA_CHARS
