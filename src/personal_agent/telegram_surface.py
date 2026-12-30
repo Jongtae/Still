@@ -1232,7 +1232,9 @@ class TelegramSurface(ConversationSurface):
                 # bubble; queued Work shows only the 👀 on the owner's message
                 # and running Work gets native typing presence
                 # (`acknowledge_long_work`, #510/#581/#958).
-            if authorized and task_id and not paired and not guided_context and not has_photo \
+            # #2324: a captioned photo is judged too, once per album; it may run beside or wait, never steer.
+            if authorized and task_id and not paired and not guided_context \
+                    and (not has_photo or text!='[사진 첨부]' and (not album_key or album_created)) \
                     and service.is_natural_language(text):
                 steer_if_owner_typed(service,task_id,text)
         if located_chat is not None:
