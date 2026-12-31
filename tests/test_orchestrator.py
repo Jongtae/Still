@@ -693,6 +693,29 @@ class Redelegation(Harness):
         self.assertIn(msg('orchestration.unmade_check', check='Both ways should be compared')[:200], told)
         self.assertEqual([detail['outcome'] for _s, detail in self.events(job, 'evaluated')], ['not_reached', 'reached'])
 
+    def test_the_good_reply_stands_when_no_attempt_can_make_the_check(self):
+        """#2338: asking for the check never costs the owner the reply they would have had."""
+        self.engine.answers = ['Both ways should be compared.']
+        self.script([plan('codex', 'Answer it.', model='gpt-5.6-luna')], goals=[True])
+        self.unmade('Both ways should be compared')
+        job, row = self.run_work('Is this way right?')
+        self.assertEqual((row['status'], row['response'], len(self.engine.turns)),
+                         ('succeeded', 'Both ways should be compared.', 1))
+        self.assertEqual([detail['outcome'] for _s, detail in self.events(job, 'evaluated')], ['reached'])
+
+    def test_the_good_reply_is_delivered_when_the_attempt_to_make_the_check_fails(self):
+        self.engine.answers = ['Both ways should be compared.']
+        self.script([plan('codex', 'Answer it.', model='gpt-5.6-luna'), plan('codex', 'Compare them.', model='gpt-5.6-terra')],
+                    goals=[True])
+
+        def ask(owner_message, reply, **facts):
+            self.engine.fail = [ExecutionError('usage limit', failure_class='usage-limit', meta=NO_TOOL_CALLS) for _ in range(3)]
+            return Judgment('yes', 'Both ways should be compared')
+        with mock.patch.object(self.service.decision_judge, 'unmade_check', ask):
+            job, row = self.run_work('Is this way right?')
+        self.assertEqual((row['status'], row['response'], row['error']), ('succeeded', 'Both ways should be compared.', None))
+        self.assertEqual([detail['outcome'] for _s, detail in self.events(job, 'evaluated')][:2], ['not_reached', 'worker_failed'])
+
     def test_a_later_attempt_is_asked_too_until_one_was_sent_back(self):
         self.engine.answers = ['Wrong thing.', 'Both ways should be compared.', 'Compared: the first way was better.']
         self.script([plan('codex', 'Answer it.', model='gpt-5.6-luna'), plan('codex', 'Answer that.', model='gpt-5.6-terra'),

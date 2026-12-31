@@ -1254,8 +1254,11 @@ class WorkExecutor:
                 run.history=[*run.history[:-1],{**run.history[-1],'content':run.history[-1]['content']+'\n\n'+run.steer_note}]
             try:
                 step=service._run_cli_attempt(run) if run.subscription.get('id') else service._run_api_attempt(run)
-            except (ValueError,ProviderError,ExecutionError,OSError):
+            except (ValueError,ProviderError,ExecutionError,OSError) as exc:
+                # What a failed CLI attempt reported it ran is on its error; without it every one reads as unaccounted.
+                if run.engine_meta is None:run.engine_meta=getattr(exc,'meta',None)
                 # #308 S1: a continuation that failed without any effect leaves the earlier reply to deliver.
+                # #2338: so does one that was only to make the check a good reply named.
                 if not service._keep_reply_before_steers(run):raise
                 break
             if step is REDELEGATED:continue
@@ -1292,7 +1295,12 @@ class WorkExecutor:
                     return self._park_local_need(run,run.local_need)
                 if terminal==REACHED or getattr(run.orchestration,'grant_served',False):
                     run.local_skipped=run.local_need
-            if following is not None:run.attempt=following
+            if following is not None:
+                if run.orchestration.check_sent_back==run.attempt.number:
+                    fields,kept=self._reply_to_restore(run)
+                    kept.update(terminal=REACHED,terminal_gap='',terminal_note=run.orchestration.note)
+                    run.check_saved=(fields,kept,time.time(),service.last_event_id(job['id']))
+                run.attempt=following
             elif not service._continue_for_steers(run):break
             run.refusals.clear();run.owner_steps.clear();run.verified_parts.clear();run.agency_report=None;run.unknown_statement=None
         return PROCEED
@@ -1365,16 +1373,19 @@ class WorkExecutor:
         if not texts:return False
         run.record(STEER_EVENT,'continued',json.dumps({'count':len(texts)}))
         # What a failed continuation restores (``_keep_reply_before_steers``); lists and sets copied.
-        run.steer_saved=({key:(type(value)(value) if isinstance(value,(list,set)) else value) for key,value in vars(run).items()},
-                         {key:getattr(run.orchestration,key) for key in ('terminal','terminal_gap','terminal_note','steers')}
-                         if run.orchestration is not None else {},
-                         claimed_at)
+        run.steer_saved=(*self._reply_to_restore(run),claimed_at)
         run.steer_note=steer_note(texts,run.response)
         # #1183: the first plan's wait line described the request before the steer; it no longer does.
         service.live_acknowledgements.pop(job['id'],None)
         if run.orchestration is not None and run.attempt is not None:
             run.attempt=run.orchestration.continue_for_steers(run.attempt,'\n'.join(texts),len(texts))
         return True
+
+    def _reply_to_restore(self, run):
+        """The run and its orchestration's outcome as they are now, for ``_keep_reply_before_steers``."""
+        return ({key:(type(value)(value) if isinstance(value,(list,set)) else value) for key,value in vars(run).items()},
+                {key:getattr(run.orchestration,key) for key in ('terminal','terminal_gap','terminal_note','steers')}
+                if run.orchestration is not None else {})
 
     def _steer_continuation_refusal(self, run):
         """#308 S1: why no steer continuation may run after this Work's last attempt, or None.
@@ -1408,14 +1419,16 @@ class WorkExecutor:
 
         Only when the continuation left no effect, known or unknown.  Its steers
         go back to unclaimed, so they are not answered and run as their own Work.
+        #2338: the same for attempts that were only to make the check a good reply named, all of them together.
         """
         service=self.service
-        saved=getattr(run,'steer_saved',None)
-        if not run.steer_note or saved is None:return False
-        fields,terminal,started=saved
+        if run.steer_note and run.steer_saved is not None:(fields,terminal,started),since=run.steer_saved,run.attempt_start or 0
+        elif not run.steer_note and run.check_saved is not None:fields,terminal,started,since=run.check_saved
+        else:return False
+        steered=bool(run.steer_note)
         job_id=run.job['id']
         # #618 E2: the one continuation rule over the continuation's own calls; any unknown in the Work holds it.
-        reasons=service.continuation_reasons(job_id,'steer',since=run.attempt_start or 0,
+        reasons=service.continuation_reasons(job_id,'steer',since=since,
                                           unaccounted=bool(run.unmediated_turn and service.cli_host_actions(run.engine_meta)!=()))
         if {'unknown','unaccounted','effect'}&set(reasons):return False
         with service.store.db() as db:
@@ -1427,7 +1440,7 @@ class WorkExecutor:
         vars(run).clear();vars(run).update(fields)
         run.work_sources=sources
         for key,value in terminal.items():setattr(run.orchestration,key,value)
-        run.record(STEER_EVENT,'continuation_failed','{}')
+        if steered:run.record(STEER_EVENT,'continuation_failed','{}')
         return True
 
     def _model_responded(self, work_id, since_event_id):

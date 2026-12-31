@@ -37,3 +37,5 @@ The text was adjusted on the 29, so only the 9 are held out, and they are few. T
 ## Cost
 
 One more strongest-model judgment for each reply to the owner that is not a plain lookup and starts nothing. A reply sent back takes about three to four minutes longer. It happens once per request.
+
+Added after the replays, held by tests only: when no attempt can make the check, or that attempt fails, the earlier good reply is delivered.
