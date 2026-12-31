@@ -15,7 +15,7 @@ from personal_agent import code_run
 from personal_agent.code_run import CodeRunner, flow_problem
 from personal_agent import preparations as prep
 from personal_agent.owner_forget import ForgetError, OwnerForget
-from personal_agent.procedures import ProcedureLibrary, module_name
+from personal_agent.procedures import ProcedureLibrary, removed_names, module_name
 from personal_agent.quickstart_store import QuickStore
 
 OWNER = 'owner'
@@ -63,10 +63,25 @@ class Store(unittest.TestCase):
                          [(2, ['balance', 'history'], [])])
         self.assertEqual([item['name'] for item in self.library.current('set-a')['functions']], ['balance', 'history'])
 
-    def test_a_module_that_leaves_out_a_saved_function_says_so_and_the_earlier_version_stays_recoverable(self):
+    def test_a_module_that_leaves_out_a_saved_function_never_replaces_it(self):
+        # #2330: also when another request saved that function after this module was checked.
+        late = self.library.propose('w2', 'set-a', SOURCE_B, FUNCTIONS_B)
         v1 = self.library.propose('w1', 'set-a', SOURCE_V1, FUNCTIONS)
         self.library.settle('w1', True)
-        v2 = self.library.propose('w2', 'set-a', SOURCE_B, FUNCTIONS_B)
+        self.assertEqual(self.library.settle('w2', True), [])
+        self.assertEqual(self.library.current('set-a')['id'], v1)
+        self.assertEqual(self.library.candidate(late)['source'], SOURCE_B, 'nothing is lost; its own Work can still use it')
+
+    def test_only_a_literal_list_of_names_removes_a_function(self):
+        self.assertEqual(removed_names('REMOVED = ["a", "b"]\ndef c(): pass\n'), {'a', 'b'})
+        for source in ('def c(): pass\n', 'REMOVED = "a"\n', 'REMOVED = names()\n', 'REMOVED = [a]\n', 'def (\n', 'def f():\n    REMOVED = ["a"]\n'):
+            with self.subTest(source=source):
+                self.assertEqual(removed_names(source), set())
+
+    def test_a_module_that_names_a_removed_function_says_so_and_the_earlier_version_stays_recoverable(self):
+        v1 = self.library.propose('w1', 'set-a', SOURCE_V1, FUNCTIONS)
+        self.library.settle('w1', True)
+        v2 = self.library.propose('w2', 'set-a', 'REMOVED = ["balance"]\n' + SOURCE_B, FUNCTIONS_B)
         saved = self.library.settle('w2', True)
         self.assertEqual((saved[0]['functions'], saved[0]['dropped']), (['history'], ['balance']))
         # Version history: v1 is kept, and forgetting v2 puts it back with its function.
@@ -553,15 +568,24 @@ class CodeRunGate(unittest.TestCase):
         runner = CodeRunner(self.store, 'w2', popen=scripted, node='/usr/bin/node', install=lambda store, node: self.temp.name)
         self.assertEqual(self.run_code(scripted, runner=runner)['library']['set-a']['state'], 'used')
         self.assertTrue(scripted.sessions[0].module_source['lib_set_a.py'].startswith(whole))
-        # A module with only lookup leaves reserve out: named, not silent.
+        # A module with only lookup leaves reserve out: not saved, and the result says what is missing and what to do (#2330).
         only = {**REPORT, 'functions': [lookup], 'examples': {}, 'calls': {'lookup': [1, 0]}}
         runner = CodeRunner(self.store, 'w3', popen=ScriptedRunner(only, parameterized), node='/usr/bin/node',
                             install=lambda store, node: self.temp.name)
-        result = self.run_code(None, runner=runner, library='def lookup():\n    """Look up the orders."""\n    pass\n')
+        module = 'def lookup():\n    """Look up the orders."""\n    pass\n'
+        kept = self.run_code(None, runner=runner, library=module)['library']['set-a']
+        self.assertEqual((kept['state'], kept['left_out']), ('not_saved', ['reserve']))
+        self.assertIn('v2 is unchanged', kept['reason'])
+        self.assertIn('REMOVED', kept['reason'])
+        self.assertEqual(library.settle('w3', True), [])
+        self.assertEqual([item['name'] for item in library.current('set-a')['functions']], ['reserve', 'lookup'])
+        # Named as removed, it goes.
+        runner = CodeRunner(self.store, 'w3', popen=ScriptedRunner(only, parameterized), node='/usr/bin/node',
+                            install=lambda store, node: self.temp.name)
+        result = self.run_code(None, runner=runner, library='REMOVED = ["reserve"]\n' + module)
         kept = result['library']['set-a']
-        self.assertEqual(kept['dropped'], ['reserve'])
+        self.assertEqual((kept['state'], kept['dropped']), ('saved_if_fulfilled', ['reserve']))
         self.assertIn('saved library v2', kept['note'])
-        self.assertIn('reserve', kept['note'])
         self.assertEqual(code_run.evidence(result)['library']['set-a']['dropped'], ['reserve'])
         self.assertEqual(library.settle('w3', True)[0]['dropped'], ['reserve'])
 

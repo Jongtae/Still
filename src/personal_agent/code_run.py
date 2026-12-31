@@ -1334,7 +1334,7 @@ class CodeRunner:
         """
         if not libraries:
             return {}
-        from .procedures import IDENTIFIER, MAX_FUNCTIONS, ProcedureLibrary, clean_functions, digest, dropped
+        from .procedures import IDENTIFIER, MAX_FUNCTIONS, ProcedureLibrary, clean_functions, digest, dropped, left_out
         store = ProcedureLibrary(self.store)
         kept = {}
         for name, item in libraries.items():
@@ -1356,6 +1356,15 @@ class CodeRunner:
             if problem:
                 kept[name] = {'module': item['module'], 'state': 'not_saved', 'reason': problem}
                 continue
+            # #2330: a saved function is removed only when the module names it, never because it was left out.
+            current = store.current(name)
+            missing = left_out(current, {'source': item['source'], 'functions': clean_functions(report['functions'])})
+            if missing:
+                kept[name] = {'module': item['module'], 'state': 'not_saved', 'left_out': missing,
+                              'reason': (f"this module leaves out saved functions: {', '.join(missing)}. The saved library "
+                                         f"v{current['version']} is unchanged. Pass the whole module with them and your change; "
+                                         'to drop one on purpose, put its name in REMOVED = ["name"] in the module')}
+                continue
             row_id = store.propose(self.work_id, name, item['source'], report['functions'])
             item['row'] = {'id': row_id, 'digest': digest(item['source'])}
             if self.persist_states:
@@ -1365,14 +1374,12 @@ class CodeRunner:
                           'functions': [row['name'] for row in functions],
                           'note': ('Kept for this request. It becomes the saved library of this set when the request '
                                    'is judged fulfilled; until then later runs of this request import it too.')}
-            # #7: library replaces the whole module, so a saved function left out of it is removed on save.
-            current = store.current(name)
+            # #7: what the module names as removed goes on save.
             removed = dropped(current, {'functions': functions})
             if removed:
                 kept[name]['dropped'] = removed
-                kept[name]['note'] += (f" It replaces saved library v{current['version']}, and these saved functions are "
-                                       f"not in it: {', '.join(removed)}. If you still need them, run again with library "
-                                       'set to the whole module including them; the earlier version stays kept.')
+                kept[name]['note'] += (f" It replaces saved library v{current['version']} and removes, as the module says: "
+                                       f"{', '.join(removed)}. The earlier version stays kept.")
         return kept
 
     def _library_problem(self, item, report, outcome, workdir, session):
