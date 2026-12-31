@@ -460,7 +460,7 @@ class EarlyPlanContinuity(Harness):
         self.assertEqual(row['status'], 'succeeded')
         self.assertEqual(len(self.asked_plans), 1)
         self.assertTrue(self.events(job, 'planned')[0][1]['early'])
-        self.assertEqual(self.turns, 3, 'one plan, one worker turn and one goal judgment')
+        self.assertEqual(self.turns, 4, 'one plan, one worker turn, one goal judgment and one unmade-check judgment')
 
     def test_cancel_settles_charges_and_audits_without_using_or_delivering_the_plan(self):
         # #1261: Still's cancel reply ends the turn only when a Work was withdrawn (here a waiting one).
@@ -484,7 +484,7 @@ class EarlyPlanContinuity(Harness):
         [(_status, detail)] = self.events(job, 'planned')
         self.assertNotIn('early_missed', detail)
         self.assertTrue(detail['early'])
-        self.assertEqual(self.turns, 4, 'two plans, one worker turn and one goal judgment')
+        self.assertEqual(self.turns, 5, 'two plans, one worker turn, one goal judgment and one unmade-check judgment')
         self.assertNotIn('Speculative notes.', self.engine.turns[0]['prompt'])
         self.assertIn('Fresh notes.', self.engine.turns[0]['prompt'])
 
@@ -495,7 +495,7 @@ class EarlyPlanContinuity(Harness):
         self.assertEqual(len(self.asked_plans), 2)
         self.assertEqual(self.asked_plans[1][0].facts['owner_request'], 'Earlier request')
         self.assertIn('[owner] Earlier request', self.asked_plans[1][0].facts['continues'])
-        self.assertEqual(self.turns, self.previous_turns + 4)
+        self.assertEqual(self.turns, self.previous_turns + 5)
         self.assertNotIn('early', self.events(job, 'planned')[0][1])
         self.assertNotIn('Speculative notes.', self.engine.turns[0]['prompt'])
         self.assertIn('Fresh notes.', self.engine.turns[0]['prompt'])
@@ -4390,7 +4390,9 @@ class JudgmentHistoryAudit(Harness):
         data = {**plan('codex', ''), 'brief': {'notes': '', 'lens': ''}, 'effort': '',
                 'account_change': False, 'owner_situation': False, 'technical_work': False, 'confidence': 0.9}
         transport = ScriptedTransport(openai_tool_reply(data),
-                                      openai_tool_reply({'answer': True, 'gap': '', 'note': '', 'confidence': 0.9}))
+                                      openai_tool_reply({'answer': True, 'gap': '', 'note': '', 'confidence': 0.9}),
+                                      openai_tool_reply({'question': '', 'named_check': '', 'settles_question': False,
+                                                         'assistant_can': False, 'not_started': True, 'confidence': 0.9}))
         engine = ModelDecisionEngine(ModelAdapter(transport), lambda: (OPENAI, OPENAI_KEY), audit=self.service.record_decision)
         self.service.use_decision_engine(engine)
         worker = turn_context(rows, 'cli')
@@ -4403,7 +4405,7 @@ class JudgmentHistoryAudit(Harness):
             self.assertEqual(orchestration.evaluate_answer('reply', ''), 'reached')
         records = self.store.work_decisions(ident)
         self.assertEqual([(row['purpose'], row['context_messages']) for row in records],
-                         [('work-orchestration', 2), ('goal-reached', 2)])
+                         [('work-orchestration', 2), ('goal-reached', 2), ('unmade-check', 2)])
         self.assertEqual(self.store.turn_provenance(ident)['plan_context_messages'], 2)
         audit = self.service.work_information_use(ident)
         self.assertEqual(audit['sent_to']['judgment_ai']['contexts'],

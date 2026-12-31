@@ -2177,11 +2177,33 @@ class Orchestration:
             self.grant_gap = None if gaps is None else tuple(gaps)
             # #1451: the judgment's own statement of what is missing (already owner-facing text).
             self.gap = self._redact(getattr(judged, 'value', None) or '')[:GAP_CHARS]
+        if verdict == 'yes' and not final and (named := self._unmade_check(request, reply, observed)):
+            # #2338: the reply names the check that would settle the question; the next attempt makes it.
+            self.gap, self.retry_warranted = self._redact(named)[:GAP_CHARS], True
+            return NOT_REACHED
         # #631: either verdict owns the closing line, including explicit silence.
         if verdict in ('yes', 'no'):
             note = getattr(judged, 'note', None)
             self.note = self._redact(note)[:GAP_CHARS] if isinstance(note, str) else None
         return REACHED if verdict == 'yes' else NOT_REACHED if verdict == 'no' else UNJUDGED
+
+    def _unmade_check(self, request, reply, observed):
+        """#2338: the words by which a first reply to the owner leaves their question to a check it could make, or ''.
+
+        Asked once, of the first attempt, while another one may follow; never of a scheduled run or a Work that
+        set up a later one, whose result is that later run's.
+        """
+        ask = getattr(self.judgments, 'unmade_check', None)
+        if (ask is None or len(self.attempts) != 1 or self._schedule_text() or not self.may_replan()
+                or not second_judgment_allowed(self.judgments, self.budget)):
+            return ''
+        try:
+            conversation = self._redact(self.conversation)[-CONVERSATION_CHARS:]
+            judged = ask(request, reply, conversation=conversation, tools_used=observed, work_id=self.work_id,
+                         **({'conversation_messages': self._turns_in(conversation)} if self.turns is not None else {}))
+        except Exception:
+            return ''
+        return (judged.value or '') if getattr(judged, 'outcome', None) == 'yes' else ''
 
     def _continues_text(self):
         """The linked earlier exchange (#980), redacted and bounded from its end, or 'none'."""
