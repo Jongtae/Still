@@ -951,7 +951,9 @@ class ConversationJudgments:
         """
         context = self._context('unmade-check', {'owner_message': owner_message or '', 'recent_conversation': conversation or 'none',
                                                  'reply': reply or 'none', 'tools_used': tools_used or 'none'},
-                                uncut=('owner_message', 'reply'), work_id=work_id, context_messages=conversation_messages)
+                                # Every fact is bounded by the caller; the generic bound refused a long conversation unasked.
+                                uncut=('owner_message', 'recent_conversation', 'reply', 'tools_used'), work_id=work_id,
+                                context_messages=conversation_messages)
         flags = ('settles_question', 'assistant_can', 'not_started')
         texts = ('question', 'named_check')
         schema = {'type': 'object', 'additionalProperties': False, 'required': [*texts, *flags],

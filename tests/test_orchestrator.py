@@ -17,6 +17,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+from personal_agent.conversation_handoff import Judgment
 from personal_agent import bounded_execution
 from personal_agent import browser_session as bs
 from personal_agent import mcp_bridge
@@ -664,6 +665,40 @@ class Redelegation(Harness):
                                 ('planned', 2, 'codex', None, None), ('evaluated', 2, 'codex', 'reached', 'stop')])
         digests = [detail['brief_digest'] for status, detail in self.events(job, 'planned')]
         self.assertNotEqual(digests[0], digests[1])
+
+    def unmade(self, *answers):
+        """The unmade-check judgment answers in order with the reply's own words that name the check, '' for none."""
+        asked, given = [], list(answers)
+
+        def ask(owner_message, reply, **facts):
+            asked.append((owner_message, reply, facts))
+            named = given.pop(0) if given else ''
+            return Judgment('yes', named) if named else Judgment('no')
+        patcher = mock.patch.object(self.service.decision_judge, 'unmade_check', ask)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        return asked
+
+    def test_a_reply_that_only_names_the_check_is_sent_back_once_to_make_it(self):
+        """#2338: judged as serving the owner, yet it leaves their question to a check the assistant could make."""
+        self.engine.answers = ['Both ways should be compared; not done yet.', 'Compared: the first way was better.']
+        self.script([plan('codex', 'Answer it.', model='gpt-5.6-luna'), plan('codex', 'Compare them.', model='gpt-5.6-terra')],
+                    goals=[True, True])
+        asked = self.unmade('Both ways should be compared', 'never asked again')
+        job, row = self.run_work('Is this way right?')
+        self.assertEqual((row['status'], row['response']), ('succeeded', 'Compared: the first way was better.'))
+        self.assertEqual(len(asked), 1, 'only the first attempt is asked')
+        self.assertEqual(asked[0][1], 'Both ways should be compared; not done yet.')
+        self.assertIn('Both ways should be compared', self.asked_plans[1][0].facts['previous_attempts'])
+        self.assertEqual([detail['outcome'] for _s, detail in self.events(job, 'evaluated')], ['not_reached', 'reached'])
+
+    def test_a_reply_that_made_its_check_is_delivered_as_it_is(self):
+        self.engine.answers = ['Compared: the first way was better.']
+        self.script([plan('codex', 'Answer it.', model='gpt-5.6-luna')], goals=[True])
+        self.unmade('')
+        _job, row = self.run_work('Is this way right?')
+        self.assertEqual((row['status'], row['response'], len(self.engine.turns)),
+                         ('succeeded', 'Compared: the first way was better.', 1))
 
     def test_at_most_max_redelegations(self):
         # #729: each re-plan must change the worker, model or tools.

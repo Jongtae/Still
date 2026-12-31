@@ -316,6 +316,8 @@ def budget_stop_text(code):
     """#627: the one text of a budget stop's #617 code (``agent_runtime.BUDGET_TEXTS``), or the generic stop."""
     return BUDGET_TEXTS.get(code) or NEXT_TEXT[STOP_BUDGET]
 #: The evaluator's reason as the next plan call reads it (#729).
+#: How much of the attempt's tool results the unmade-check judgment reads: which tools ran, not all they returned.
+UNMADE_CHECK_TOOLS_CHARS = 4000
 EVALUATION_REASON = {
     REACHED: 'the reply was judged to serve the owner\'s message',
     NOT_REACHED: 'the reply was judged not to serve the owner\'s message (the recorded observations did not show the goal met)',
@@ -2199,7 +2201,7 @@ class Orchestration:
             return ''
         try:
             conversation = self._redact(self.conversation)[-CONVERSATION_CHARS:]
-            judged = ask(request, reply, conversation=conversation, tools_used=observed, work_id=self.work_id,
+            judged = ask(request, reply, conversation=conversation, tools_used=observed[:UNMADE_CHECK_TOOLS_CHARS], work_id=self.work_id,
                          **({'conversation_messages': self._turns_in(conversation)} if self.turns is not None else {}))
         except Exception:
             return ''
