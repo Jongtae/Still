@@ -364,7 +364,7 @@ CODE_RUN_ARGUMENTS={
  'works is kept for the next request on this set. library replaces the set\'s whole saved module; it is not merged: '
  'to add or fix a step, pass the saved module with your change and keep every saved function you still need (print '
  'it from code with open("lib_<set>.py").read() and copy it up to def _agentos_library_report, which Still adds '
- 'itself); the result names any saved function your module drops. Write each step as a function with a docstring, '
+ 'itself); a module that leaves out a saved function is not saved, unless REMOVED = ["name"] in it names that function. Write each step as a function with a docstring, '
  'taking the values that change (what, how many, which account) as arguments and reading keys from the environment, '
  'never a value written into the function. Give EXAMPLES = {"function_name": [{...}, {...}]} with two different '
  'argument sets for each function that takes arguments: Still calls each function with both and checks that the '

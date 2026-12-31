@@ -39,6 +39,7 @@ well by a Work that did not meet its request.
 #1838: the reserved prefix ``TERMS_PREFIX`` holds the terms versions of an entrusted line (``line_terms``),
 saved through ``commit_version`` and never proposed.
 """
+import ast
 import hashlib
 import json
 import re
@@ -140,11 +141,31 @@ def continued_work(db, work_id):
 def dropped(before, after):
     """#7: the function names of library ``before`` that library ``after`` no longer has, in ``before``'s order.
 
-    A submitted library replaces the whole module (no merge), so a function left out is removed;
-    the save says so, and the earlier version stays kept as the rollback target.
+    A submitted library replaces the whole module (no merge).  #2330: one that leaves a function out without
+    naming it as removed is not saved (``left_out``); the earlier version stays kept as the rollback target.
     """
     kept = {item['name'] for item in (after or {}).get('functions') or []}
     return [item['name'] for item in (before or {}).get('functions') or [] if item['name'] not in kept]
+
+
+def removed_names(source):
+    """#2330: the functions a library module says it drops on purpose: its literal ``REMOVED = ["name", ...]``."""
+    try:
+        body = ast.parse(source).body
+    except (SyntaxError, ValueError, TypeError, RecursionError):
+        return set()
+    names = set()
+    for node in body:
+        if isinstance(node, ast.Assign) and any(isinstance(target, ast.Name) and target.id == 'REMOVED' for target in node.targets) \
+                and isinstance(node.value, (ast.List, ast.Tuple, ast.Set)):
+            names = {item.value for item in node.value.elts if isinstance(item, ast.Constant) and isinstance(item.value, str)}
+    return names
+
+
+def left_out(before, after):
+    """#2330: the functions library ``after`` drops from ``before`` without saying so (``removed_names``)."""
+    named = removed_names((after or {}).get('source') or '')
+    return [name for name in dropped(before, after) if name not in named]
 
 
 def commit_version(db, slot, source, *, now, work_id=None, stats=None):
@@ -288,6 +309,9 @@ class ProcedureLibrary:
                 stats[name] = add_counts(stats.get(name), counts[0], counts[1])
             db.execute('UPDATE procedure_versions SET stats_json=? WHERE id=?', (json.dumps(stats, sort_keys=True), current['id']))
             db.execute('DELETE FROM procedure_versions WHERE id=?', (candidate['id'],))
+            return None
+        if left_out(current, candidate):
+            # #2330: another request saved a function since this module was checked; it stays a candidate and nothing is lost.
             return None
         version = self._next_version(db, candidate['slot'])
         db.execute("UPDATE procedure_versions SET state=? WHERE slot=? AND state=?", (KEPT, candidate['slot'], CURRENT))
