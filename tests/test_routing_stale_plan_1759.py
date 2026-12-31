@@ -186,8 +186,8 @@ class LinkRecordedWithoutWaiting(fixtures.Harness):
         # reads the plan asked over the link, never the one asked over the unlinked state.
         fresh = [context for context, _q, _s in self.asked_plans if context.facts['continues'] != 'none']
         self.assertEqual(len(fresh), 1)
-        self.assertEqual(WorkLedger(self.store, job).used('turns'), 4,
-                         'two plans, one worker turn and one goal judgment, as before')
+        self.assertEqual(WorkLedger(self.store, job).used('turns'), 5,
+                         'two plans, one worker turn, one goal judgment and one unmade-check judgment (#2338)')
         # No speculative call outlives its Work (#969).
         self.assertTrue(all(made.done() for made in futures))
         self.assertEqual((run.early_plan, run.unread_plans), (None, []))

@@ -105,7 +105,7 @@ class EarlyRequestBudget(fixtures.Harness):
         self.assertEqual(row['status'], 'succeeded')
         self.assertEqual(len(opened), 1)
         saved = self.store.config('work_budget:' + job)
-        self.assertEqual(saved['turns'], 3, 'one plan, one host CLI invocation, one evaluation')
+        self.assertEqual(saved['turns'], 4, 'one plan, one host CLI invocation, one evaluation, one unmade-check judgment (#2338)')
         self.assertFalse(saved['active'])
         self.assertTrue(self.events(job, 'planned')[0][1]['early'])
 
