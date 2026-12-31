@@ -50,6 +50,7 @@ import time
 from statistics import median
 
 # #804/#833: the owner-model fact bounds and renderer shared with the direct route's outcome judgment.
+from .messages import msg
 from . import owner_mcp
 from . import trust_record
 from .prompt_files import prompt
@@ -318,6 +319,8 @@ def budget_stop_text(code):
 #: The evaluator's reason as the next plan call reads it (#729).
 #: How much of the attempt's tool results the unmade-check judgment reads: which tools ran, not all they returned.
 UNMADE_CHECK_TOOLS_CHARS = 4000
+#: The check's own words inside the gap, which the next plan reads within ``GAP_CHARS``.
+UNMADE_CHECK_CHARS = 120
 EVALUATION_REASON = {
     REACHED: 'the reply was judged to serve the owner\'s message',
     NOT_REACHED: 'the reply was judged not to serve the owner\'s message (the recorded observations did not show the goal met)',
@@ -1318,6 +1321,8 @@ class Orchestration:
         #: each short attempt's gap by attempt number, read by the next plan call.
         self.gap = ''
         self.gaps = {}
+        #: #2338: whether a reply of this Work was already sent back to make the check it named.
+        self.check_sent_back = False
         self.drafts = {}  # #1184: redacted drafts by finished attempt, for the next worker.
         #: #1451: the gap of the last attempt when no further attempt followed ('' otherwise).
         self.terminal_gap = ''
@@ -2181,7 +2186,9 @@ class Orchestration:
             self.gap = self._redact(getattr(judged, 'value', None) or '')[:GAP_CHARS]
         if verdict == 'yes' and not final and (named := self._unmade_check(request, reply, observed)):
             # #2338: the reply names the check that would settle the question; the next attempt makes it.
-            self.gap, self.retry_warranted = self._redact(named)[:GAP_CHARS], True
+            self.check_sent_back = True
+            self.gap = msg('orchestration.unmade_check', check=self._redact(named)[:UNMADE_CHECK_CHARS])
+            self.retry_warranted = True
             return NOT_REACHED
         # #631: either verdict owns the closing line, including explicit silence.
         if verdict in ('yes', 'no'):
@@ -2190,13 +2197,13 @@ class Orchestration:
         return REACHED if verdict == 'yes' else NOT_REACHED if verdict == 'no' else UNJUDGED
 
     def _unmade_check(self, request, reply, observed):
-        """#2338: the words by which a first reply to the owner leaves their question to a check it could make, or ''.
+        """#2338: the words by which a reply to the owner leaves their question to a check it could make, or ''.
 
-        Asked once, of the first attempt, while another one may follow; never of a scheduled run or a Work that
+        Asked while another attempt may follow, until one reply was sent back for it; never of a scheduled run or a Work that
         set up a later one, whose result is that later run's.
         """
         ask = getattr(self.judgments, 'unmade_check', None)
-        if (ask is None or len(self.attempts) != 1 or self._schedule_text() or not self.may_replan()
+        if (ask is None or self.check_sent_back or self._schedule_text() or not self.may_replan()
                 or not second_judgment_allowed(self.judgments, self.budget)):
             return ''
         try:

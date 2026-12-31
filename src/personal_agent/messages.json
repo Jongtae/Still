@@ -2105,6 +2105,12 @@
   "ja": "以下はこの確認の以前の実行が書いた回答ですが、送っていないため、オーナーは内容を知りません。オーナーが持っているもの、受け取るもの、支払うもの、期日までにすることに関する事実がいまも正しければ、今回の回答に入れてください。ほかは繰り返さず、すでに伝えたとは書かないでください。",
   "zh": "以下是此项检查先前运行写下但未发送的回答，主人并不知道其中内容。其中关于主人拥有、将收到、需支付或须在某日前完成之事的事实，如果现在仍然成立，请写入本次回答。其余不要重复，也不要写成已经告知主人。"
  },
+ "orchestration.unmade_check": {
+  "ko": "이 답은 질문의 답을 직접 할 수 있는 확인에 미뤄 두었어요: “{check}” 이번에는 가진 도구로 그 확인을 실제로 하고, 나온 결과로 질문에 답하세요. 끝까지 할 수 없으면 어디까지 했고 무엇이 막았는지 말하세요.",
+  "en": "This reply leaves the question to a check the assistant can make itself: “{check}” Make it now with the tools at hand and answer from its result. If it cannot be finished, say how far it got and why.",
+  "ja": "この回答は、自分でできる確認に質問の答えを先送りしています: 「{check}」 今回は手元のツールでその確認を実際に行い、結果にもとづいて質問に答えてください。最後までできない場合は、どこまで行い、何が妨げたかを伝えてください。",
+  "zh": "这个回答把问题的答案推给了自己可以完成的一项核查：“{check}” 这次请用现有工具实际完成该核查，并依据结果回答问题。如果无法完成，请说明做到了哪一步、被什么阻止。"
+ },
  "preparations.run_fact": {
   "ko": "이 Work는 소유자가 수락한 준비를 Still이 일정대로 실행한 것이에요. 일정을 이어 가고 결과를 소유자에게 전하는 일은 Still이 하므로, 이 Work의 답은 이번 실행의 결과예요.",
   "en": "This Work is a run of a preparation the owner accepted, which Still runs on its schedule. Still keeps the schedule and brings the result to the owner, so this Work's reply is this run's result.",

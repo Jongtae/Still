@@ -687,10 +687,20 @@ class Redelegation(Harness):
         asked = self.unmade('Both ways should be compared', 'never asked again')
         job, row = self.run_work('Is this way right?')
         self.assertEqual((row['status'], row['response']), ('succeeded', 'Compared: the first way was better.'))
-        self.assertEqual(len(asked), 1, 'only the first attempt is asked')
+        self.assertEqual(len(asked), 1, 'one reply is sent back, once')
         self.assertEqual(asked[0][1], 'Both ways should be compared; not done yet.')
-        self.assertIn('Both ways should be compared', self.asked_plans[1][0].facts['previous_attempts'])
+        told = self.asked_plans[1][0].facts['previous_attempts']
+        self.assertIn(msg('orchestration.unmade_check', check='Both ways should be compared')[:200], told)
         self.assertEqual([detail['outcome'] for _s, detail in self.events(job, 'evaluated')], ['not_reached', 'reached'])
+
+    def test_a_later_attempt_is_asked_too_until_one_was_sent_back(self):
+        self.engine.answers = ['Wrong thing.', 'Both ways should be compared.', 'Compared: the first way was better.']
+        self.script([plan('codex', 'Answer it.', model='gpt-5.6-luna'), plan('codex', 'Answer that.', model='gpt-5.6-terra'),
+                     plan('codex', 'Compare them.', model='gpt-5.6-luna')], goals=[False, True, True])
+        asked = self.unmade('Both ways should be compared', 'never asked again')
+        _job, row = self.run_work('Is this way right?')
+        self.assertEqual((row['response'], [reply for _m, reply, _f in asked]),
+                         ('Compared: the first way was better.', ['Both ways should be compared.']))
 
     def test_a_reply_that_made_its_check_is_delivered_as_it_is(self):
         self.engine.answers = ['Compared: the first way was better.']
