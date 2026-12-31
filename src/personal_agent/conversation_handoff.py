@@ -624,6 +624,8 @@ PRESS_EFFECT_QUESTION = prompt('press_effect')
 PRESS_REQUESTED_PROPOSITION = prompt('press_requested')
 #: #2110: does the owner's request still depend on a held step after this reply?
 REPLY_NEEDS_STEP_PROPOSITION = prompt('reply_needs_step')
+UNMADE_CHECK_QUESTION = prompt('unmade_check')
+UNMADE_CHECK_TIMEOUT_SECONDS = 60.0
 UNSUPPORTED_QUESTION = prompt('unsupported_capability').format(
     capabilities='; '.join(f'{key} = {label}' for key, label in UNSUPPORTED_CAPABILITIES.items()))
 CAPABILITY_NEED_QUESTION = prompt('capability_need').format(
@@ -941,6 +943,35 @@ class ConversationJudgments:
         verdict = self.policy.binary(decision)
         return Judgment(JUDGMENT_UNAVAILABLE if verdict == 'unknown' else verdict,
                         source=decision.confidence.provider or decision.outcome)
+
+    def unmade_check(self, owner_message, reply, conversation='', tools_used='', work_id=None, conversation_messages=None):
+        """Does ``reply`` leave the owner's question to a check the assistant could make itself (#2338)?
+
+        A yes carries the reply's own words that name the check as its ``value``; words that are not in the reply
+        are no evidence, and the answer is then no.  Only a yes above the usual confidence counts.
+        """
+        context = self._context('unmade-check', {'owner_message': owner_message or '', 'recent_conversation': conversation or 'none',
+                                                 'reply': reply or 'none', 'tools_used': tools_used or 'none'},
+                                # Every fact is bounded by the caller; the generic bound refused a long conversation unasked.
+                                uncut=('owner_message', 'recent_conversation', 'reply', 'tools_used'), work_id=work_id,
+                                context_messages=conversation_messages,
+                                # Read over a whole reply, the route's quick model missed 7 of 29 (#2338).
+                                strongest=True, timeout=UNMADE_CHECK_TIMEOUT_SECONDS)
+        flags = ('settles_question', 'assistant_can', 'not_started')
+        texts = ('question', 'named_check')
+        schema = {'type': 'object', 'additionalProperties': False, 'required': [*texts, *flags],
+                  'properties': {**{name: {'type': 'string'} for name in texts}, **{name: {'type': 'boolean'} for name in flags}}}
+        decision = self.engine.structured(context, UNMADE_CHECK_QUESTION, schema, lambda data: (
+            all(isinstance(data.get(name), str) for name in texts) and all(isinstance(data.get(name), bool) for name in flags)))
+        data = self.policy.structured(decision)
+        source = decision.confidence.provider or decision.outcome
+        if data is None:
+            return Judgment(JUDGMENT_UNAVAILABLE, source=source)
+        named = ' '.join(data['named_check'].split())
+        if (named and named in ' '.join(str(reply or '').split()) and all(data[name] for name in flags)
+                and self.policy.confident_binary(decision)):
+            return Judgment(JUDGMENT_YES, named, source=source)
+        return Judgment(JUDGMENT_NO, source=source)
 
     def unsupported_capability(self, utterance):
         """Does ``utterance`` ask for a declared-but-unavailable capability?

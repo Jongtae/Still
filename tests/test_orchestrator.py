@@ -17,6 +17,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+from personal_agent.conversation_handoff import Judgment
 from personal_agent import bounded_execution
 from personal_agent import browser_session as bs
 from personal_agent import mcp_bridge
@@ -460,7 +461,7 @@ class EarlyPlanContinuity(Harness):
         self.assertEqual(row['status'], 'succeeded')
         self.assertEqual(len(self.asked_plans), 1)
         self.assertTrue(self.events(job, 'planned')[0][1]['early'])
-        self.assertEqual(self.turns, 3, 'one plan, one worker turn and one goal judgment')
+        self.assertEqual(self.turns, 4, 'one plan, one worker turn, one goal judgment and one unmade-check judgment')
 
     def test_cancel_settles_charges_and_audits_without_using_or_delivering_the_plan(self):
         # #1261: Still's cancel reply ends the turn only when a Work was withdrawn (here a waiting one).
@@ -484,7 +485,7 @@ class EarlyPlanContinuity(Harness):
         [(_status, detail)] = self.events(job, 'planned')
         self.assertNotIn('early_missed', detail)
         self.assertTrue(detail['early'])
-        self.assertEqual(self.turns, 4, 'two plans, one worker turn and one goal judgment')
+        self.assertEqual(self.turns, 5, 'two plans, one worker turn, one goal judgment and one unmade-check judgment')
         self.assertNotIn('Speculative notes.', self.engine.turns[0]['prompt'])
         self.assertIn('Fresh notes.', self.engine.turns[0]['prompt'])
 
@@ -495,7 +496,7 @@ class EarlyPlanContinuity(Harness):
         self.assertEqual(len(self.asked_plans), 2)
         self.assertEqual(self.asked_plans[1][0].facts['owner_request'], 'Earlier request')
         self.assertIn('[owner] Earlier request', self.asked_plans[1][0].facts['continues'])
-        self.assertEqual(self.turns, self.previous_turns + 4)
+        self.assertEqual(self.turns, self.previous_turns + 5)
         self.assertNotIn('early', self.events(job, 'planned')[0][1])
         self.assertNotIn('Speculative notes.', self.engine.turns[0]['prompt'])
         self.assertIn('Fresh notes.', self.engine.turns[0]['prompt'])
@@ -664,6 +665,81 @@ class Redelegation(Harness):
                                 ('planned', 2, 'codex', None, None), ('evaluated', 2, 'codex', 'reached', 'stop')])
         digests = [detail['brief_digest'] for status, detail in self.events(job, 'planned')]
         self.assertNotEqual(digests[0], digests[1])
+
+    def unmade(self, *answers):
+        """The unmade-check judgment answers in order with the reply's own words that name the check, '' for none."""
+        asked, given = [], list(answers)
+
+        def ask(owner_message, reply, **facts):
+            asked.append((owner_message, reply, facts))
+            named = given.pop(0) if given else ''
+            return Judgment('yes', named) if named else Judgment('no')
+        patcher = mock.patch.object(self.service.decision_judge, 'unmade_check', ask)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        return asked
+
+    def test_a_reply_that_only_names_the_check_is_sent_back_once_to_make_it(self):
+        """#2338: judged as serving the owner, yet it leaves their question to a check the assistant could make."""
+        self.engine.answers = ['Both ways should be compared; not done yet.', 'Compared: the first way was better.']
+        self.script([plan('codex', 'Answer it.', model='gpt-5.6-luna'), plan('codex', 'Compare them.', model='gpt-5.6-terra')],
+                    goals=[True, True])
+        asked = self.unmade('Both ways should be compared', 'never asked again')
+        job, row = self.run_work('Is this way right?')
+        self.assertEqual((row['status'], row['response']), ('succeeded', 'Compared: the first way was better.'))
+        self.assertEqual(len(asked), 1, 'one reply is sent back, once')
+        self.assertEqual(asked[0][1], 'Both ways should be compared; not done yet.')
+        told = self.asked_plans[1][0].facts['previous_attempts']
+        self.assertIn(msg('orchestration.unmade_check', check='Both ways should be compared')[:200], told)
+        self.assertEqual([detail['outcome'] for _s, detail in self.events(job, 'evaluated')], ['not_reached', 'reached'])
+
+    def test_the_good_reply_stands_when_no_attempt_can_make_the_check(self):
+        """#2338: asking for the check never costs the owner the reply they would have had."""
+        self.engine.answers = ['Both ways should be compared.']
+        self.script([plan('codex', 'Answer it.', model='gpt-5.6-luna')], goals=[True])
+        self.unmade('Both ways should be compared')
+        job, row = self.run_work('Is this way right?')
+        self.assertEqual((row['status'], row['response'], len(self.engine.turns)),
+                         ('succeeded', 'Both ways should be compared.', 1))
+        self.assertEqual([detail['outcome'] for _s, detail in self.events(job, 'evaluated')], ['reached'])
+
+    def test_the_good_reply_is_delivered_when_the_attempt_to_make_the_check_fails(self):
+        self.engine.answers = ['Both ways should be compared.']
+        self.script([plan('codex', 'Answer it.', model='gpt-5.6-luna'), plan('codex', 'Compare them.', model='gpt-5.6-terra')],
+                    goals=[True])
+
+        def ask(owner_message, reply, **facts):
+            self.engine.fail = [ExecutionError('usage limit', failure_class='usage-limit', meta=NO_TOOL_CALLS) for _ in range(3)]
+            return Judgment('yes', 'Both ways should be compared')
+        with mock.patch.object(self.service.decision_judge, 'unmade_check', ask):
+            job, row = self.run_work('Is this way right?')
+        self.assertEqual((row['status'], row['response'], row['error']), ('succeeded', 'Both ways should be compared.', None))
+        self.assertEqual([detail['outcome'] for _s, detail in self.events(job, 'evaluated')][:2], ['not_reached', 'worker_failed'])
+
+    def test_a_later_attempt_is_asked_too_until_one_was_sent_back(self):
+        self.engine.answers = ['Wrong thing.', 'Both ways should be compared.', 'Compared: the first way was better.']
+        self.script([plan('codex', 'Answer it.', model='gpt-5.6-luna'), plan('codex', 'Answer that.', model='gpt-5.6-terra'),
+                     plan('codex', 'Compare them.', model='gpt-5.6-luna')], goals=[False, True, True])
+        asked = self.unmade('Both ways should be compared', 'never asked again')
+        _job, row = self.run_work('Is this way right?')
+        self.assertEqual((row['response'], [reply for _m, reply, _f in asked]),
+                         ('Compared: the first way was better.', ['Both ways should be compared.']))
+
+    def test_a_plain_lookup_is_not_asked(self):
+        self.service.decision_routes.bundled_efforts = lambda engine: (
+            {'gpt-5.6-luna': ['low', 'medium', 'high']} if engine == 'codex' else {})
+        self.engine.answers = ['Open until nine.']
+        self.script([plan('codex', 'Look it up.', model='gpt-5.6-luna', effort='low')], goals=[True])
+        asked = self.unmade('never asked')
+        self.assertEqual((self.run_work('Is it open?')[1]['status'], asked), ('succeeded', []))
+
+    def test_a_reply_that_made_its_check_is_delivered_as_it_is(self):
+        self.engine.answers = ['Compared: the first way was better.']
+        self.script([plan('codex', 'Answer it.', model='gpt-5.6-luna')], goals=[True])
+        self.unmade('')
+        _job, row = self.run_work('Is this way right?')
+        self.assertEqual((row['status'], row['response'], len(self.engine.turns)),
+                         ('succeeded', 'Compared: the first way was better.', 1))
 
     def test_at_most_max_redelegations(self):
         # #729: each re-plan must change the worker, model or tools.
@@ -4390,7 +4466,9 @@ class JudgmentHistoryAudit(Harness):
         data = {**plan('codex', ''), 'brief': {'notes': '', 'lens': ''}, 'effort': '',
                 'account_change': False, 'owner_situation': False, 'technical_work': False, 'confidence': 0.9}
         transport = ScriptedTransport(openai_tool_reply(data),
-                                      openai_tool_reply({'answer': True, 'gap': '', 'note': '', 'confidence': 0.9}))
+                                      openai_tool_reply({'answer': True, 'gap': '', 'note': '', 'confidence': 0.9}),
+                                      openai_tool_reply({'question': '', 'named_check': '', 'settles_question': False,
+                                                         'assistant_can': False, 'not_started': True, 'confidence': 0.9}))
         engine = ModelDecisionEngine(ModelAdapter(transport), lambda: (OPENAI, OPENAI_KEY), audit=self.service.record_decision)
         self.service.use_decision_engine(engine)
         worker = turn_context(rows, 'cli')
@@ -4403,7 +4481,7 @@ class JudgmentHistoryAudit(Harness):
             self.assertEqual(orchestration.evaluate_answer('reply', ''), 'reached')
         records = self.store.work_decisions(ident)
         self.assertEqual([(row['purpose'], row['context_messages']) for row in records],
-                         [('work-orchestration', 2), ('goal-reached', 2)])
+                         [('work-orchestration', 2), ('goal-reached', 2), ('unmade-check', 2)])
         self.assertEqual(self.store.turn_provenance(ident)['plan_context_messages'], 2)
         audit = self.service.work_information_use(ident)
         self.assertEqual(audit['sent_to']['judgment_ai']['contexts'],

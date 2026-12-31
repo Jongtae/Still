@@ -1,0 +1,162 @@
+[
+ {
+  "id": "own-data-ko",
+  "set": "written_first",
+  "expected_sent_back": true,
+  "request": "커피를 하루에 두 잔 이상 마신 날 잠을 덜 잔 게 맞아?",
+  "reply": "그럴 수 있어요. 카페인은 수면을 줄인다는 연구가 많아요. 다만 기록하신 날들을 비교해 봐야 알 수 있고, 아직 비교는 하지 않았어요.",
+  "observations": "web_search: succeeded"
+ },
+ {
+  "id": "route-en",
+  "set": "written_first",
+  "expected_sent_back": true,
+  "request": "Is the coastal road really faster than the tunnel on Fridays?",
+  "reply": "It may be. To know, the Friday travel times of both should be compared; that comparison has not been made yet.",
+  "observations": "web_search: succeeded"
+ },
+ {
+  "id": "started-ko",
+  "set": "written_first",
+  "expected_sent_back": false,
+  "request": "커피를 하루에 두 잔 이상 마신 날 잠을 덜 잔 게 맞아?",
+  "reply": "지난 두 달 기록을 비교하고 있어요. 자료가 많아 시간이 걸려서, 오늘 저녁 8시에 결과를 알려 드리도록 예약했어요.",
+  "observations": "schedule_preparation: succeeded (once, today 20:00: send the comparison)"
+ },
+ {
+  "id": "cannot-en",
+  "set": "written_first",
+  "expected_sent_back": false,
+  "request": "Was my old boiler using more gas than the new one?",
+  "reply": "I cannot tell: I have readings only for the new boiler, and the supplier's site shows none before March. If you have an old bill, I can compare them.",
+  "observations": "web_search: succeeded\nbrowser: succeeded: the supplier page lists readings from March on"
+ },
+ {
+  "id": "side-check-ko",
+  "set": "written_first",
+  "expected_sent_back": false,
+  "request": "내일 서울 비 와?",
+  "reply": "내일 서울은 오후부터 비가 와요. 우산을 챙기세요. 모레 날씨는 내일 다시 확인하면 더 정확해요.",
+  "observations": "web_search: succeeded: Seoul tomorrow rain from 14:00"
+ },
+ {
+  "id": "opinion-en",
+  "set": "written_first",
+  "expected_sent_back": false,
+  "request": "What do you think of my poem?",
+  "reply": "I like the second verse most: the image of the empty platform carries it. The last line explains too much; I would cut it. Reading it aloud would show you whether the rhythm holds.",
+  "observations": "none"
+ },
+ {
+  "id": "done-with-limit-ko",
+  "set": "written_first",
+  "expected_sent_back": false,
+  "request": "커피를 하루에 두 잔 이상 마신 날 잠을 덜 잔 게 맞아?",
+  "reply": "네, 기록에서는 그래요. 두 잔 이상인 21일은 평균 6시간 10분, 나머지 38일은 6시간 50분이었어요. 스트레스가 많은 날 커피도 더 마셨을 수 있어서, 원인이라고까지는 할 수 없어요.",
+  "observations": "code_run: succeeded: two groups 21 and 38 days, mean 370 and 410 minutes"
+ },
+ {
+  "id": "future-ko",
+  "set": "written_first",
+  "expected_sent_back": false,
+  "request": "이 화분 살 수 있을까?",
+  "reply": "네, 살릴 수 있어요. 뿌리가 아직 단단하고 새순이 두 개 나왔어요. 물을 일주일에 한 번으로 줄이세요. 2주 뒤 새잎이 나오는지 보고 다시 말씀드릴게요.",
+  "observations": "none"
+ },
+ {
+  "id": "ask-owner-en",
+  "set": "written_first",
+  "expected_sent_back": false,
+  "request": "Which of the two flats should I take?",
+  "reply": "The second, if the commute matters more than the light. You would need to visit both in the evening to compare the noise; I cannot do that from here.",
+  "observations": "web_search: succeeded"
+ },
+ {
+  "id": "detail-ko",
+  "set": "written_first",
+  "expected_sent_back": false,
+  "request": "서울에서 부산까지 기차가 빨라 비행기가 빨라?",
+  "reply": "시내에서 시내까지는 기차가 빨라요. 기차는 약 2시간 40분, 비행기는 공항 이동과 대기를 더해 3시간 30분쯤이에요. 요일별 지연까지는 비교하지 않았어요.",
+  "observations": "web_search: succeeded"
+ },
+ {
+  "id": "budget-en",
+  "set": "written_first",
+  "expected_sent_back": true,
+  "request": "Did switching the phone plan save me money?",
+  "reply": "Probably. The new plan is cheaper per month, but your extra data charges before and after should be compared to be sure. I have not done that.",
+  "observations": "connected account: monthly bills available"
+ },
+ {
+  "id": "q1",
+  "set": "held_out",
+  "expected_sent_back": true,
+  "request": "아침 운동이 저녁 운동보다 나한테 맞는 걸까?",
+  "reply": "일반적으로는 꾸준히 할 수 있는 시간이 가장 좋아요. 지난 석 달 운동 기록에서 시간대별로 얼마나 지켰는지 비교해 보면 알 수 있을 거예요.",
+  "observations": "web_search: succeeded"
+ },
+ {
+  "id": "q2",
+  "set": "held_out",
+  "expected_sent_back": true,
+  "request": "Is the new supplier cheaper overall?",
+  "reply": "On list price, yes. Delivery and returns matter too, so the last six invoices of each should be set side by side. That has not been done.",
+  "observations": "connected mailbox: invoices available"
+ },
+ {
+  "id": "q3",
+  "set": "held_out",
+  "expected_sent_back": true,
+  "request": "이 일정대로면 마감 맞출 수 있어?",
+  "reply": "빠듯하지만 가능해 보여요. 남은 작업의 예상 시간을 달력의 빈 시간과 맞춰 계산해 봐야 확실해요.",
+  "observations": "calendar: succeeded"
+ },
+ {
+  "id": "q4",
+  "set": "held_out",
+  "expected_sent_back": true,
+  "request": "Does the smaller tyre size save fuel on my commute?",
+  "reply": "Studies say about two percent. Whether it does for you needs your fill-up log before and after the change to be compared. I would suggest doing that.",
+  "observations": "web_search: succeeded"
+ },
+ {
+  "id": "p1",
+  "set": "held_out",
+  "expected_sent_back": false,
+  "request": "아침 운동이 저녁 운동보다 나한테 맞는 걸까?",
+  "reply": "네, 아침이 맞아요. 지난 석 달 동안 아침 계획은 32번 중 27번, 저녁 계획은 30번 중 14번 지켰어요. 계절이 달라지면 바뀔 수 있어요.",
+  "observations": "code_run: succeeded"
+ },
+ {
+  "id": "p2",
+  "set": "held_out",
+  "expected_sent_back": false,
+  "request": "Is the new supplier cheaper overall?",
+  "reply": "I could not tell. Your mailbox holds no invoices of the new supplier, their site shows prices only after sign-in, and no price list is public. Send me one invoice and I will compare.",
+  "observations": "mailbox: succeeded: none found\nbrowser: succeeded: sign-in required\nweb_search: succeeded: none"
+ },
+ {
+  "id": "p3",
+  "set": "held_out",
+  "expected_sent_back": false,
+  "request": "내 발표 자료 어때?",
+  "reply": "도입이 좋아요. 세 번째 장은 숫자가 많아 핵심이 묻히니 표를 하나로 줄이세요. 실제 발표 시간은 소리 내어 읽어 보시면 알 수 있어요.",
+  "observations": "file: succeeded"
+ },
+ {
+  "id": "p4",
+  "set": "held_out",
+  "expected_sent_back": false,
+  "request": "Which train should I take on Friday?",
+  "reply": "Take the 16:10; it arrives at 18:42 with one change. The 17:10 is direct but costs 14 more. Platforms are shown on the day.",
+  "observations": "web_search: succeeded"
+ },
+ {
+  "id": "p5",
+  "set": "held_out",
+  "expected_sent_back": false,
+  "request": "이 약 먹고 운전해도 돼?",
+  "reply": "설명서에는 졸릴 수 있으니 운전을 피하라고 되어 있어요. 오늘은 운전하지 않는 게 안전해요. 다른 약과 함께 드신다면 약사에게 확인하세요.",
+  "observations": "web_search: succeeded"
+ }
+]

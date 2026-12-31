@@ -50,6 +50,7 @@ import time
 from statistics import median
 
 # #804/#833: the owner-model fact bounds and renderer shared with the direct route's outcome judgment.
+from .messages import msg
 from . import owner_mcp
 from . import trust_record
 from .prompt_files import prompt
@@ -315,6 +316,10 @@ DEFAULT_MODEL_LABEL = '기본 모델'
 def budget_stop_text(code):
     """#627: the one text of a budget stop's #617 code (``agent_runtime.BUDGET_TEXTS``), or the generic stop."""
     return BUDGET_TEXTS.get(code) or NEXT_TEXT[STOP_BUDGET]
+#: How much of the attempt's tool results the unmade-check judgment reads: which tools ran, not all they returned.
+UNMADE_CHECK_TOOLS_CHARS = 4000
+#: The check's own words inside the gap, which the next plan reads within ``GAP_CHARS``.
+UNMADE_CHECK_CHARS = 120
 #: The evaluator's reason as the next plan call reads it (#729).
 EVALUATION_REASON = {
     REACHED: 'the reply was judged to serve the owner\'s message',
@@ -1316,6 +1321,8 @@ class Orchestration:
         #: each short attempt's gap by attempt number, read by the next plan call.
         self.gap = ''
         self.gaps = {}
+        #: #2338: the attempt whose good reply was sent back to make the check it named; 0 while none was.
+        self.check_sent_back = 0
         self.drafts = {}  # #1184: redacted drafts by finished attempt, for the next worker.
         #: #1451: the gap of the last attempt when no further attempt followed ('' otherwise).
         self.terminal_gap = ''
@@ -2181,7 +2188,33 @@ class Orchestration:
         if verdict in ('yes', 'no'):
             note = getattr(judged, 'note', None)
             self.note = self._redact(note)[:GAP_CHARS] if isinstance(note, str) else None
+        if verdict == 'yes' and not final and (named := self._unmade_check(request, reply, observed)):
+            # #2338: the reply names the check that would settle the question; the next attempt makes it.
+            self.check_sent_back = self.attempts[-1].number
+            self.gap = msg('orchestration.unmade_check', check=self._redact(named)[:UNMADE_CHECK_CHARS])
+            self.retry_warranted = True
+            return NOT_REACHED
         return REACHED if verdict == 'yes' else NOT_REACHED if verdict == 'no' else UNJUDGED
+
+    def _unmade_check(self, request, reply, observed):
+        """#2338: the words by which a reply to the owner leaves their question to a check it could make, or ''.
+
+        Asked while another attempt may follow, until one reply was sent back for it; not of an
+        attempt planned at low effort (a plain lookup or act, which this would only slow), never of a scheduled
+        run or a Work that set up a later one, whose result is that later run's.
+        """
+        ask = getattr(self.judgments, 'unmade_check', None)
+        if (ask is None or self.check_sent_back or not self.attempts or self.attempts[-1].effort == 'low'
+                or self._schedule_text() or not self.may_replan()
+                or not second_judgment_allowed(self.judgments, self.budget)):
+            return ''
+        try:
+            conversation = self._redact(self.conversation)[-CONVERSATION_CHARS:]
+            judged = ask(request, reply, conversation=conversation, tools_used=observed[:UNMADE_CHECK_TOOLS_CHARS], work_id=self.work_id,
+                         **({'conversation_messages': self._turns_in(conversation)} if self.turns is not None else {}))
+        except Exception:
+            return ''
+        return (judged.value or '') if getattr(judged, 'outcome', None) == 'yes' else ''
 
     def _continues_text(self):
         """The linked earlier exchange (#980), redacted and bounded from its end, or 'none'."""
@@ -2300,6 +2333,9 @@ class Orchestration:
             if following is None:
                 # #627: a re-plan the budget refused (its call, or its attempt) is a budget stop, not a failed re-plan.
                 stop = STOP_BUDGET if failure == FALLBACK_BUDGET or invalid == 'budget' else STOP_REPLAN
+        if following is None and evaluation == NOT_REACHED and self.check_sent_back == attempt.number:
+            # #2338: the reply was good and only its check was asked for; with no attempt to make it, it stands.
+            evaluation, gap = REACHED, ''
         # #627: every budget stop carries its accurate #617 code and that code's one text.
         code = (self.budget_stop or self.budget_code(calls=2)) if stop == STOP_BUDGET else None
         self.budget_stop = None

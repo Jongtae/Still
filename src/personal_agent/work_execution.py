@@ -143,4 +143,6 @@ class WorkRun:
         self.attempt_started_at = None
         self.steer_note = None
         self.steer_saved = None
+        #: #2338: what a failed attempt restores after a good reply was sent back to make its check.
+        self.check_saved = None
         self.capabilities = None
