@@ -2199,11 +2199,13 @@ class Orchestration:
     def _unmade_check(self, request, reply, observed):
         """#2338: the words by which a reply to the owner leaves their question to a check it could make, or ''.
 
-        Asked while another attempt may follow, until one reply was sent back for it; never of a scheduled run or a Work that
+        Asked while another attempt may follow, until one reply was sent back for it; not of an
+        attempt planned at low effort (a plain lookup or act, which this would only slow), never of a scheduled run or a Work that
         set up a later one, whose result is that later run's.
         """
         ask = getattr(self.judgments, 'unmade_check', None)
-        if (ask is None or self.check_sent_back or self._schedule_text() or not self.may_replan()
+        if (ask is None or self.check_sent_back or not self.attempts or self.attempts[-1].effort == 'low'
+                or self._schedule_text() or not self.may_replan()
                 or not second_judgment_allowed(self.judgments, self.budget)):
             return ''
         try:

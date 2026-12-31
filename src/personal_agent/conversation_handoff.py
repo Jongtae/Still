@@ -625,6 +625,7 @@ PRESS_REQUESTED_PROPOSITION = prompt('press_requested')
 #: #2110: does the owner's request still depend on a held step after this reply?
 REPLY_NEEDS_STEP_PROPOSITION = prompt('reply_needs_step')
 UNMADE_CHECK_QUESTION = prompt('unmade_check')
+UNMADE_CHECK_TIMEOUT_SECONDS = 60.0
 UNSUPPORTED_QUESTION = prompt('unsupported_capability').format(
     capabilities='; '.join(f'{key} = {label}' for key, label in UNSUPPORTED_CAPABILITIES.items()))
 CAPABILITY_NEED_QUESTION = prompt('capability_need').format(
@@ -953,7 +954,9 @@ class ConversationJudgments:
                                                  'reply': reply or 'none', 'tools_used': tools_used or 'none'},
                                 # Every fact is bounded by the caller; the generic bound refused a long conversation unasked.
                                 uncut=('owner_message', 'recent_conversation', 'reply', 'tools_used'), work_id=work_id,
-                                context_messages=conversation_messages)
+                                context_messages=conversation_messages,
+                                # Read over a whole reply, the route's quick model missed 7 of 29 (#2338).
+                                strongest=True, timeout=UNMADE_CHECK_TIMEOUT_SECONDS)
         flags = ('settles_question', 'assistant_can', 'not_started')
         texts = ('question', 'named_check')
         schema = {'type': 'object', 'additionalProperties': False, 'required': [*texts, *flags],

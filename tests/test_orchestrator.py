@@ -702,6 +702,14 @@ class Redelegation(Harness):
         self.assertEqual((row['response'], [reply for _m, reply, _f in asked]),
                          ('Compared: the first way was better.', ['Both ways should be compared.']))
 
+    def test_a_plain_lookup_is_not_asked(self):
+        self.service.decision_routes.bundled_efforts = lambda engine: (
+            {'gpt-5.6-luna': ['low', 'medium', 'high']} if engine == 'codex' else {})
+        self.engine.answers = ['Open until nine.']
+        self.script([plan('codex', 'Look it up.', model='gpt-5.6-luna', effort='low')], goals=[True])
+        asked = self.unmade('never asked')
+        self.assertEqual((self.run_work('Is it open?')[1]['status'], asked), ('succeeded', []))
+
     def test_a_reply_that_made_its_check_is_delivered_as_it_is(self):
         self.engine.answers = ['Compared: the first way was better.']
         self.script([plan('codex', 'Answer it.', model='gpt-5.6-luna')], goals=[True])
