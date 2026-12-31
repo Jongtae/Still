@@ -15,7 +15,7 @@ from pathlib import Path
 import sqlite3
 
 RECORDS, RECORD_CHARS, RULE_CHARS, EARLIER = 7, 1500, 6000, 3   # as ``PreparationsService.rest_judgment``
-#: What the shipped rule counts as sent (``preparations.sent_since``).
+#: What the shipped rule counts as sent (``preparations.sent_since``), before #2334 left out unrelated connections: never fewer.
 SENT = ("(tool='api_dispatch' AND status NOT IN ('rejected','cancelled') OR tool='connector_permission' AND status IN "
         "('claiming','allowed')) AND json_extract(detail,'$.evidence.effect') IN ('payment','mutate')")
 ASK_CEILING = 16   # ``preparations.REST_ASK_CEILING``

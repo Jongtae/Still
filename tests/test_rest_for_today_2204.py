@@ -247,6 +247,35 @@ def test_an_order_from_a_check_a_message_or_a_connector_counts_too(day, job_id, 
     assert day.slot(QUOTE), 'and not rested again that day'
 
 
+def uses(day, work, name):
+    """The run named this secret set, as ``code_run`` records it."""
+    with day.case.store.db() as db:
+        db.execute("INSERT INTO tool_events(job_id,tool,status,detail,created) VALUES (?,'code_run','succeeded',?,?)",
+                   (work, json.dumps({'evidence': {'secrets': [name]}}), day.case.clock[0]))
+
+
+@pytest.mark.parametrize('kind,identity,rests', [
+    ('mutate', 'calendar', True),      # a connection the line never used
+    ('mutate', 'account', False),      # the one it works with
+    ('payment', 'calendar', False),    # money moved, through any connection
+    ('mutate', None, False)])          # which connection cannot be told
+def test_only_a_change_elsewhere_that_is_no_payment_lets_the_day_rest_2334(day, kind, identity, rests):
+    uses(day, day.slot(), 'account')
+    with day.case.store.db() as db:
+        db.execute("INSERT INTO tool_events(job_id,tool,status,detail,created) VALUES ('typed','api_dispatch','observed',?,?)",
+                   (json.dumps({'evidence': {'effect': kind, **({'identity': identity} if identity else {})}}), day.case.clock[0]))
+    day.slot(QUOTE)
+    assert (day.slot() is None) is rests
+
+
+def test_a_change_counts_while_the_rows_connections_are_unknown_2334(day):
+    day.slot()
+    with day.case.store.db() as db:
+        effect(db, 'typed', day.case.clock[0], kind='mutate')
+    day.slot(QUOTE)
+    assert day.slot(), 'no run has named a connection yet'
+
+
 def test_a_refused_order_changes_nothing(day):
     day.slot(QUOTE)
     with day.case.store.db() as db:

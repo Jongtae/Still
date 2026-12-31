@@ -1543,22 +1543,55 @@ def _own_work(db, row, work_id):
     return bool(job) and preparation_of(job['request_key']) == row['id']
 
 
-def sent_since(db, since):
-    """Whether Still handed off, or may have handed off, any change to an outside service since ``since``.
+#: #2334: how far back a row's connections are read.
+ROW_CONNECTION_SECONDS = 30 * 86400
 
-    By any Work or condition check, for whatever line: an order typed in the conversation or sent by a check between
-    runs is on the same account as the row that looks after it, and its line cannot always be told.
+
+def row_connections(db, row, now):
+    """#2334: the connections the runs of ``row``, or of its line's rows, used in the last ``ROW_CONNECTION_SECONDS``."""
+    rows = [row['id']]
+    if row.get('line_id'):
+        rows += [found['id'] for found in db.execute('SELECT id FROM preparations WHERE line_id=? AND id!=?', (row['line_id'], row['id']))]
+    names = set()
+    for row_id in rows:
+        for found in db.execute(
+                "SELECT DISTINCT COALESCE(json_extract(e.detail,'$.evidence.identity'),json_extract(e.detail,'$.target.slot'),"
+                "json_extract(e.detail,'$.evidence.source.slot')) AS name, json_extract(e.detail,'$.evidence.secrets') AS secrets "
+                "FROM jobs j JOIN tool_events e ON e.job_id=j.id WHERE j.request_key GLOB ? AND j.created>=? "
+                "AND e.tool IN ('api_dispatch','api_request','code_run')",
+                (f'{REQUEST_KEY_PREFIX}{row_id}:*', now - ROW_CONNECTION_SECONDS)):
+            if found['name']:
+                names.add(str(found['name']))
+            named = json.loads(found['secrets'] or '[]')
+            if isinstance(named, list):
+                names.update(str(name) for name in named if name)
+    return names
+
+
+def sent_since(db, since, row):
+    """Whether Still handed off, or may have handed off, a change since ``since`` that ``row`` must not rest through.
+
+    A payment or an order by any Work or condition check, for whatever line: one typed in the conversation or sent by a
+    check between runs is on the same account as the row that looks after it, and its line cannot always be told.
+    #2334: another change counts unless it went through a connection the row and its line are known not to use.
     """
-    return db.execute(
-        "SELECT 1 FROM tool_events WHERE created>=? AND (tool='api_dispatch' AND status NOT IN ('rejected','cancelled') "
+    changes = db.execute(
+        "SELECT tool,json_extract(detail,'$.evidence.effect') AS effect,json_extract(detail,'$.evidence.identity') AS identity "
+        "FROM tool_events WHERE created>=? AND (tool='api_dispatch' AND status NOT IN ('rejected','cancelled') "
         "OR tool='connector_permission' AND status IN ('claiming','allowed')) "
-        "AND json_extract(detail,'$.evidence.effect') IN (?,?) LIMIT 1", (since, *BACKOFF_DISPATCH_EFFECTS)).fetchone() is not None
+        "AND json_extract(detail,'$.evidence.effect') IN (?,?)", (since, *BACKOFF_DISPATCH_EFFECTS)).fetchall()
+    if not changes:
+        return False
+    if any(change['tool'] != 'api_dispatch' or change['effect'] == 'payment' or not change['identity'] for change in changes):
+        return True
+    used = row_connections(db, row, since)
+    return not used or any(str(change['identity']) in used for change in changes)
 
 
 def rest_broken(db, row, rest):
     """Whether anything the resting row works by changed since: something was sent, or its line's rules, terms or decisions."""
     line, since = row.get('line_id'), rest['at']
-    if sent_since(db, since):
+    if sent_since(db, since, row):
         return True
     if not line:
         return False
@@ -4564,7 +4597,7 @@ class Preparations:
                 day_start = datetime.combine(datetime.fromtimestamp(now, zone(row['timezone'])).date(), datetime.min.time(),
                                              tzinfo=zone(row['timezone'])).timestamp()
                 # What was sent today can still move, whatever the rest of the day looks like.
-                asked = not sent_since(db, day_start) and rest_question_due(db, row, today)
+                asked = not sent_since(db, day_start, row) and rest_question_due(db, row, today)
             if asked:
                 closed_quote = rest(row, answer)
         with self.store.db() as db:
