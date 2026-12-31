@@ -268,6 +268,17 @@ def test_only_a_change_elsewhere_that_is_no_payment_lets_the_day_rest_2334(day, 
     assert (day.slot() is None) is rests
 
 
+@pytest.mark.parametrize('tool', ['calendar_query', 'mail_search', 'drive_read', 'connector_read', 'delegate_agent', 'browser_open'])
+def test_a_change_counts_when_a_run_read_a_service_without_naming_its_connection_2336(day, tool):
+    work = day.slot()
+    uses(day, work, 'account')
+    with day.case.store.db() as db:
+        db.execute("INSERT INTO tool_events(job_id,tool,status,detail,created) VALUES (?,?,'succeeded','{}',?)", (work, tool, day.case.clock[0]))
+        effect(db, 'typed', day.case.clock[0], kind='mutate')
+    day.slot(QUOTE)
+    assert day.slot(), 'the change may be in what this row reads'
+
+
 def test_a_change_counts_while_the_rows_connections_are_unknown_2334(day):
     day.slot()
     with day.case.store.db() as db:

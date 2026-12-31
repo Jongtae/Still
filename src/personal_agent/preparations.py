@@ -1547,13 +1547,29 @@ def _own_work(db, row, work_id):
 ROW_CONNECTION_SECONDS = 30 * 86400
 
 
+def _unnamed_connection_tools(own):
+    """#2336: the tools that read a service without recording which connection; the browser's for the row itself (``own``)."""
+    from .manifests import HOST_TOOLS
+    kinds = ('calendar', 'mail', 'drive', *(('browser',) if own else ()))
+    return ('connector_permission', 'connector_read', 'delegate_agent', 'a2a_message',
+            *(name for name, tool in HOST_TOOLS.items() if tool.reads in kinds))
+
+
 def row_connections(db, row, now):
-    """#2334: the connections the runs of ``row``, or of its line's rows, used in the last ``ROW_CONNECTION_SECONDS``."""
+    """#2334: the connections the runs of ``row``, or of its line's rows, used in the last ``ROW_CONNECTION_SECONDS``.
+
+    None when they cannot all be told: a run read a service with a tool that names no connection (#2336).
+    """
     rows = [row['id']]
     if row.get('line_id'):
         rows += [found['id'] for found in db.execute('SELECT id FROM preparations WHERE line_id=? AND id!=?', (row['line_id'], row['id']))]
     names = set()
     for row_id in rows:
+        unnamed = _unnamed_connection_tools(row_id == row['id'])
+        if db.execute("SELECT 1 FROM jobs j JOIN tool_events e ON e.job_id=j.id WHERE j.request_key GLOB ? AND j.created>=? "
+                      f"AND e.tool IN ({','.join('?' * len(unnamed))}) LIMIT 1",
+                      (f'{REQUEST_KEY_PREFIX}{row_id}:*', now - ROW_CONNECTION_SECONDS, *unnamed)).fetchone():
+            return None
         for found in db.execute(
                 "SELECT DISTINCT COALESCE(json_extract(e.detail,'$.evidence.identity'),json_extract(e.detail,'$.target.slot'),"
                 "json_extract(e.detail,'$.evidence.source.slot')) AS name, json_extract(e.detail,'$.evidence.secrets') AS secrets "
