@@ -214,3 +214,16 @@ def test_a_failing_check_of_a_watch_still_wakes_and_pauses(case):
         tick(c, {'exit': 1, 'stderr': 'boom'})
     assert status(c, row)['wakes'] == 1 and status(c, row)['paused'] == 'failures'
     assert status(c, row)['resume_at'] - c.clock[0] >= checks.FAILURE_COOLDOWN
+
+
+def test_a_reply_that_waits_only_for_the_owners_press_is_not_called_unfinished_2332(case, monkeypatch):
+    c = case
+    asked = c.store.job(c.store.enqueue('change it', 'owner-asked', owner_typed=True))
+    line = msg('effects.pending_retained')
+    assert c.service.effect_pending_notice(asked, reported=True) == line, 'nothing waits for the owner'
+    row = c.service.preparations.create(kind='prepare', goal='fixture', due_at=c.clock[0] + 3600, timezone='UTC', channel='web',
+                                        state=prep.STATE_PROPOSED, created_from=asked['id'], recurrence=None)
+    assert c.service.work_waits_for_owner(asked), row
+    assert c.service.effect_pending_notice(asked, reported=True) == ''
+    # Without a reply nobody has said it yet.
+    assert c.service.effect_pending_notice(asked) == line

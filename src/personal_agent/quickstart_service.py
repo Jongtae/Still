@@ -7127,6 +7127,9 @@ class AgentService:
         if row and row['recurrence'] == prep.RECURRENCE_WINDOW and not row['run_return_state'] \
                 and prep.next_window_slot(dict(row), self.preparations.clock()) is not None:
             return ''
+        # #2332: what is left is the owner's own press, which the reply and its prompt already say.
+        if reported and self.work_waits_for_owner(job):
+            return ''
         # #1492: the owner reads this line in their own language, not Still's internal wording.
         return '' if piece else msg('effects.pending_retained')
 
