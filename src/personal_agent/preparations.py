@@ -1221,6 +1221,26 @@ def window_report_reason(row, now):
     return None
 
 
+#: #2344: how soon the line's own report must follow for a day's last quiet check not to be sent as well.
+CLOSE_COVERED_SECONDS = 30 * 60
+
+
+def close_covered(db, row, now):
+    """#2344: whether the close of this repeating window's day is told by a report of the same line due right after.
+
+    Only a row that sends every result to the owner counts, and only for a window that repeats by day and states no
+    report of its own: another window's close is its end, and a stated report is the row's promise (#797).
+    """
+    terms = stored_window_terms(row)
+    if not row.get('line_id') or not terms.get('recurrence') or terms.get('report_times') or terms.get('report_seconds'):
+        return False
+    return db.execute(
+        'SELECT 1 FROM preparations WHERE line_id=? AND id!=? AND kind=? AND state=? AND due_at>? AND due_at<=? '
+        'AND delivery_mode IS NOT ? AND channel!=? AND check_spec IS NULL LIMIT 1',
+        (row['line_id'], row['id'], KIND_PREPARE, STATE_SCHEDULED, now, now + CLOSE_COVERED_SECONDS,
+         DELIVERY_WHEN_NEEDED, CHANNEL_WEB)).fetchone() is not None
+
+
 def carried_promises(previous, following):
     """#1616: the report promises of ``previous`` that its revision ``following`` keeps, as row updates.
 
@@ -4584,7 +4604,7 @@ class Preparations:
             if finished and ws.has_delivered_result(finished['status']):
                 answer = scrub(finished) if scrub is not None else str(finished.get('response') or '')
         decision = None
-        closed_early = False
+        closed_early = covered = False
         if ((row.get('delivery_mode') == DELIVERY_WHEN_NEEDED or judged) and finished
                 and not ws.is_active_preparation(finished['status'])
                 and finished['delivery'] not in ('pending', 'sending')):
@@ -4593,12 +4613,18 @@ class Preparations:
                     promised = judged_send_forced(db, row, finished, now)
             else:
                 promised = window_report_reason(row, now)
+                if promised == REASON_WINDOW_CLOSED:
+                    with self.store.db() as db:
+                        covered = close_covered(db, row, now)
+                    if covered:
+                        # #2344: the line's own report follows at once; this run is told only for news.
+                        promised = None
                 if promised is None and str(answer or '').strip():
                     # #2318: money moved, so the owner is told; the notify judgment held some of these runs back.
                     with self.store.db() as db:
                         if run_sent_payment(db, finished['request_key']):
                             promised = REASON_EFFECT_PLACED
-            if (close is not None and not judged and row.get('recurrence') == RECURRENCE_WINDOW
+            if (close is not None and not judged and not covered and row.get('recurrence') == RECURRENCE_WINDOW
                     and not row.get('run_return_state') and promised != REASON_WINDOW_CLOSED
                     and finished['status'] == 'succeeded' and str(answer or '').strip()):
                 closed_early = close(row, answer) is True
