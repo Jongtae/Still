@@ -990,7 +990,10 @@ class PreparationsService:
         if not self.look_back_on():
             if active:service.preparations.defer(row['id'],now)
             return None
-        if active:return None
+        if active:
+            # #2356: the brief is Still's own text, so a row set up by an earlier version runs the current one.
+            if row['goal_text']!=DAY_PLAN_GOAL:service.preparations.refresh_day_plan(row['id'],DAY_PLAN_GOAL)
+            return None
         if row and row['state']==prep.STATE_PAUSED:service.preparations.retire_day_plan(row['id'],now)
         from .current_context import resolve_local_timezone
         timezone=self.home_zone() or resolve_local_timezone(service.store)

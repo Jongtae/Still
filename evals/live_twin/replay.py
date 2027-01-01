@@ -29,6 +29,8 @@ from .seed import payment_autonomy_at
 JUDGMENT_TIMEOUT = 900
 #: How long an already due row or an unsent reply may hold the clock.
 SETTLE_SECONDS = 120
+#: How long after the start the clock runs in real time.
+SETUP_SECONDS = 30
 
 
 def owner_inputs(live, day, start, end, operations):
@@ -241,7 +243,8 @@ def run_events(box, telegram, events, begin, until, sample, note, deadline, rt, 
             # Land before the next tick. Give retries and Telegram polling a
             # short real-time idle period before moving the clock.
             target = min(next_input, due if due is not None else until, until) - 2
-            if target > now + 20:
+            # Still sets up its own rows on its first ticks; a jump before that would pass their first run.
+            if target > now + 20 and now >= begin + SETUP_SECONDS:
                 time.sleep(3)
                 if not twin.busy(begin):
                     jump(control, target)
@@ -321,7 +324,7 @@ def snapshot(work, output):
 
 def recorded_inputs(args, sample, manifest, data):
     """One digest of everything the window starts from: capture, seed, day manifest, bars and a carried account."""
-    files = [bar['file'] for bar in manifest.get('bars', [])] + [sample[key] for key in ('broker_state',) if sample.get(key)]
+    files = [bar['file'] for bar in manifest.get('bars', [])] + [manifest[key] for key in ('calendar',) if manifest.get(key)] + [sample[key] for key in ('broker_state',) if sample.get(key)]
     return content_digest({'capture': file_digest(args.live), 'seed': folder_digest(args.seed), 'day': args.day,
                            'manifest': manifest, 'window': sample,
                            'files': {name: file_digest(inside(data, name)) for name in files}})
@@ -352,6 +355,8 @@ def replay(args, begin, until, sample, manifest, data, rt, root):
     control = out / 'control'
     control.mkdir(mode=0o700)
     (control / 'clock.json').write_text(json.dumps({'start': begin}))
+    if calendar := manifest.get('calendar'):
+        shutil.copy2(inside(data, calendar), control / 'calendar.json')
     if account := sample.get('broker_state'):
         # The account an earlier replay of the same day ended with, so a window can start from a holding.
         shutil.copy2(inside(data, account), out / 'broker-state.json')

@@ -6,4 +6,4 @@ Use schedule_preparation to set up work that would help the assistant answer bet
 
 Work you schedule on your own reads, researches and reports. It never orders, pays, sends or changes anything. Use delivery keep unless the owner needs to hear in time. Use when_needed when the result determines whether to tell them, or send when they must always be told. Use no recurrence. Decide again on the next daily run.
 
-Your reply is this run's record. List what you scheduled or offered, its timing, and briefly what you left out and why.
+Your reply is this run's record. Write it in the language the owner writes to you in, as the recent conversation shows, whatever language this brief is in. List what you scheduled or offered, its timing, and briefly what you left out and why.
