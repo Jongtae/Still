@@ -1234,11 +1234,13 @@ def close_covered(db, row, now):
     terms = stored_window_terms(row)
     if not row.get('line_id') or not terms.get('recurrence') or terms.get('report_times') or terms.get('report_seconds'):
         return False
-    return db.execute(
-        'SELECT 1 FROM preparations WHERE line_id=? AND id!=? AND kind=? AND state=? AND due_at>? AND due_at<=? '
-        'AND delivery_mode IS NOT ? AND channel!=? AND check_spec IS NULL LIMIT 1',
+    following = db.execute(
+        'SELECT * FROM preparations WHERE line_id=? AND id!=? AND kind=? AND state=? AND due_at>? AND due_at<=? '
+        'AND delivery_mode IS NOT ? AND channel!=? AND check_spec IS NULL',
         (row['line_id'], row['id'], KIND_PREPARE, STATE_SCHEDULED, now, now + CLOSE_COVERED_SECONDS,
-         DELIVERY_WHEN_NEEDED, CHANNEL_WEB)).fetchone() is not None
+         DELIVERY_WHEN_NEEDED, CHANNEL_WEB)).fetchall()
+    # #2346: a frequent send row may be put before the notify judgment (#1688), so it can stay quiet too.
+    return any(not frequent_send_row(dict(found)) for found in following)
 
 
 def carried_promises(previous, following):
