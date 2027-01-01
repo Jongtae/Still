@@ -74,6 +74,11 @@ FALLBACK_TOLD_KEY='decision_fallback_told'
 DISPATCH_CLAIMS=8
 
 
+def previous_report_row(rows):
+    """#2339: whether the turn before the request is the report this scheduled run continues from."""
+    return bool(len(rows or ())>1 and rows[-2].get('previous_report'))
+
+
 def related_work_note(work_id, relation=None):
     """The worker's host note naming the Work this message follows up; #1170: with what the link means."""
     if not work_id:
@@ -1569,6 +1574,7 @@ class WorkExecutor:
                                      native_search=native,work_budget=run.work_budget,**sections,
                                      # #997: what this request carries besides its words, as a fact.
                                      attachments=attachment_facts(images=len(run.image_inputs)),
+                                     previous_report=previous_report_row(run.history_rows),
                                      # #1380, #375: where the owner is writing from, as a fact of the Work's channel.
                                      surface=getattr(service.surface_claiming(job),'name',None))
                 # Host CLIs get standing instructions separately; owner data
@@ -1595,6 +1601,8 @@ class WorkExecutor:
             conversation=context['conversation']
             shown_rows=run.history_rows[:-1][-len(conversation):] if conversation else []
             labels=service.shown_history_provenance(shown_rows,run.document_jobs)
+            # C17 case 3: a shown report brings its Work's outside-content marks, as a recalled exchange does.
+            service.store.inherit_outside_content(job['id'],(row.get('job_id') for row in shown_rows),'conversation')
             return context,prompt_text,adapter,sent_text,labels
         # #678/#705/#826: the CLI's own web search is decided before the
         # prompt is built, from the profile and a remembered refusal only;
@@ -1696,6 +1704,8 @@ class WorkExecutor:
             'model':work_model or None,
             'effort':work_effort,
             'context_messages':len(engine_context['conversation']),'context_bytes':len(engine_prompt.encode()),
+            # #2339: how many earlier turns there were to send, so a conversation that no longer fits shows.
+            'context_messages_available':len(run.history_rows[:-1]),
             'context_mode':engine_context.get('mode','shared-context')}))
         # #825: set just before the worker is handed its input; a failure before it is a failed preflight.
         dispatched=False
@@ -2001,6 +2011,7 @@ class WorkExecutor:
                                          if run.skill_binding is not None else None),
                                  # #997: what this request carries besides its words, as a fact.
                                  attachments=attachment_facts(images=len(run.image_inputs)),
+                                 previous_report=previous_report_row(run.history_rows),
                                  # #1380, #375: where the owner is writing from, as a fact of the Work's channel.
                                  surface=getattr(service.surface_claiming(job),'name',None))
         # #605: the sources of exactly the earlier messages this
@@ -2011,7 +2022,9 @@ class WorkExecutor:
         if run.orchestration is not None:
             run.orchestration.worker_context({**api_context,'conversation':judgment_history})
         shown=api_context['conversation']
-        shown_sources=service.shown_history_provenance(run.history_rows[:-1][-len(shown):] if shown else [],run.document_jobs)
+        shown_rows=run.history_rows[:-1][-len(shown):] if shown else []
+        shown_sources=service.shown_history_provenance(shown_rows,run.document_jobs)
+        service.store.inherit_outside_content(job['id'],(row.get('job_id') for row in shown_rows),'conversation')
         run.capabilities=Capabilities(service.store,service.adapter,runtime_config,run.key,job['id'],run.record,network=service.local_tools,packages=service.runtime_packages(),skills=run.skill_binding,
                                   earlier_read_rows=getattr(run,'earlier_read_rows',()),
                                   inherited_provenance=set(run.turn_provenance)|shown_sources|run.work_private,calendar=service.calendar_for(job),calendar_owner=service.issuer_owner_id(job),drive=service.drive_for(job),mail=service.mail_for(job),history_reader=service.chrome_history.search,connections=lambda job=job:service.connection_slots(job),current_packages=service.runtime_packages,

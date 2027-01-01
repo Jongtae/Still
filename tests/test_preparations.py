@@ -348,7 +348,7 @@ class PreparationEarlierReportTests(_Case):
         self.assertIn(msg('preparations.previous_report', at=prep.local_text(self.now + 3, 'Asia/Seoul')) + '\n'
                       + msg('preparations.series_update'), history[-1]['content'])
         self.assertEqual(history[0], {'role': 'assistant', 'content': 'Latest report', 'job_id': latest['id'],
-                                     'channel': 'telegram', 'qualifier': None,
+                                     'channel': 'telegram', 'qualifier': None, 'previous_report': True,
                                      'request_key': self.store.job(latest['id'])['request_key'], 'created': self.now + 3})
 
     def test_forgotten_report_is_skipped_for_an_earlier_delivered_report(self):

@@ -1856,6 +1856,7 @@ class PreparationsService:
         if previous:
             rows.append({'role':'assistant','content':service.scrub_work_text(previous['id'],previous['response']),
                          'job_id':previous['id'],'channel':previous.get('channel'),'qualifier':None,
+                         'previous_report':True,   # #2339: kept in the run's turn whatever else is sent
                          'request_key':previous['request_key'],'created':previous['created']})
         # Both worker routes and the planner apply turn_context's existing earlier-turn bounds.
         # #671: the run is told it is one run of a schedule Still keeps and delivers.
