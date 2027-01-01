@@ -129,6 +129,15 @@ class SetUpTests(_Plan):
                 self.assertEqual((active['state'], active['recurrence']), ('scheduled', 'daily'))
                 self.assertGreater(active['due_at'], self.now)
 
+    def test_a_plan_row_runs_the_current_brief(self):
+        """#2356: the brief is Still's text; a row an earlier version set up does not keep the old one."""
+        row = self.plan()
+        with self.store.db() as db:
+            db.execute('UPDATE preparations SET goal_text=? WHERE id=?', ('an earlier brief', row['id']))
+        self.start_plan_run()
+        [run] = self.runs(row['id'])
+        self.assertEqual(run['message'], DAY_PLAN_GOAL)
+
     def test_a_full_reservation_list_does_not_keep_the_plan_out(self):
         for index in range(prep.MAX_ACTIVE):
             self.scheduled(goal=f'준비 {index}', seconds=30 * 86400)
@@ -377,7 +386,7 @@ class LineInputTests(_Plan):
         with self.store.db() as db:db.execute('UPDATE preparations SET goal_text=? WHERE id=?',(old,row['id']))
         row=self.start_plan_run()
         work=self.store.job(self.service.preparations.get(row['id'])['last_run_job_id'])
-        self.assertEqual(work['message'],old)
+        self.assertEqual(work['message'],DAY_PLAN_GOAL,'#2356: the row takes the current brief before it runs')
         history=self.service.preparation_history(work)
         self.assertEqual(history[-1]['content'].count(DAY_PLAN_LINES),1)
         seen=[]
@@ -385,7 +394,7 @@ class LineInputTests(_Plan):
         self.assertTrue(self.service.run_one())
         self.assertTrue(any(DAY_PLAN_LINES in (message.get('content') or '')
                             for body in seen for message in body['messages']))
-        self.assertEqual(self.service.preparations.get(row['id'])['goal_text'],old)
+        self.assertEqual(self.service.preparations.get(row['id'])['goal_text'],DAY_PLAN_GOAL)
 
     def test_plan_input_failure_logs_and_the_plan_still_runs_without_the_block(self):
         from unittest.mock import patch

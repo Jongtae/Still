@@ -241,6 +241,36 @@ def _preparation_audit(module):
     module.PreparationsService.preparation_run_fact = fact
 
 
+class RecordedCalendar:
+    """The owner's calendar as it stood at the twin's clock: an event shows once it was created, until it was removed."""
+
+    def __init__(self, path):
+        self.path = Path(path)
+
+    def query(self, owner, start, end, timezone):
+        from personal_agent.google_calendar import _instant
+        now, first, last = time.time(), _instant(start, timezone), _instant(end, timezone)
+        rows = []
+        for event in json.loads(self.path.read_text()):
+            if event.get('created', 0) > now or event.get('removed', float('inf')) <= now:
+                continue
+            if _instant(event['start'], timezone) < last and _instant(event['end'], timezone) > first:
+                rows.append({'id': event['id'], 'etag': '', 'summary': event['summary'], 'start': event['start'],
+                             'end': event['end'], 'location': event.get('location', ''), 'status': 'confirmed',
+                             'calendar': event.get('calendar', ''), 'calendar_primary': bool(event.get('primary'))})
+        rows.sort(key=lambda row: _instant(row['start'], timezone))
+        return {'events': rows, 'window': {'start': start, 'end': end, 'timezone': timezone},
+                'evidence': {'operation': 'calendar-query', 'calendar': 'shown', 'skipped_calendars': [],
+                             'calendars': sorted({row['calendar'] for row in rows}), 'complete': True,
+                             'truncated': False, 'result_count': len(rows), 'effect': 'none'}}
+
+
+def _calendar(module):
+    path = TWIN_DIR / 'calendar.json'
+    if path.is_file():
+        module.GoogleConnections.calendar_for_owner = lambda self, owner_id: RecordedCalendar(path)
+
+
 def _gate_audit(module):
     original = module.PaymentAuthority.effect_root
     audit = Path(os.environ['TWIN_AUDIT']).with_name('gate.jsonl')
@@ -346,6 +376,7 @@ def install():
             'personal_agent.api_requests': _api_transport,
             'personal_agent.preparations_service': _preparation_audit,
             'personal_agent.payment_authority': _gate_audit,
+            'personal_agent.google_connections': _calendar,
         })
         # quickstart is executed as __main__ by runpy, which only fetches code from
         # its loader. The launcher imports it normally so this hook runs first.

@@ -4004,6 +4004,14 @@ class Preparations:
                              (ORIGIN_DAY_PLAN, STATE_SCHEDULED, STATE_RUNNING)).fetchone()
         return dict(row) if row else None
 
+    def refresh_day_plan(self, preparation_id, goal):
+        """#2356: give the waiting plan row the current brief; a running one keeps what it was started with."""
+        with self.store.db() as db:
+            db.execute('BEGIN IMMEDIATE')
+            self.store.require_read_checkpoint_writer(db)
+            db.execute('UPDATE preparations SET goal_text=? WHERE id=? AND origin=? AND state=?',
+                       (goal, preparation_id, ORIGIN_DAY_PLAN, STATE_SCHEDULED))
+
     def retire_day_plan(self, preparation_id, now):
         """#2352: end a plan row paused while it was still a reservation, so a working one takes its place."""
         with self.store.db() as db:
