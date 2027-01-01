@@ -50,6 +50,18 @@ class AcpClientTurn(unittest.TestCase):
         self.assertEqual(session['servers'], [['bridge', '/runtime/python', ['-m', 'bridge'], [['TOKEN_FILE', '/runtime/token']]]])
         self.assertEqual(Path(session['cwd']).resolve(), self.cwd.resolve())
 
+    def test_the_answer_is_the_last_message_and_an_agent_without_ids_is_read_as_before(self):
+        # #2349: a correction reached the running turn, so the agent wrote two messages with no tool call between them.
+        for chunks, answer in (('a=I will check |a=the link.|b=Yes, |b=cancelled.', 'Yes, cancelled.'),
+                               ('a=One |a=answer.', 'One answer.'),
+                               ('a=The answer.|b= ', 'The answer. '),
+                               ('=I will check.|=Done.', 'working. I will check.Done.')):
+            with self.subTest(chunks=chunks):
+                turn = self.turn('messages:' + chunks)
+                self.assertTrue(turn.answer.endswith(answer), turn.answer)
+                self.assertNotIn('the link', turn.answer)
+                self.assertIn(chunks.split('|')[0].partition('=')[2], turn.text, 'the whole text is still kept')
+
     def test_an_allowed_call_selects_allow_once_and_the_decision_sees_the_call(self):
         seen = []
         turn = self.turn('use the tool', decide=lambda call: seen.append(call) or True)

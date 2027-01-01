@@ -103,6 +103,14 @@ class Agent:
             return schema.PromptResponse(stop_reason='end_turn', field_meta={'modelId': 'fake-model'})
         await self.connection.session_update(session_id, schema.AgentMessageChunk(
             session_update='agent_message_chunk', content=schema.TextContentBlock(type='text', text='working. ')))
+        if text.startswith('messages:'):
+            # Each ``id=text`` is one chunk; an empty id names no message.
+            for part in text[len('messages:'):].split('|'):
+                message, _, said = part.partition('=')
+                await self.connection.session_update(session_id, schema.AgentMessageChunk(
+                    session_update='agent_message_chunk', content=schema.TextContentBlock(type='text', text=said),
+                    **({'message_id': message} if message else {})))
+            return schema.PromptResponse(stop_reason='end_turn')
         kind = next((name for name in OPTIONS if name in text), None)
         if kind:
             call = schema.ToolCallUpdate(tool_call_id='call-1', title='probe__write', kind='other',
