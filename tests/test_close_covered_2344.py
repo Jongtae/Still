@@ -16,7 +16,7 @@ CLOSED = (prep.DECISION_NOTIFY, prep.REASON_WINDOW_CLOSED)
 HELD = (prep.DECISION_QUIET, prep.REASON_JUDGED_NOT_NEEDED)
 
 
-def last_check(case, *, answer='no', recurrence='weekdays', after=5, same_line=True, terms=None, **report):
+def last_check(case, *, answer='no', recurrence='weekdays', after=5, same_line=True, terms=None, recurrence_of_report=False, **report):
     """The day's last check, with another row due ``after`` minutes after it; how it was decided."""
     day = Day(case)
     last = day.start + 12 * 3600
@@ -27,7 +27,14 @@ def last_check(case, *, answer='no', recurrence='weekdays', after=5, same_line=T
         case.preps.create(**{**dict(
             kind='prepare', goal='The closing report', due_at=last + after * 60, timezone='Asia/Seoul', recurrence='daily', channel='telegram',
             created_from=None, state=prep.STATE_SCHEDULED, accepted_by=prep.ACCEPTED_OWNER_WORK,
-            line_id=day.line if same_line else open_line(case, 'Other')), **report})
+            line_id=day.line if same_line else open_line(case, 'Other')),
+            **(dict(recurrence=None, window=(600, last + 7200, 12)) if recurrence_of_report else {}), **report})
+        if recurrence_of_report:
+            # The row of an owner's own request: ``frequent_send_row`` asks for its root.
+            with case.store.db() as db:
+                db.execute("UPDATE preparations SET root_id='owner-root' WHERE goal_text='The closing report'")
+                found = dict(db.execute("SELECT * FROM preparations WHERE goal_text='The closing report'").fetchone())
+            assert prep.frequent_send_row(found)
     case.clock[0] = last
     work = day.preps.start(day.get(), channel='web', chat_id=None, now=last)
     with case.store.db() as db:
@@ -54,6 +61,7 @@ def test_news_in_the_last_check_is_still_told_at_once(case):
     dict(after=90),                                          # it follows too late
     dict(same_line=False),                                   # it is about other work
     dict(delivery_mode=prep.DELIVERY_WHEN_NEEDED),           # it may itself stay quiet
+    dict(recurrence_of_report=True),                         # #2346: a frequent one may be judged, and held
     dict(channel='web'),                                     # it is kept, not sent
     dict(state=prep.STATE_PROPOSED, accepted_by=None),       # it is only proposed
     dict(terms={'report_times': ['20:00']})])                # the row's own stated report
