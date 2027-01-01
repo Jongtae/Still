@@ -92,7 +92,7 @@ def test_an_unbounded_rule_has_no_end_to_outlive(case):
 
 @pytest.mark.parametrize(('accepted_by', 'origin'), [
     (prep.ACCEPTED_OWNER_WORK, None),                         # no standing to keep
-    (prep.ACCEPTED_DAY_PLAN, prep.ORIGIN_DAY_PLAN),           # Still set it up
+    (prep.ACCEPTED_DAY_PLAN, None),                           # the daily plan set it up
     (prep.ACCEPTED_OWNER_REQUEST, prep.ORIGIN_LINE_ACCOUNT),  # Still-set origin: the #1262 rule says none
 ])
 def test_no_standing_is_created_where_the_replaced_row_had_none(case, accepted_by, origin):

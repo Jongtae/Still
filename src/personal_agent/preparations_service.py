@@ -112,9 +112,6 @@ class SchedulingAuthority:
 #: #780: the daily plan's brief: a method for reading the day, never a topic.
 DAY_PLAN_LINES = prompt('day_plan_lines')
 DAY_PLAN_GOAL = prompt('day_plan') + '\n\n' + DAY_PLAN_LINES
-#: #780: the store config row for the daily plan: ``{'row': id}`` once set up, ``{'opted_out': True}``
-#: after the owner cancelled or deleted it.
-DAY_PLAN_KEY = 'day_plan'
 #: #780: the recent conversation a plan run is shown, as an owner-present Work is.
 PLAN_HISTORY_MESSAGES = 16
 BUNDLE_SETTLE_SECONDS = 1800
@@ -975,41 +972,26 @@ class PreparationsService:
         return bool(settings.get('enabled') and settings.get('dream'))
 
     def day_plan_on(self):
-        """Whether the daily plan may run and schedule now (#780): the switch is on and the owner has not opted out."""
-        return self.look_back_on() and not (self.service.store.config(DAY_PLAN_KEY,{}) or {}).get('opted_out')
+        """Whether the daily plan may run and schedule now (#780): the owner's switch is on."""
+        return self.look_back_on()
 
     def ensure_day_plan(self, now):
-        """Keep the daily plan as the owner left it (#780); the row it created, or None.
+        """Keep the daily plan in place (#780); the row it created, or None.
 
-        ``DAY_PLAN_KEY`` remembers the row Still set up.  When that row is cancelled or no longer
-        exists (the owner deleted it from the list), that is the owner's no: it is recorded as an
-        opt-out and nothing is set up again until the owner turns the look back on again
-        (``day_plan_opt_in``).  While the look-back switch is off, the plan's due slots pass unrun
-        and no plan is created.  The plan is one ordinary daily ``prepare`` whose result is kept;
-        the owner changes its time or pauses it like any other.  Its brief is a method
-        (``prompts/day_plan``), never a topic.
+        #2352: preparing ahead is Still's own function, not one of the owner's reservations.  Its row only
+        drives the scheduler: no reservation list shows it and no reservation operation reaches it.  A row
+        that is gone, or that an earlier version let the owner cancel, pause or finish, is replaced.  The
+        look-back switch is the one way to turn it off: then its due slots pass unrun and none is created.
+        Its brief is a method (``prompts/day_plan``), never a topic.
         """
         service=self.service
-        state=dict(service.store.config(DAY_PLAN_KEY,{}) or {})
-        if state.get('opted_out'):return None
-        row=service.preparations.get(state['row']) if state.get('row') else None
-        if state.get('row') and (row is None or row['state']==prep.STATE_CANCELLED):
-            service.store.put(DAY_PLAN_KEY,{'opted_out':True})
-            LOG.info('daily plan opted out id=%s',state['row'])
+        row=service.preparations.day_plan()
+        active=bool(row and row['state'] in (prep.STATE_SCHEDULED,prep.STATE_RUNNING))
+        if not self.look_back_on():
+            if active:service.preparations.defer(row['id'],now)
             return None
-        if not state.get('row'):
-            # The row and its marker are two writes: a stop between them leaves an active plan with
-            # no marker.  That plan is the one Still set up; it is tracked again, never doubled.
-            row=service.preparations.day_plan()
-            if row and row['state'] in prep.ACTIVE_STATES:service.store.put(DAY_PLAN_KEY,{'row':row['id']})
-            else:row=None
-        on=self.look_back_on()
-        if row:
-            # The tracked plan is the owner's to shape: one they gave an end (no repeat, an end
-            # date) stays finished and is not replaced by a new indefinite one.
-            if not on and row['state'] in prep.ACTIVE_STATES:service.preparations.defer(row['id'],now)
-            return None
-        if not on:return None
+        if active:return None
+        if row and row['state']==prep.STATE_PAUSED:service.preparations.retire_day_plan(row['id'],now)
         from .current_context import resolve_local_timezone
         timezone=self.home_zone() or resolve_local_timezone(service.store)
         today=datetime.fromtimestamp(now,prep.zone(timezone)).replace(hour=prep.DAY_PLAN_HOUR,minute=prep.DAY_PLAN_MINUTE,
@@ -1020,20 +1002,8 @@ class PreparationsService:
                                         state=prep.STATE_SCHEDULED,accepted_by=prep.ACCEPTED_DAY_PLAN,
                                         title=msg('preparations.day_plan_title'),offer=msg('preparations.day_plan_offer'),
                                         origin=prep.ORIGIN_DAY_PLAN)
-        service.store.put(DAY_PLAN_KEY,{'row':row['id']})
         LOG.info('daily plan set up id=%s due=%s',row['id'],prep.iso(row['due_at'],timezone))
         return row
-
-    def day_plan_opt_in(self):
-        """The owner turned the look back on (#780): an earlier opt-out of the daily plan ends."""
-        service=self.service
-        state=dict(service.store.config(DAY_PLAN_KEY,{}) or {})
-        # A plan cancelled or deleted since the last tick is an opt-out the tick has not recorded
-        # yet; the owner's later yes ends it all the same, whichever came first.  So it does for a
-        # plan the owner let finish.
-        row=service.preparations.get(state['row']) if state.get('row') else None
-        if state.get('opted_out') or (state.get('row') and (row is None or row['state'] not in prep.ACTIVE_STATES)):
-            service.store.put(DAY_PLAN_KEY,{})
 
     def day_plan_record(self, job):
         """What earlier plan runs set up and how it went, as one block for a plan run (#780); '' when none.

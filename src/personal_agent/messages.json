@@ -4338,10 +4338,10 @@
   "zh": "每日判断次数"
  },
  "settings_orchestrator.dream_label": {
-  "ko": "밤사이 기억 정리",
-  "en": "Overnight memory review",
-  "ja": "夜間の記憶整理",
-  "zh": "夜间记忆整理"
+  "ko": "밤사이 기억 정리와 미리 준비",
+  "en": "Overnight memory review and preparing ahead",
+  "ja": "夜間の記憶整理と先回りの準備",
+  "zh": "夜间记忆整理与提前准备"
  },
  "settings_orchestrator.add_label": {
   "ko": "새로 만들기",
@@ -5466,10 +5466,10 @@
   "zh": "需要记住的事 · 每日判断次数"
  },
  "settings_orchestrator.label_owner_model_dream": {
-  "ko": "알아 두기 밤사이 기억 정리",
-  "en": "Things to remember · Overnight memory review",
-  "ja": "覚えておくこと · 夜間の記憶整理",
-  "zh": "需要记住的事 · 夜间记忆整理"
+  "ko": "알아 두기 밤사이 기억 정리와 미리 준비",
+  "en": "Things to remember · Overnight memory review and preparing ahead",
+  "ja": "覚えておくこと · 夜間の記憶整理と先回りの準備",
+  "zh": "需要记住的事 · 夜间记忆整理与提前准备"
  },
  "settings_orchestrator.label_skills_enabled": {
   "ko": "스킬 사용",
@@ -5622,10 +5622,10 @@
   "zh": "每日判断次数：{value}"
  },
  "settings_orchestrator.setting_value_dream": {
-  "ko": "밤사이 기억 정리: {value}",
-  "en": "Overnight memory review: {value}",
-  "ja": "夜間の記憶整理: {value}",
-  "zh": "夜间记忆整理：{value}"
+  "ko": "밤사이 기억 정리와 미리 준비: {value}",
+  "en": "Overnight memory review and preparing ahead: {value}",
+  "ja": "夜間の記憶整理と先回りの準備: {value}",
+  "zh": "夜间记忆整理与提前准备：{value}"
  },
  "settings_orchestrator.setting_value_add": {
   "ko": "새로 만들기: {value}",
@@ -5832,10 +5832,10 @@
   "zh": "每日判断次数：{value} · {remaining}"
  },
  "settings_orchestrator.setting_value_dream_remaining": {
-  "ko": "밤사이 기억 정리: {value} · {remaining}",
-  "en": "Overnight memory review: {value} · {remaining}",
-  "ja": "夜間の記憶整理: {value} · {remaining}",
-  "zh": "夜间记忆整理：{value} · {remaining}"
+  "ko": "밤사이 기억 정리와 미리 준비: {value} · {remaining}",
+  "en": "Overnight memory review and preparing ahead: {value} · {remaining}",
+  "ja": "夜間の記憶整理と先回りの準備: {value} · {remaining}",
+  "zh": "夜间记忆整理与提前准备：{value} · {remaining}"
  },
  "settings_orchestrator.setting_value_add_remaining": {
   "ko": "새로 만들기: {value} · {remaining}",
