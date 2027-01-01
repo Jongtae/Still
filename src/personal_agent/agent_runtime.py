@@ -4672,6 +4672,10 @@ CORE_INSTRUCTIONS+='\n\n'+GOAL_FIRST_GUIDANCE+'\n\n'+CONNECTION_PREFERENCE_GUIDA
 POLICY=CORE_INSTRUCTIONS+'\n\n'+API_TOOL_GUIDANCE
 #: #941: 43 KB keeps the 4 KB conversation floor after the voice's reader-and-form rule (#738 raised 40 -> 42); #348/#1037 voice adjusting and progress-update form raise it to 44; #1036 the shared progress-update form (BLUF order) raises it to 45. #1450 the watch-without-a-found-source line (+482 B) raises it to 46.
 CONTEXT_BUDGET_BYTES=46_000
+#: #2339: what a scheduled run's previous report keeps whatever the other sections take.  The run is told to continue
+#: from that report and its outcome is judged against it, and for weeks neither was shown it: earlier turns are packed
+#: into what the other sections leave, and they left nothing.
+PREVIOUS_REPORT_BYTES=6_000
 MESSAGE_CAP_CHARS=4_000
 
 #: #658: the owner profile section every route carries when profile.* Memory
@@ -4786,13 +4790,15 @@ def context_sections(context):
                                      surface_section(context)) if part)
 
 def turn_context(history,route,current_context=None,profile=None,prepared=None,native_search=False,brief=None,skills=None,
-                 attachments=None,surface=None,work_budget=None):
+                 attachments=None,surface=None,work_budget=None,previous_report=False):
  """The one Work-scoped turn context every route receives (#569).
 
  ``history`` is the prepared transcript whose last item is the current
  request exactly as this Work will send it (document filtering, retry
  substitution and approved source text already applied by the caller).
  Older turns are dropped before the current request is ever shortened.
+ ``previous_report`` (#2339) says the newest one is the report this scheduled
+ run continues from: it keeps ``PREVIOUS_REPORT_BYTES``, cut to them if longer.
 
  ``current_context`` is the bounded current-context snapshot text
  (``CurrentContext.render``, #627).  Like the profile it is counted against
@@ -4864,6 +4870,10 @@ def turn_context(history,route,current_context=None,profile=None,prepared=None,n
   text=message['content']
   if len(text)>MESSAGE_CAP_CHARS:text=text[:MESSAGE_CAP_CHARS]+' [...]'
   size=len(text.encode())+16
+  if size>budget and previous_report and not prior:
+   room=max(budget,PREVIOUS_REPORT_BYTES)
+   if size>room:text=utf8_prefix(text,room-16-len(' [...]'))+' [...]';size=len(text.encode())+16
+   budget=size
   if size>budget:break
   budget-=size;prior.append({'role':message['role'],'content':text})
  prior.reverse()

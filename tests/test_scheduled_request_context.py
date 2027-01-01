@@ -5,9 +5,10 @@ related-exchange path. This verifies attribution, not a live model's judgment.
 """
 import json
 from datetime import datetime, timezone
+from unittest import mock
 
 from personal_agent import preparations as prep
-from personal_agent.agent_runtime import render_turn_prompt, turn_context
+from personal_agent.agent_runtime import PREVIOUS_REPORT_BYTES, render_turn_prompt, turn_context
 from personal_agent.conversation_projection import context_message, earlier_turn_line
 from test_preparations import _Case
 
@@ -45,6 +46,43 @@ class ScheduledRequestContext(_Case):
                 self.assertIn(job['id'], render_turn_prompt(context))
                 judgment_line = earlier_turn_line(stored, context['conversation'][0])
                 self.assertTrue(judgment_line.startswith('[assistant,'))
+
+    def test_a_run_is_shown_the_report_it_continues_from_whatever_else_is_sent(self):
+        """#2339: the run is told to continue from its previous report and is judged against it, so both read it."""
+        report = {'role': 'assistant', 'content': '지난 보고: 총평가액 217,040원'}
+        older = {'role': 'user', 'content': '처음 부탁한 말'}
+        request = {'role': 'user', 'content': '라' * 12_000}
+        full = {'profile': '가' * 7_000, 'current_context': '나' * 5_000, 'skills': 's' * 8_000}
+        for route in ('cli', 'api'):
+            with self.subTest(route=route):
+                self.assertEqual(turn_context([older, report, request], route, previous_report=True, **full)['conversation'], [report])
+                self.assertEqual(turn_context([older, report, request], route, **full)['conversation'], [],
+                                 'a turn that is no previous report still gives way')
+        long = {'role': 'assistant', 'content': '보고의 첫 줄. ' + '바' * 3_900}
+        [shown] = turn_context([older, long, request], 'cli', previous_report=True, **full)['conversation']
+        self.assertTrue(shown['content'].startswith('보고의 첫 줄.') and shown['content'].endswith(' [...]'))
+        self.assertLessEqual(len(shown['content'].encode()) + 16, PREVIOUS_REPORT_BYTES)
+
+    def test_the_second_run_of_a_row_reads_the_first_report_on_its_route(self):
+        row = self.scheduled(goal=self.GOAL, recurrence='daily')
+        self.now += 120
+        self.assertTrue(self.tick())
+        self.assertTrue(self.service.run_one())
+        [first] = self.runs(row['id'])
+        with self.store.db() as db:
+            db.execute("UPDATE jobs SET delivery='sent',response='첫 회차 보고예요.' WHERE id=?", (first['id'],))
+        self.store.mark_outside_content(first['id'], {'category': 'outside-content', 'operation': 'public_page_read'})
+        self.tick()
+        self.now += 86400
+        self.assertTrue(self.tick())
+        second = next(job for job in self.runs(row['id']) if job['id'] != first['id'])
+        self.assertTrue(self.service.preparation_history(self.store.job(second['id']))[-2]['previous_report'])
+        self.model_calls.clear()
+        with mock.patch('personal_agent.agent_runtime.CONTEXT_BUDGET_BYTES', 1):
+            self.assertTrue(self.service.run_one())
+        sent = json.dumps(self.model_calls[0]['messages'], ensure_ascii=False)
+        self.assertIn('첫 회차 보고예요.', sent)
+        self.assertIn(first['id'], [source.get('source_work_id') for source in self.store.outside_content_sources(second['id'])])
 
     def test_later_api_worker_receives_the_parameter_only_as_attributed_context(self):
         row, job = self.saved_run()
