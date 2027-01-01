@@ -1330,6 +1330,8 @@ class Orchestration:
         #: already says it, None when the judgment did not give one), and the last attempt's.
         self.note = None
         self.terminal_note = None
+        #: #2353: the budget code for which this attempt's one judgment was not asked, until it is recorded.
+        self.judgment_refused = None
         #: #674: the last outcome judgment's record check (``Judgment.record_check``), or None.
         self.record_check = None
         #: #308 S1: the owner steers a continuation was given, read with the request by the outcome judgment.
@@ -2252,7 +2254,9 @@ class Orchestration:
 
         Unlike ``budget_allows`` it keeps no room for a further attempt (#740 review).
         """
-        return self.judge_code() is None
+        code = self.judge_code()
+        self.judgment_refused = code or self.judgment_refused
+        return code is None
 
     def judge_code(self):
         """Why ``may_judge`` says no, as a #617 budget code, or None (#627)."""
@@ -2352,11 +2356,13 @@ class Orchestration:
                                 **({'code': code} if code else {}),
                                 'invalid': (invalid or None) if not stop or stop == STOP_REPLAN else None,
                                 'gap': gap or None, **({'judged': judged} if judged else {}),
+                                **({'judgment_refused': self.judgment_refused} if self.judgment_refused else {}),
                                 # #674: the judgment denied a recorded-done call, and what the one re-judgment said.
                                 **({'record_check': record_check} if record_check else {}),
                                 **({'stall': self.stalls[attempt.number]} if evaluation == STALLED else {}),
                                 'text': ' '.join(part for part in (self._evaluated_text(evaluation, attempt.number), gap, after)
                                                  if part)})
+        self.judgment_refused = None
         if following is not None:
             self.attempts.append(following)
             self._planned(following)
