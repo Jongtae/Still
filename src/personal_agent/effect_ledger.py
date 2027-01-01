@@ -4,7 +4,9 @@ from contextlib import nullcontext
 from datetime import datetime, timezone
 from graphlib import CycleError, TopologicalSorter
 import json
+import logging
 import math
+import sqlite3
 import time
 
 from . import work_status as ws
@@ -22,6 +24,8 @@ from .runtime_shared import (
     ToolError,
     WORK_DEADLINE_SECONDS,
 )
+
+LOG = logging.getLogger('personal_agent.service')
 
 #: One durable budget row per original Work, shared by host and CLI processes.
 WORK_LEDGER_KEY='work_budget'
@@ -239,9 +243,26 @@ class WorkLedger:
    db.execute('INSERT INTO config VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value',(self.key,json.dumps(row)))
    return {**row,'result':result}
 
+ #: #2353: seconds before the one second look at a record the store could not read.
+ READ_AGAIN_SECONDS=0.05
+
+ def _read(self,db=None):
+  """This request's record as stored, or raise.
+
+  #2353: a store error is told in the log and the record is read once more, so one failed read does not end the
+  Work's run; inside the caller's transaction (``db``) it is only told.  An unreadable record is not read again.
+  """
+  for last in (db is not None,True):
+   try:return self._validate(self.store.config(self.key,db=db))
+   except sqlite3.Error as exc:
+    LOG.warning('work budget record not read work=%s error=%s%s',self.job_id,
+                getattr(exc,'sqlite_errorname',None) or type(exc).__name__,'' if last else '; reading it again')
+    if last:raise
+    time.sleep(self.READ_AGAIN_SECONDS)
+
  def remaining(self):
   try:
-   row=self._validate(self.store.config(self.key))
+   row=self._read()
    if row['epoch']!=self.epoch or row.get('active_work_id')!=self.job_id or not row['active']:return 0
    return min(self.deadline,row['deadline'])-self.wall()
   except Exception:return 0
@@ -260,7 +281,7 @@ class WorkLedger:
   """
   if self.opened:return self.opened
   try:
-   row=self._validate(self.store.config(self.key,db=db))
+   row=self._read(db)
    if row['epoch']!=self.epoch or row.get('active_work_id')!=self.job_id or not row['active']:return 'superseded'
    return 'deadline' if min(self.deadline,row['deadline'])-self.wall()<=0 else None
   except Exception:return 'unavailable'
