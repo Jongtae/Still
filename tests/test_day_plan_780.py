@@ -21,10 +21,24 @@ from test_preparations import _Case, call, finish
 class _Plan(_Case):
     DAY_PLAN = True
 
+    def rows(self):
+        """Every stored row: the plan itself is in no reservation list (#2352)."""
+        with self.store.db() as db:
+            return [dict(row) for row in db.execute('SELECT * FROM preparations ORDER BY created_at')]
+
     def plan(self):
         self.tick()
         [row] = [item for item in self.rows() if item.get('origin') == prep.ORIGIN_DAY_PLAN]
         return row
+
+    def set_state(self, row, state):
+        """What an earlier version let the owner do to the row when it was still a reservation."""
+        with self.store.db() as db:
+            db.execute('UPDATE preparations SET state=? WHERE id=?', (state, row['id']))
+
+    def active_plans(self):
+        return [item for item in self.rows() if item.get('origin') == prep.ORIGIN_DAY_PLAN
+                and item['state'] in prep.ACTIVE_STATES]
 
     def start_plan_run(self):
         """Advance to the plan's slot and claim its Work; the caller scripts the model, then ``run_one``."""
@@ -58,89 +72,67 @@ class SetUpTests(_Plan):
         self.assertEqual(len([item for item in self.rows() if item.get('origin') == prep.ORIGIN_DAY_PLAN]), 1)
         self.assertEqual(self.sends(), [], 'setting the plan up tells the owner nothing')
 
-    def test_a_cancelled_plan_is_not_set_up_again(self):
+    def test_the_plan_is_not_one_of_the_owners_reservations(self):
+        """#2352: clearing every listed reservation leaves the plan in place and running."""
         row = self.plan()
-        self.service.preparation_request({'operation': 'cancel', 'id': row['id']})
-        self.now += 3 * 86400
-        self.tick()
-        [kept] = [item for item in self.rows() if item.get('origin') == prep.ORIGIN_DAY_PLAN]
-        self.assertEqual((kept['id'], kept['state']), (row['id'], 'cancelled'))
-        self.assertEqual(self.store.jobs(), [], 'a cancelled plan never runs')
-
-    def test_a_deleted_plan_is_not_set_up_again(self):
-        """Removing the row from the list, cancelled first or not, is the owner's no and is kept."""
-        row = self.plan()
-        self.service.preparation_request({'operation': 'cancel', 'id': row['id']})
-        self.service.preparation_request({'operation': 'delete', 'id': row['id']})
-        self.now += 3 * 86400
-        self.tick()
-        self.tick(self.make_service())
-        self.assertEqual(self.rows(), [])
-        self.assertEqual(self.store.jobs(), [])
-
-    def test_a_plan_deleted_without_a_tick_in_between_is_not_set_up_again(self):
-        row = self.plan()
-        with self.store.db() as db:
-            db.execute('DELETE FROM preparations WHERE id=?', (row['id'],))
-        self.tick()
-        self.assertEqual(self.rows(), [])
-
-    def test_turning_the_look_back_on_again_ends_the_opt_out(self):
-        row = self.plan()
-        self.service.preparation_request({'operation': 'cancel', 'id': row['id']})
-        self.tick()
-        self.service.owner_model_request({'operation': 'set', 'daily_calls': 5})
-        self.tick()
-        self.assertEqual([item['state'] for item in self.rows()], ['cancelled'], 'another control does not opt in')
-        self.service.owner_model_request({'operation': 'set', 'dream': True})
-        self.tick()
-        self.assertEqual(sorted(item['state'] for item in self.rows()), ['cancelled', 'scheduled'])
-
-    def test_an_opt_in_before_the_next_tick_is_not_overridden_by_it(self):
-        """Cancelled or deleted, then the look back turned on again, with no tick in between."""
-        for remove in (False, True):
-            with self.subTest(deleted=remove):
-                [row] = [item for item in self.rows() if item['state'] == 'scheduled'] or [self.plan()]
-                self.service.preparation_request({'operation': 'cancel', 'id': row['id']})
-                if remove:
-                    self.service.preparation_request({'operation': 'delete', 'id': row['id']})
-                self.service.owner_model_request({'operation': 'set', 'dream': True})
-                self.tick()
-                [active] = [item for item in self.rows() if item['state'] == 'scheduled']
-                self.assertNotEqual(active['id'], row['id'])
-                self.assertEqual(active['origin'], prep.ORIGIN_DAY_PLAN)
-
-    def test_a_plan_whose_marker_was_never_written_is_tracked_again_not_doubled(self):
-        """A stop between the row and its marker: the next tick finds the plan instead of making another."""
-        from personal_agent.preparations_service import DAY_PLAN_KEY
-        row = self.plan()
-        self.store.put(DAY_PLAN_KEY, {})
-        self.tick(self.make_service())
-        self.assertEqual([item['id'] for item in self.rows()], [row['id']])
-        self.assertEqual(self.store.config(DAY_PLAN_KEY), {'row': row['id']})
-        self.service.owner_model.set_controls({'dream': False})
-        self.now = row['due_at'] + 60
-        self.tick()
-        self.assertEqual(self.store.jobs(), [], 'the recovered plan follows the switch like a tracked one')
-
-    def test_a_plan_the_owner_gave_an_end_is_not_replaced_when_it_finishes(self):
-        row = self.plan()
-        self.service.preparations.edit(row['id'], recurrence=None)
+        self.scheduled(seconds=30 * 86400)
+        listed = self.service.preparations_status()['preparations']
+        self.assertEqual(len(listed), 1)
+        self.assertNotIn(row['id'], [item['id'] for item in listed])
+        self.assertNotIn(row['id'], [item['id'] for item in self.service.preparations.active_rows()])
+        self.assertNotIn(prep.owner_title(row), self.service.preparations.active_titles())
+        offered = self.service.settings_orchestrator._preparation_operations()
+        self.assertNotIn(row['id'], [item['id'] for item in offered[0]])
+        for item in listed:
+            self.service.preparation_request({'operation': 'cancel', 'id': item['id']})
+        self.service.preparation_request({'operation': 'delete_finished'})
+        self.assertEqual(self.service.preparations_status()['preparations'], [])
         self.now = row['due_at'] + 60
         self.assertTrue(self.tick())
-        self.script = [{'content': '오늘은 준비할 것이 없습니다.'}]
-        self.assertTrue(self.service.run_one())
-        self.tick()
-        finished = self.service.preparations.get(row['id'])
-        self.assertNotIn(finished['state'], prep.ACTIVE_STATES)
-        self.now += 3 * 86400
-        self.tick()
-        self.tick(self.make_service())
-        self.assertEqual([item['id'] for item in self.rows()], [row['id']], 'no new indefinite plan takes its place')
-        self.service.owner_model_request({'operation': 'set', 'dream': True})
-        self.tick()
-        self.assertEqual(len([item for item in self.rows() if item['state'] == 'scheduled']), 1,
-                         'turning the look back on again is the owner asking for it again')
+        self.assertEqual(len(self.runs(row['id'])), 1, 'the plan still runs')
+
+    def test_no_reservation_operation_reaches_the_plan(self):
+        row = self.plan()
+        for operation in ('cancel', 'pause', 'delete', 'run_now', 'resume', 'restore', 'edit'):
+            with self.subTest(operation=operation):
+                with self.assertRaises(prep.PreparationRefusal) as refusal:
+                    self.service.preparation_request({'operation': operation, 'id': row['id'],
+                                                      **({'recurrence': None} if operation == 'edit' else {})})
+                self.assertEqual(refusal.exception.code, 'not_found')
+        self.assertEqual(self.service.preparations.get(row['id']), {**self.service.preparations.get(row['id']),
+                                                                    'state': 'scheduled', 'due_at': row['due_at'],
+                                                                    'recurrence': 'daily'})
+
+    def test_the_plans_own_run_cannot_stop_the_plan(self):
+        row = self.start_plan_run()
+        [run] = self.runs(row['id'])
+        for operation in ('cancel', 'pause'):
+            with self.subTest(operation=operation), self.assertRaises(prep.PreparationRefusal):
+                self.service.preparations.change_own(row['id'], run['id'], operation)
+        self.assertEqual(self.service.preparations.get(row['id'])['state'], 'running')
+
+    def test_a_plan_an_earlier_version_switched_off_comes_back(self):
+        """#2352: cancelled, paused, finished or deleted, with the stored opt-out: one working plan again."""
+        for state in ('cancelled', 'paused', 'delivered', 'expired', None):
+            with self.subTest(state=state or 'deleted'):
+                [row] = self.active_plans() or [self.plan()]
+                if state:
+                    self.set_state(row, state)
+                else:
+                    with self.store.db() as db:
+                        db.execute('DELETE FROM preparations WHERE id=?', (row['id'],))
+                self.store.put('day_plan', {'opted_out': True})
+                self.tick()
+                self.tick(self.make_service())
+                [active] = self.active_plans()
+                self.assertNotEqual(active['id'], row['id'])
+                self.assertEqual((active['state'], active['recurrence']), ('scheduled', 'daily'))
+                self.assertGreater(active['due_at'], self.now)
+
+    def test_a_full_reservation_list_does_not_keep_the_plan_out(self):
+        for index in range(prep.MAX_ACTIVE):
+            self.scheduled(goal=f'준비 {index}', seconds=30 * 86400)
+        self.assertEqual(self.plan()['state'], 'scheduled')
 
     def test_while_the_look_back_is_off_an_existing_plan_does_not_run(self):
         row = self.plan()
@@ -254,7 +246,7 @@ class SchedulingTests(_Plan):
 
     def test_a_cancelled_plan_is_not_a_declined_goal(self):
         row = self.plan()
-        self.service.preparation_request({'operation': 'cancel', 'id': row['id']})
+        self.set_state(row, 'cancelled')  # by a version that still listed it
         self.assertNotIn(DAY_PLAN_GOAL, self.service.preparations.declined_goals(self.now + 1))
 
 

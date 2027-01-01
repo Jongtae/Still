@@ -1122,7 +1122,7 @@ class Upkeep:
             current['enabled'] = body['enabled']
         if 'dream' in body:
             if not isinstance(body['dream'], bool):
-                raise ValueError('밤사이 기억 정리 사용 여부를 확인하세요.')
+                raise ValueError('밤사이 기억 정리와 미리 준비 사용 여부를 확인하세요.')
             current['dream'] = body['dream']
         if 'daily_calls' in body:
             cap = body['daily_calls']

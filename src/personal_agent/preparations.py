@@ -2848,7 +2848,8 @@ class Preparations:
                                         (ORIGIN_DREAM, ACCEPTED_DREAM, *ACTIVE_STATES)).fetchone()[0]
                     if dreams >= MAX_ACTIVE_DREAM:
                         raise not_run(PreparationRefusal('limit'))
-                if active >= MAX_ACTIVE:
+                # #2352: the daily plan is Still's own function; a full reservation list never keeps it out.
+                if active >= MAX_ACTIVE and origin != ORIGIN_DAY_PLAN:
                     raise not_run(PreparationRefusal('too_many'))
             if state == STATE_SCHEDULED:
                 self._check_admission(db, check_spec, revision['id'] if revision else replaces)
@@ -3264,7 +3265,10 @@ class Preparations:
     def _cancel_one(self, preparation_id, db, successor):
         """Cancel one row inside the caller's transaction (``cancel``)."""
         now = self.clock()
-        current = db.execute('SELECT updated_at FROM preparations WHERE id=?', (preparation_id,)).fetchone()
+        current = db.execute('SELECT updated_at,origin FROM preparations WHERE id=?', (preparation_id,)).fetchone()
+        if current and current['origin'] == ORIGIN_DAY_PLAN:
+            # #2352: Still's own function, not a reservation; only the look-back switch turns it off.
+            raise PreparationRefusal('not_found')
         # The cancellation's undo binding stays distinct even with an unchanged clock.
         revision = max(now, math.nextafter(current['updated_at'], math.inf)) if current else now
         changed = db.execute('UPDATE preparations SET state=?,updated_at=? WHERE id=? AND state IN (?,?,?,?)',
@@ -3283,8 +3287,11 @@ class Preparations:
 
     @staticmethod
     def owns_running(row, job):
-        """Whether this Work owns the preparation's currently running slot (#717)."""
-        return bool(row and job and row['state'] == STATE_RUNNING
+        """Whether this Work owns the preparation's currently running slot (#717).
+
+        #2352: a run of the daily plan owns no reservation it could pause, cancel or rewrite.
+        """
+        return bool(row and job and row['state'] == STATE_RUNNING and row['origin'] != ORIGIN_DAY_PLAN
                     and row['last_run_job_id'] == job['id']
                     and preparation_of(job['request_key']) == row['id'])
 
@@ -3586,7 +3593,7 @@ class Preparations:
     @staticmethod
     def _editable(db, preparation_id, states):
         row = db.execute('SELECT * FROM preparations WHERE id=?', (preparation_id,)).fetchone()
-        if row is None:
+        if row is None or row['origin'] == ORIGIN_DAY_PLAN:
             raise PreparationRefusal('not_found')
         if row['state'] == STATE_RUNNING:
             raise PreparationRefusal('already_running')
@@ -3885,7 +3892,7 @@ class Preparations:
             self.store.require_read_checkpoint_writer(db)
             row = db.execute('SELECT id,root_id,accepted_by,state,line_id,origin,created_from,piece_of,check_spec,check_status FROM preparations WHERE id=?',
                              (preparation_id,)).fetchone()
-            if row is None:
+            if row is None or row['origin'] == ORIGIN_DAY_PLAN:
                 raise PreparationRefusal('not_found')
             if row['state'] == STATE_RUNNING:
                 raise PreparationRefusal('running')
@@ -3920,7 +3927,8 @@ class Preparations:
         """
         marks = ','.join('?' * len(ACTIVE_STATES))
         with self.store.db() as db:
-            ids = [row['id'] for row in db.execute(f'SELECT id FROM preparations WHERE state NOT IN ({marks})', ACTIVE_STATES)]
+            ids = [row['id'] for row in db.execute(f'SELECT id FROM preparations WHERE state NOT IN ({marks}) '
+                                                   'AND origin IS NOT ?', (*ACTIVE_STATES, ORIGIN_DAY_PLAN))]
         deleted = 0
         for preparation_id in ids:
             try:
@@ -3934,7 +3942,8 @@ class Preparations:
         """#1697: every row that no longer runs, uncapped, as ``delete_finished`` would remove."""
         marks = ','.join('?' * len(ACTIVE_STATES))
         with self.store.db() as db:
-            return db.execute(f'SELECT COUNT(*) FROM preparations WHERE state NOT IN ({marks})', ACTIVE_STATES).fetchone()[0]
+            return db.execute(f'SELECT COUNT(*) FROM preparations WHERE state NOT IN ({marks}) AND origin IS NOT ?',
+                              (*ACTIVE_STATES, ORIGIN_DAY_PLAN)).fetchone()[0]
 
     def declined_goals(self, now, limit=DECLINED_GOALS_LIMIT):
         """Goals of proposals the owner declined or let lapse in the last ``DECLINED_SECONDS`` (#582).
@@ -3970,8 +3979,8 @@ class Preparations:
     def active_titles(self, limit=20):
         """The owner's names of the active preparations, for the look-back not to suggest them again (#583)."""
         with self.store.db() as db:
-            rows = db.execute('SELECT title_text,goal_text FROM preparations WHERE state IN (?,?,?,?) '
-                              'ORDER BY created_at DESC LIMIT ?', (*ACTIVE_STATES, int(limit))).fetchall()
+            rows = db.execute('SELECT title_text,goal_text FROM preparations WHERE state IN (?,?,?,?) AND origin IS NOT ? '
+                              'ORDER BY created_at DESC LIMIT ?', (*ACTIVE_STATES, ORIGIN_DAY_PLAN, int(limit))).fetchall()
         return [owner_title(dict(row)) for row in rows]
 
     def active_rows(self, exclude=(), limit=10):
@@ -3979,22 +3988,29 @@ class Preparations:
         exclude = tuple(item for item in exclude if item)
         with self.store.db() as db:
             rows = db.execute('SELECT id,title_text,goal_text,accepted_by,accepted_from,origin,standing_end,root_id FROM preparations '
-                              'WHERE state IN (?,?,?,?) AND id NOT IN (' + ','.join('?' * len(exclude)) + ') '
-                              'ORDER BY created_at DESC LIMIT ?', (*ACTIVE_STATES, *exclude, int(limit))).fetchall()
+                              'WHERE state IN (?,?,?,?) AND origin IS NOT ? AND id NOT IN (' + ','.join('?' * len(exclude)) + ') '
+                              'ORDER BY created_at DESC LIMIT ?',
+                              (*ACTIVE_STATES, ORIGIN_DAY_PLAN, *exclude, int(limit))).fetchall()
         return [dict(row) for row in rows]
 
     # -- the daily plan (#780) ------------------------------------------------
 
     def day_plan(self):
-        """The daily plan's row in any state, newest first, or None (#780).
-
-        A cancelled or deleted-then-absent plan is told apart by the caller: a row in any state
-        means the plan was set up once, and the owner's cancel is kept.
-        """
+        """The daily plan's row, or None (#780): the one that runs, else the newest in any other state."""
         with self.store.db() as db:
-            row = db.execute('SELECT * FROM preparations WHERE origin=? ORDER BY created_at DESC LIMIT 1',
-                             (ORIGIN_DAY_PLAN,)).fetchone()
+            # The running one first, whatever the clock said: an older ended row never makes a second plan.
+            row = db.execute('SELECT * FROM preparations WHERE origin=? '
+                             'ORDER BY state IN (?,?) DESC, created_at DESC, rowid DESC LIMIT 1',
+                             (ORIGIN_DAY_PLAN, STATE_SCHEDULED, STATE_RUNNING)).fetchone()
         return dict(row) if row else None
+
+    def retire_day_plan(self, preparation_id, now):
+        """#2352: end a plan row paused while it was still a reservation, so a working one takes its place."""
+        with self.store.db() as db:
+            db.execute('BEGIN IMMEDIATE')
+            self.store.require_read_checkpoint_writer(db)
+            db.execute('UPDATE preparations SET state=?,updated_at=? WHERE id=? AND origin=? AND state=?',
+                       (STATE_EXPIRED, now, preparation_id, ORIGIN_DAY_PLAN, STATE_PAUSED))
 
     def defer(self, preparation_id, now):
         """Let a scheduled recurring row's due slot pass unrun (#780); whether it moved.
@@ -4193,11 +4209,12 @@ class Preparations:
         ``finished_pieces`` False leaves out the line pieces (#938) that no longer run, which
         ``finished_pieces_by_line`` returns grouped instead (#1005): a busy line ends up to
         ``LINE_PIECES_PER_DAY`` of them a day, and they would take up ``limit``.
+        #2352: the daily plan is Still's own function, not a reservation, so it is never listed.
         """
-        where, values = '', ()
+        where, values = 'WHERE p.origin IS NOT ? ', (ORIGIN_DAY_PLAN,)
         if not finished_pieces:
-            where = (f"WHERE NOT (COALESCE(p.origin,'')=? AND p.state NOT IN ({','.join('?' * len(ACTIVE_STATES))})) ")
-            values = (ORIGIN_LINE_PIECE, *ACTIVE_STATES)
+            where += f"AND NOT (COALESCE(p.origin,'')=? AND p.state NOT IN ({','.join('?' * len(ACTIVE_STATES))})) "
+            values += (ORIGIN_LINE_PIECE, *ACTIVE_STATES)
         with self.store.db() as db:
             return [self._schedule_row(row, db) for row in db.execute(
                 'SELECT p.*, j.status AS last_status, j.delivery AS last_delivery, j.response AS last_response '

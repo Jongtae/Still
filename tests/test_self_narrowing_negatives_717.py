@@ -41,8 +41,9 @@ import test_preparation_suggestions as sugg
 import test_self_narrowing_717 as sn
 
 #: Every provenance Still itself sets up (owner-work, dream, day-plan): none of them is owner-accepted.
+#: The day-plan row is one the plan set up; the plan itself is no reservation (#2352, ``test_day_plan_780``).
 SELF_SET = ((prep.ACCEPTED_OWNER_WORK, None), (prep.ACCEPTED_DREAM, prep.ORIGIN_DREAM),
-            (prep.ACCEPTED_DAY_PLAN, prep.ORIGIN_DAY_PLAN))
+            (prep.ACCEPTED_DAY_PLAN, None))
 
 
 class _Base(_Case):
