@@ -121,7 +121,7 @@ class McpServer:
 @dataclass
 class Turn:
     text: str = ''
-    #: The text the agent wrote after its last tool activity: its answer, without the narration between calls.
+    #: The last message the agent wrote after its last tool activity: its answer, without the notes before it (#2349).
     answer: str = ''
     stop_reason: str = ''
     #: The agent's own result metadata (model, usage), as it reported it.
@@ -234,6 +234,8 @@ class _Client:
         self.mode, self.mode_left = None, False
         #: What the agent reported about each tool call beyond its row: ``{'input', 'meta'}`` by call id.
         self._reported = {}
+        #: The message the agent is writing (its ``messageId``), when it names one (#2349).
+        self._message = None
         #: When the agent was last heard from, and how many of its requests Still is still answering
         #: (time Still spends deciding is not the agent's silence).
         self.heard, self.answering = None, 0
@@ -310,6 +312,13 @@ class _Client:
         if kind == 'agent_message_chunk':
             text = getattr(getattr(update, 'content', None), 'text', None)
             if isinstance(text, str):
+                # #2349: "A change in messageId indicates a new message has started" (ACP).  The answer is the last
+                # message, as on the exec route (#621); what came before it is the agent's note.
+                message = getattr(update, 'message_id', None)
+                if message and text.strip():
+                    if self._message and message != self._message:
+                        self._turn.answer = ''
+                    self._message = message
                 self._turn.text += text
                 self._turn.answer += text
         elif kind in ('tool_call', 'tool_call_update'):
