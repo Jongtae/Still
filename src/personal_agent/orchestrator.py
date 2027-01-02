@@ -1739,7 +1739,7 @@ class Orchestration:
             self.sent_sections = {'profile': context.facts.get('owner_profile'),
                                   'current_context': '\n'.join(part for part in sent if part and part != 'none')
                                   or context.facts.get('current_context'),
-                                  'prepared': context.facts.get('prepared')}
+                                  **({'prepared': context.facts['prepared']} if context.facts.get('prepared') else {})}
             self.sent_turns = context.context_messages
         if decision.outcome == OUTCOME_MALFORMED:
             return None, FALLBACK_MALFORMED
