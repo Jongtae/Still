@@ -43,7 +43,8 @@ SLOT_SPECS = {
                      'note': "the owner's Google Drive, read-only (Drive API v3; a spreadsheet's cells through the "
                              "Sheets API v4 on sheets.googleapis.com; a new spreadsheet is POST /v4/spreadsheets)",
                      'shortcuts': ('drive_search',), 'write_requires': 'google-drive-write',
-                     'write_note': "the owner's Google Drive: read any file (Drive API v3, Sheets API v4 on "
+                     'write_note': "the owner's Google Drive: read files (every file while google-drive is connected, "
+                                   "otherwise only ones made through this connection; Drive API v3, Sheets API v4 on "
                                    "sheets.googleapis.com, Docs API v1 on docs.googleapis.com), and create documents, "
                                    "spreadsheets and folders and change the ones made through this connection "
                                    "(spreadsheets.create, batchUpdate, values update, append and clear; documents.create, "
@@ -222,11 +223,14 @@ def build(service, owner_id):
         else:
             slots['google-calendar'] = _slot('google-calendar', read)
     drive_oauth = getattr(service, 'drive_oauth', None)
-    if drive_oauth is not None and connected(DRIVE_CONNECTOR_ID):
+    drive_read, drive_write = (drive_oauth is not None and connected(item)
+                               for item in (DRIVE_CONNECTOR_ID, DRIVE_WRITE_CONNECTOR_ID))
+    if drive_read or drive_write:
         exchange = getattr(service, 'drive_read_token_exchange', None)
-        read = _oauth_token(drive_oauth, owner_id, DRIVE_GRANT, exchange)
-        if connected(DRIVE_WRITE_CONNECTOR_ID):
-            # As Calendar: reads keep the read grant (it alone sees the owner's files); a change spends the write grant.
+        # Reads keep the read grant (it alone sees the owner's other files); a change spends the write grant.  With
+        # only the write grant, it also reads: Google limits it to the files made through it.
+        read = _oauth_token(drive_oauth, owner_id, DRIVE_GRANT if drive_read else DRIVE_WRITE_GRANT, exchange)
+        if drive_write:
             slots['google-drive'] = _slot('google-drive', read, writable=True,
                                           write_token=_oauth_token(drive_oauth, owner_id, DRIVE_WRITE_GRANT, exchange))
             slots['google-drive']['revision'] = registry.status(owner_id, DRIVE_WRITE_CONNECTOR_ID).connection_revision

@@ -94,12 +94,12 @@ class Grant(unittest.TestCase):
             'client-id', 'http://localhost:8787/oauth/drive/callback', registry=self.registry, allow_localhost=True,
             grants=(DRIVE_GRANT, DRIVE_WRITE_GRANT))
 
-    def complete(self, scope, grant=DRIVE_WRITE_GRANT, asked=DRIVE_FILE_SCOPE):
+    def complete(self, scope, grant=DRIVE_WRITE_GRANT, asked=DRIVE_FILE_SCOPE, token=WRITE):
         query = parse_qs(urlparse(self.oauth.begin_oauth('local-owner', grant=grant)['authorization_url']).query)
         self.assertEqual(query['scope'], [asked])
         self.assertEqual(query['include_granted_scopes'], ['false'])
         return self.oauth.complete_oauth('local-owner', {'state': query['state'][0], 'code': 'one-time'}, lambda _: {
-            'access_token': WRITE, 'refresh_token': 'refresh', 'expires_in': 3600, 'token_type': 'Bearer', 'scope': scope})
+            'access_token': token, 'refresh_token': 'refresh', 'expires_in': 3600, 'token_type': 'Bearer', 'scope': scope})
 
     def state(self, connector_id):
         return self.registry.status('local-owner', connector_id).state
@@ -108,6 +108,28 @@ class Grant(unittest.TestCase):
         self.complete(DRIVE_FILE_SCOPE)
         self.assertEqual(self.state(DRIVE_WRITE_CONNECTOR_ID), ConnectorState.CONNECTED)
         self.assertEqual(self.state(DRIVE_CONNECTOR_ID), ConnectorState.DISCONNECTED)
+
+    def built(self):
+        service = type('Service', (), {'connector_registry': self.registry, 'calendar_oauth': None, 'gmail': None,
+                                       'drive_oauth': self.oauth, 'drive_read_token_exchange': None})()
+        return connection_slots.build(service, 'local-owner')
+
+    def token(self, resolve):
+        return resolve()[0]
+
+    def test_the_slot_follows_whichever_grants_are_connected(self):
+        self.assertNotIn('google-drive', self.built())
+        self.complete(DRIVE_FILE_SCOPE)
+        slot = self.built()['google-drive']
+        self.assertFalse(slot['read_only'])
+        self.assertEqual((self.token(slot['token']), self.token(slot['write_token'])), (WRITE, WRITE))
+        self.complete(DRIVE_READONLY_SCOPE, DRIVE_GRANT, DRIVE_READONLY_SCOPE, READ)
+        slot = self.built()['google-drive']
+        self.assertEqual((self.token(slot['token']), self.token(slot['write_token'])), (READ, WRITE))
+        self.oauth.disconnect('local-owner', lambda *_: None, grant=DRIVE_WRITE_GRANT)
+        slot = self.built()['google-drive']
+        self.assertTrue(slot['read_only'])
+        self.assertEqual((self.token(slot['token']), slot['write_token']), (READ, None))
 
     def test_a_wider_scope_is_refused(self):
         with self.assertRaises(CalendarOAuthError):
