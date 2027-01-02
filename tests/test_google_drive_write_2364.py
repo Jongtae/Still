@@ -15,7 +15,7 @@ from personal_agent.api_requests import ApiError, ApiRequests
 from personal_agent.calendar_oauth import (DRIVE_GRANT, DRIVE_SECRET_NAMESPACE, DRIVE_WRITE_GRANT, CalendarOAuth,
                                            CalendarOAuthError, EncryptedCalendarSecretStore)
 from personal_agent.connector_contract import ConnectorRegistry, ConnectorState
-from personal_agent.google_drive_read import DRIVE_CONNECTOR_ID, DRIVE_FILE_SCOPE, DRIVE_WRITE_CONNECTOR_ID
+from personal_agent.google_drive_read import DRIVE_CONNECTOR_ID, DRIVE_FILE_SCOPE, DRIVE_READONLY_SCOPE, DRIVE_WRITE_CONNECTOR_ID
 from personal_agent.messages import msg
 from personal_agent.quickstart_service import AgentService
 from personal_agent.quickstart_store import QuickStore
@@ -23,6 +23,7 @@ from personal_agent.settings_orchestrator import SettingsError
 
 READ, WRITE = 'ya29.drive-read-token-value', 'ya29.drive-write-token-value'
 SHEETS = 'https://sheets.googleapis.com/v4/spreadsheets'
+DOCS = 'https://docs.googleapis.com/v1/documents'
 FILES = 'https://www.googleapis.com/drive/v3/files'
 SHEET = 'abcdefghij0123456789'
 
@@ -60,7 +61,8 @@ class Slot(unittest.TestCase):
     def test_creating_and_filling_a_sheet_spends_only_the_write_token(self):
         for method, url in (('POST', SHEETS), ('PUT', f'{SHEETS}/{SHEET}/values/A1:C5?valueInputOption=USER_ENTERED'),
                             ('POST', f'{SHEETS}/{SHEET}/values/A1:append?valueInputOption=RAW'),
-                            ('POST', f'{SHEETS}/{SHEET}:batchUpdate'), ('PATCH', f'{FILES}/{SHEET}')):
+                            ('POST', f'{SHEETS}/{SHEET}:batchUpdate'), ('POST', DOCS), ('POST', f'{DOCS}/{SHEET}:batchUpdate'),
+                             ('PATCH', f'{FILES}/{SHEET}')):
             with self.subTest(url=url):
                 self.call(method, url)
                 sent = self.provider.calls[-1]
@@ -74,6 +76,7 @@ class Slot(unittest.TestCase):
         for method, url in (('POST', f'{FILES}/{SHEET}/permissions'), ('DELETE', f'{FILES}/{SHEET}'),
                             ('PATCH', f'{FILES}/{SHEET}/permissions/1'), ('DELETE', f'{FILES}/trash'),
                             ('POST', 'https://www.googleapis.com/drive/v3/drives'),
+                            ('POST', 'https://www.googleapis.com/upload/drive/v3/files?uploadType=media'),
                             ('POST', 'https://www.googleapis.com/gmail/v1/users/me/messages/send')):
             with self.subTest(url=url), self.assertRaises(ApiError):
                 self.call(method, url)
@@ -91,9 +94,9 @@ class Grant(unittest.TestCase):
             'client-id', 'http://localhost:8787/oauth/drive/callback', registry=self.registry, allow_localhost=True,
             grants=(DRIVE_GRANT, DRIVE_WRITE_GRANT))
 
-    def complete(self, scope):
-        query = parse_qs(urlparse(self.oauth.begin_oauth('local-owner', grant=DRIVE_WRITE_GRANT)['authorization_url']).query)
-        self.assertEqual(query['scope'], [DRIVE_FILE_SCOPE])
+    def complete(self, scope, grant=DRIVE_WRITE_GRANT, asked=DRIVE_FILE_SCOPE):
+        query = parse_qs(urlparse(self.oauth.begin_oauth('local-owner', grant=grant)['authorization_url']).query)
+        self.assertEqual(query['scope'], [asked])
         self.assertEqual(query['include_granted_scopes'], ['false'])
         return self.oauth.complete_oauth('local-owner', {'state': query['state'][0], 'code': 'one-time'}, lambda _: {
             'access_token': WRITE, 'refresh_token': 'refresh', 'expires_in': 3600, 'token_type': 'Bearer', 'scope': scope})
@@ -111,10 +114,14 @@ class Grant(unittest.TestCase):
             self.complete('https://www.googleapis.com/auth/drive')
         self.assertEqual(self.state(DRIVE_WRITE_CONNECTOR_ID), ConnectorState.DISCONNECTED)
 
-    def test_disconnecting_write_keeps_read_apart(self):
+    def test_disconnecting_write_keeps_the_read_connection_usable(self):
+        self.complete(DRIVE_READONLY_SCOPE, DRIVE_GRANT, DRIVE_READONLY_SCOPE)
         self.complete(DRIVE_FILE_SCOPE)
         self.oauth.disconnect('local-owner', lambda *_: None, grant=DRIVE_WRITE_GRANT)
         self.assertEqual(self.state(DRIVE_WRITE_CONNECTOR_ID), ConnectorState.DISCONNECTED)
+        self.assertFalse(self.oauth.credential_current('local-owner', grant=DRIVE_WRITE_GRANT))
+        self.assertEqual(self.state(DRIVE_CONNECTOR_ID), ConnectorState.CONNECTED)
+        self.assertTrue(self.oauth.credential_current('local-owner', grant=DRIVE_GRANT))
 
 
 class UnsupportedGrant(unittest.TestCase):

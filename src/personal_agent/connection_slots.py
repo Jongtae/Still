@@ -38,20 +38,25 @@ SLOT_SPECS = {
                         'write_query': {'sendUpdates': 'none', 'sendNotifications': 'false'}},
     # #2364: changes spend the owner's separate ``drive.file`` grant, which Google itself limits to files
     # created through this client.  Sharing (permissions) and permanent deletion are not in the list.
-    'google-drive': {'hosts': ('www.googleapis.com', 'sheets.googleapis.com'), 'paths': ('/drive/v3/', '/v4/spreadsheets'),
+    'google-drive': {'hosts': ('www.googleapis.com', 'sheets.googleapis.com', 'docs.googleapis.com'),
+                     'paths': ('/drive/v3/', '/v4/spreadsheets', '/v1/documents'),
                      'note': "the owner's Google Drive, read-only (Drive API v3; a spreadsheet's cells through the "
                              "Sheets API v4 on sheets.googleapis.com; a new spreadsheet is POST /v4/spreadsheets)",
                      'shortcuts': ('drive_search',), 'write_requires': 'google-drive-write',
                      'write_note': "the owner's Google Drive: read any file (Drive API v3, Sheets API v4 on "
-                                   "sheets.googleapis.com), and create files and spreadsheets and change the ones made "
-                                   "through this connection (spreadsheets.create, batchUpdate, values update, append and "
-                                   "clear; files create, copy, rename, move, trash). Files made elsewhere cannot be "
+                                   "sheets.googleapis.com, Docs API v1 on docs.googleapis.com), and create documents, "
+                                   "spreadsheets and folders and change the ones made through this connection "
+                                   "(spreadsheets.create, batchUpdate, values update, append and clear; documents.create, "
+                                   "then batchUpdate for its text; files copy, rename, move, trash). Uploading a file's "
+                                   "bytes is unavailable: put a table in a spreadsheet and text in a document. Files made elsewhere cannot be "
                                    "changed: create a new one. Sharing and permanent deletion are unavailable. Give the "
                                    "owner the new file's link. If Google says an API is not enabled for the project, "
                                    "give the owner the address in that answer to turn it on",
                      'write_paths': (('POST', r'/drive/v3/files'),
                                      ('POST', r'/drive/v3/files/[A-Za-z0-9_-]+/copy'),
                                      ('PATCH', r'/drive/v3/files/[A-Za-z0-9_-]+'),
+                                     ('POST', r'/v1/documents'),
+                                     ('POST', r'/v1/documents/[A-Za-z0-9_-]+:batchUpdate'),
                                      ('POST', r'/v4/spreadsheets'),
                                      ('POST', r'/v4/spreadsheets/[A-Za-z0-9_-]+:batchUpdate'),
                                      ('POST', r'/v4/spreadsheets/[A-Za-z0-9_-]+/values:(batchUpdate|batchClear)'),
