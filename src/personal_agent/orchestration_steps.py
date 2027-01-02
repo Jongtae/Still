@@ -160,8 +160,8 @@ class OrchestrationSteps:
             if orchestration and getattr(orchestration,'context_sent',False):
                 # Codex review on #227/#259: the early plan sent these sections even when the Work is parked
                 # before its worker turn records them; recorded only once the plan call actually went out.
-                # Only what the plan's context carries (profile and current context; prepared answers are a
-                # count there), so the audit names nothing the Judgment AI did not receive.
+                # Only what the plan's context carries (profile, current context and, since #2360, prepared
+                # answers), so the audit names nothing the Judgment AI did not receive.
                 # Codex review on #259: from the exact (bounded) facts the plan sent, not the whole sections.
                 # #279: merged with what other calls recorded (``record_turn_provenance``), never replaced.
                 # #275: and how many earlier turns the plan's bounded conversation window carried.

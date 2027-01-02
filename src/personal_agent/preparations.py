@@ -235,11 +235,12 @@ CONTINUATION_SEPARATOR = '/'
 
 #: Prepared answers younger than this enter the next turns' context.
 FRESH_SECONDS = 6 * 3600
-SECTION_MAX_ITEMS = 3
-SECTION_MAX_BYTES = 4000
-ANSWER_PREVIEW_BYTES = 1500
+SECTION_MAX_ITEMS = 5
+#: #2360: room for several whole answers; the plan may reply from one, so a cut one cannot serve.
+SECTION_MAX_BYTES = 8000
+ANSWER_PREVIEW_BYTES = 4000
 #: #766: a long brief is cut like the answer, or one item alone outgrows the section and is dropped.
-GOAL_PREVIEW_BYTES = 600
+GOAL_PREVIEW_BYTES = 300
 #: Rows one tick looks at, at most.
 TICK_LIMIT = 8
 
@@ -4815,20 +4816,20 @@ def render_prepared(rows, now, redact=lambda text: text):
     """The bounded "Prepared for you" section text, or None.
 
     Every goal and answer passes ``redact`` (the stored-secret pass) first.
-    Oldest items are dropped until the text fits ``SECTION_MAX_BYTES``.
+    Newest first; an item that does not fit ``SECTION_MAX_BYTES`` is left out and a smaller older one may
+    still enter.  Times only, no age: the plan asked while routing runs is kept only if its facts stand still.
     """
     def cut(text, limit):
         return text if len(text.encode()) <= limit else text.encode()[:limit].decode('utf-8', 'ignore') + ' [...]'
+
+    def rendered(items):
+        return PREPARED_LEGEND + '\n' + json.dumps({'items': items}, ensure_ascii=False, separators=(',', ':'))
     items = []
     for row in rows:
         answer = cut(redact(str(row.get('response') or '')), ANSWER_PREVIEW_BYTES)
-        items.append({'ref': 'prep:' + row['id'], 'goal': cut(redact(row['goal_text']), GOAL_PREVIEW_BYTES),
-                      'prepared_at': iso(row['prepared_at'], row['timezone']),
-                      'age_min': max(0, int((now - row['prepared_at']) // 60)), 'outcome': row['status'],
-                      'repeats': row.get('recurrence') or 'no', 'answer': answer})
-    while items:
-        text = PREPARED_LEGEND + '\n' + json.dumps({'items': items}, ensure_ascii=False, separators=(',', ':'))
-        if len(text.encode()) <= SECTION_MAX_BYTES:
-            return text
-        items.pop()
-    return None
+        item = {'ref': 'prep:' + row['id'], 'goal': cut(redact(row['goal_text']), GOAL_PREVIEW_BYTES),
+                'prepared_at': iso(row['prepared_at'], row['timezone']), 'outcome': row['status'],
+                'repeats': row.get('recurrence') or 'no', 'answer': answer}
+        if len(rendered([*items, item]).encode()) <= SECTION_MAX_BYTES:
+            items.append(item)
+    return rendered(items) if items else None

@@ -59,7 +59,7 @@ from .agent_runtime import (BUDGET_CODES, BUDGET_TEXTS, CURRENT_CONTEXT_FACT_CHA
                             budget_stop_code, current_context_fact, owner_context_fact, second_judgment_allowed, split_entrusted, utf8_prefix)
 from .current_context import without_moving_clock
 from .api_requests import CONTEXT_LINE_PREFIXES as API_SLOTS_LINES
-from .information_use import BROWSER_SIGNINS_PREFIX, ORDER_AUTHORITY_LINE
+from .information_use import BROWSER_SIGNINS_PREFIX, ORDER_AUTHORITY_LINE, prepared_refs
 from .skills import CATALOGUE_BYTES, catalogue_ids
 from .decision import MAX_CONTEXT_CHARS, OUTCOME_DECIDED, OUTCOME_MALFORMED, DecisionContext, DecisionPolicy, StructuredSchema
 
@@ -349,6 +349,8 @@ LINE_RULES_NOTE = ("The owner's current rules for the entrusted work this run be
 LINE_RULES_CHARS = 9000
 #: #407: offered only on the first plan of a Work the owner reads in the paired chat (``can_preview``).
 PREVIEW_QUESTION = '\n' + prompt('planner_preview')
+#: #2360: asked only when this Work was given prepared answers.
+PREPARED_QUESTION = '\n' + prompt('planner_prepared')
 #: Bounds of the owner-facing preview: one sentence each, then at most ``MAX_PREVIEW_STEPS`` short steps.
 MAX_PREVIEW_SENTENCE_CHARS = 300
 MAX_PREVIEW_STEPS = 5
@@ -1003,7 +1005,7 @@ def lift_model(worker, model):
     return next((item for item in models if tiers.get(item) != TIER_LOWEST), None)
 
 
-def plan_schema(workers, ask_location=False, preview=False, skills=()):
+def plan_schema(workers, ask_location=False, preview=False, skills=(), prepared=()):
     schema = StructuredSchema({'type': 'object', 'additionalProperties': False,
               'properties': {
                   'worker': {'type': 'string', 'enum': [worker['id'] for worker in workers]},
@@ -1033,6 +1035,10 @@ def plan_schema(workers, ask_location=False, preview=False, skills=()):
         brief = schema['properties']['brief']
         brief['properties']['skills'] = {'type': 'array', 'items': {'type': 'string', 'enum': list(skills)}}
         brief['required'].append('skills')
+    if prepared:
+        # #2360: the offered refs, or ""; named before ``reply`` is used, never a free text.
+        schema['properties']['prepared_ref'] = {'type': 'string', 'enum': ['', *prepared]}
+        schema['required'].append('prepared_ref')
     if ask_location:
         # #1293: required with "" for none, as strict structured outputs need every property listed.
         schema['properties'].update(ask_location={'type': 'string'}, location_button={'type': 'string'})
@@ -1063,6 +1069,7 @@ def plan_shape(data):
             and isinstance(data.get('technical_work', False), bool)
             and isinstance(data.get('needs_doing', False), bool)
             and isinstance(data.get('reply'), str)
+            and isinstance(data.get('prepared_ref', ''), str)
             and isinstance(data.get('effort', ''), str)
             and isinstance(data.get('ask_location', ''), str) and isinstance(data.get('location_button', ''), str)
             and preview_shape(data.get('preview')))
@@ -1112,7 +1119,7 @@ class Attempt:
     __slots__ = ('number', 'worker', 'model', 'notes', 'lens', 'skills', 'sections', 'reason', 'planned',
                  'fallback', 'digest', 'signature', 'account_change', 'owner_situation', 'technical_work',
                  'lifted_from', 'ask_location', 'location_button', 'effort', 'unlisted_model', 'steer', 'context_digest',
-                 'preview', 'shown_preview', 'corrections', 'told', 'reply', 'needs_doing', 'acknowledgement', 'recall_query', 'plan_reading')
+                 'preview', 'shown_preview', 'corrections', 'told', 'reply', 'needs_doing', 'acknowledgement', 'recall_query', 'plan_reading', 'prepared_ref')
 
     def __init__(self, number, worker, *, model='', notes='', reason='', planned=False, fallback='', effort='', lens='',
                  recall_query='', skills=()):
@@ -1131,6 +1138,8 @@ class Attempt:
         self.recall_query = recall_query
         #: #202: a judgment reference only; it is not worker instructions or part of the brief digest.
         self.plan_reading = ''
+        #: #2360: the prepared answer the plan's own reply rests on ('' when none).
+        self.prepared_ref = ''
         self.digest = digest({'notes': notes, **({'lens': lens} if lens else {}),
                               **({'skills': list(skills)} if skills else {}),
                               **({'recall_query': recall_query} if recall_query else {})}) if planned else ''
@@ -1534,7 +1543,15 @@ class Orchestration:
 
     def _question(self):
         return (QUESTION + (LOCATION_QUESTION if getattr(self, 'can_ask_location', False) else '')
-                + (PREVIEW_QUESTION if getattr(self, 'can_preview', False) else ''))
+                + (PREVIEW_QUESTION if getattr(self, 'can_preview', False) else '')
+                + (PREPARED_QUESTION if self._prepared_refs() else ''))
+
+    def _prepared_fact(self):
+        """#2360: the prepared answers this Work was given, as the plan reads them; '' when none."""
+        return self._redact(self.sections.get('prepared') or '')
+
+    def _prepared_refs(self):
+        return tuple(prepared_refs(self._prepared_fact()))
 
     def _skills_fact(self):
         """#1503: use the same bounded catalogue for the fact, schema and validation."""
@@ -1542,7 +1559,8 @@ class Orchestration:
 
     def _schema(self, candidates):
         return plan_schema(candidates, ask_location=getattr(self, 'can_ask_location', False),
-                           preview=getattr(self, 'can_preview', False), skills=catalogue_ids(self._skills_fact()))
+                           preview=getattr(self, 'can_preview', False), skills=catalogue_ids(self._skills_fact()),
+                           prepared=self._prepared_refs())
 
     def _plan_context(self, candidates):
         """The ``DecisionContext`` one plan call over ``candidates`` reads."""
@@ -1577,6 +1595,10 @@ class Orchestration:
         if skills:
             # #1469: only when this Work has installed skills, so a plan without them asks exactly as before.
             facts['installed_skills'] = SKILLS_NOTE + '\n' + skills
+        prepared = self._prepared_fact()
+        if prepared:
+            # #2360: only when something is prepared, so any other plan asks exactly as before.
+            facts['prepared'] = prepared
         if getattr(self, 'line_rules', ''):
             # #1990: only for a run of an entrusted line, so any other plan asks exactly as before.
             facts['line_rules'] = LINE_RULES_NOTE + '\n' + self._redact(self.line_rules)[:LINE_RULES_CHARS]
@@ -1589,7 +1611,8 @@ class Orchestration:
                                context_messages=self._turns_in(facts['recent_conversation']),
                                max_chars=MAX_CONTEXT_CHARS + len(request) + len(workers) + len(tools_text)
                                + len(profile) + len(current) + len(connections) + CONVERSATION_CHARS
-                               + len(facts.get('installed_skills', '')) + len(facts.get('line_rules', '')))
+                               + len(facts.get('installed_skills', '')) + len(facts.get('line_rules', ''))
+                               + len(facts.get('prepared', '')))
 
     def plan_digest(self, candidates):
         """#1261: what a plan call over ``candidates`` would be asked, except what moves by itself
@@ -1714,7 +1737,8 @@ class Orchestration:
             sent = [context.facts.get(name) for name in ('current_context', 'connections')]
             self.sent_sections = {'profile': context.facts.get('owner_profile'),
                                   'current_context': '\n'.join(part for part in sent if part and part != 'none')
-                                  or context.facts.get('current_context')}
+                                  or context.facts.get('current_context'),
+                                  'prepared': context.facts.get('prepared')}
             self.sent_turns = context.context_messages
         if decision.outcome == OUTCOME_MALFORMED:
             return None, FALLBACK_MALFORMED
@@ -1820,6 +1844,8 @@ class Orchestration:
                          if number == 1 and data.get('needs_doing') is False
                          and not data.get('ask_location', '').strip()
                          and not plan_preview(data.get('preview')) else '')
+        if attempt.reply and data.get('prepared_ref') in self._prepared_refs():
+            attempt.prepared_ref = data['prepared_ref']
         acknowledgement = data.get('acknowledgement')
         if number == 1 and not attempt.reply and isinstance(acknowledgement, str):
             attempt.acknowledgement = one_line(self._redact(acknowledgement), MAX_ACKNOWLEDGEMENT_CHARS)
@@ -1946,6 +1972,8 @@ class Orchestration:
                               'technical_work': getattr(attempt, 'technical_work', False),
                               'needs_doing': getattr(attempt, 'needs_doing', False),
                               'lifted_from': getattr(attempt, 'lifted_from', None),
+                              # #2360: the prepared answer the plan replied from: a use, where ``prepared_offered`` is a showing.
+                              **({'prepared_ref': attempt.prepared_ref} if getattr(attempt, 'prepared_ref', '') else {}),
                               # #1495: the model name the plan gave that the worker does not list.
                               **({'unlisted_model': attempt.unlisted_model} if getattr(attempt, 'unlisted_model', '') else {}),
                               **({'ask_location': True} if getattr(attempt, 'ask_location', '') else {}),

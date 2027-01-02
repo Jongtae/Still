@@ -659,7 +659,7 @@ class PreparedAnswerTests(_Case):
         [item] = payload['items']
         self.assertEqual((item['ref'], item['goal']), ('prep:' + row['id'], '점심 후보 3곳 준비해 줘'))
         self.assertIn('국수집', item['answer'])
-        self.assertEqual(item['age_min'], 30)
+        self.assertNotIn('age_min', item, '#2360: a moving age would discard every plan asked while routing runs')
         record = self.store.turn_provenance(asked)
         # #701 (pilot posture): the prepared section no longer withholds the local
         # record; the envelope is kept after deterministic redaction.

@@ -1189,7 +1189,9 @@ class WorkExecutor:
                 and not service.store.work_steer_texts(job['id'])
                 and not run.photo_file_ids and not run.image_inputs
                 and not service.store.context_attachment(job['id']) and not run.turn_provenance
-                and not attempt.account_change and not attempt.owner_situation and not attempt.technical_work
+                and not attempt.account_change and not attempt.technical_work
+                # #2360: about the owner's own situation only from a prepared answer the plan names.
+                and (not attempt.owner_situation or attempt.prepared_ref)
                 and not attempt.ask_location and not attempt.preview):
             if attempt.recall_query:
                 refresh=service.worker_profile_snapshot(job,attempt,with_items=True)
