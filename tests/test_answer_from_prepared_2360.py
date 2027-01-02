@@ -3,6 +3,7 @@
 Evidence class: local deterministic - a temporary store, fixture decisions and workers, no model or CLI.
 """
 import json
+from unittest import mock
 
 from personal_agent import preparations as prep
 from personal_agent.orchestrator import PREPARED_QUESTION, plan_schema
@@ -65,6 +66,26 @@ class AnswerFromPrepared(Harness):
                 self.script([dict(reply(), owner_situation=True, prepared_ref=ref, **{flag: True})], goals=[True])
                 _, row = self.run_work('그 일정 취소해 줘', key='do-' + flag)
                 self.assertEqual(row['response'], 'cli answer')
+
+    def test_an_old_record_does_not_discard_a_prepared_reply_but_a_new_fact_about_the_owner_does(self):
+        """A live run threw a ready answer away for one old diary row that shared a word (#921's gate)."""
+        from personal_agent.agent_runtime import MEMORY_OWNER
+        ref = self.prepared()
+        plan = dict(reply('needle'), owner_situation=True, prepared_ref=ref)
+        self.store.save_memory('diary.2000-01-01', 'needle\nAn old record.', owner_id=MEMORY_OWNER)
+        self.script([plan])
+        _, row = self.run_work('오늘 산에 아이젠 챙겨야 해?', key='old-record')
+        self.assertEqual(row['response'], 'DIRECT')
+        prepare = self.service._prepare_worker_turn
+
+        def prepared(run):
+            result = prepare(run)
+            self.store.save_memory('profile.control', 'needle owner fact', owner_id=MEMORY_OWNER)
+            return result
+        self.script([plan], goals=[True])
+        with mock.patch.object(self.service, '_prepare_worker_turn', side_effect=prepared):
+            _, row = self.run_work('오늘 산에 아이젠 챙겨야 해?', key='new-fact')
+        self.assertEqual(row['response'], 'cli answer')
 
     def test_the_outcome_judgment_sees_the_prepared_answer(self):
         self.prepared()

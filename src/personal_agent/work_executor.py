@@ -1200,7 +1200,9 @@ class WorkExecutor:
                 matched=[item for item in items if item['matched']]
                 # #921: only the best match of each kind (profile, older record) decides. A lower-ranked
                 # hit sharing one selector word is not evidence the reply missed something.
-                best=[min(group,key=lambda item:item['rank']) for kind in ('profile','record')
+                # #2360: an older record is never newer than the prepared answer a reply rests on; a fact about the owner still may be.
+                kinds=('profile',) if attempt.prepared_ref else ('profile','record')
+                best=[min(group,key=lambda item:item['rank']) for kind in kinds
                       for group in [[item for item in matched if item['kind']==kind and item.get('rank')]] if group]
                 new=[item for item in best if (item['id'],item['digest']) not in seen
                      or (item['annotated'] and not seen[(item['id'],item['digest'])]['annotated'])]
