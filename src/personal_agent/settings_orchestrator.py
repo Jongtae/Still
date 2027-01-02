@@ -477,8 +477,12 @@ class SettingsOrchestrator:
         rows = self._rows() if category in (None, "connections") else []
         result = {"state": "read", "category": category or "all", "connections": rows,
                   "response": self._summary(rows), "activity": self._activity()}
+        # #2365: an owner who asked for help got more time; the open session holds the current end.
+        page = self.service.phone_input_session() if self.service is not None else None
+        page_ends = {page.api_draft['id']: page.expires} if getattr(page, 'api_draft', None) else {}
         result['input_requests'] = [
-            {key: row.get(key) for key in ('id', 'work_id', 'state', 'effect', 'input_expires_at')}
+            {**{key: row.get(key) for key in ('id', 'work_id', 'state', 'effect')},
+             'input_expires_at': page_ends.get(row['id'], row.get('input_expires_at'))}
             for row in self._drafts().values() if isinstance(row, dict) and row.get('owner') == owner
             and row.get('category') == 'api_connections' and row.get('state') in ('awaiting-input', 'unknown')
             and category in (None, 'api_connections')]
@@ -635,6 +639,8 @@ class SettingsOrchestrator:
                    'probe: {url: public HTTPS read URL, required_fields: nonempty JSONPath array}. '
                    'Optional oauth: {token_url: public HTTPS URL, client_auth: basic or body, scope: string array}. '
                    'OAuth client id and secret are each 8-4096 characters and entered only on the input page. '
+                   'Always add guide, an object keyed by each value asked (secret, or client_id and client_secret), each '
+                   '{help, example, url, show} as the fields of the schema below describe: the owner sees only the label otherwise. '
                    'Or, for an API you will call with code_run (#1380), JSON matching this JSON Schema; code_run sees each '
                    'value as <NAME>_<FIELD> (name upper-cased, - as _); readiness is the stored values, and your code run '
                    'shows whether they work: ' + schema_text(CodeSetDraft))}

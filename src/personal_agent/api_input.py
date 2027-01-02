@@ -13,6 +13,7 @@ from .api_requests import ApiError
 from .current_context import redact_known_secrets
 from .mcp_setup import remote_url, SECRET_PATTERN, SENSITIVE
 from .messages import msg
+from .providers import ProviderError
 
 
 def reviewed_endpoints(text):
@@ -52,7 +53,7 @@ def value(store, text):
         if draft.balance_lookup and draft.balance_lookup.exchange and redact_known_secrets(store, canonical, public=public) != canonical:
             raise ValueError(msg('api_input.public_only'))
         return canonical
-    if not isinstance(data, dict) or set(data) not in (fields, fields | {'oauth'}):
+    if not isinstance(data, dict) or set(data) - {'oauth', 'guide'} != fields:
         raise ValueError(msg('api_input.connection_keys'))
     if not isinstance(data['name'], str) or not api_requests.NAME.fullmatch(data['name']) or len(data['name']) > 40:
         raise ValueError(msg('api_input.connection_name'))
@@ -85,8 +86,37 @@ def value(store, text):
         data['oauth'] = configuration(data['oauth'])
         if data['header'] != 'Authorization' or data['scheme'] != 'Bearer':
             raise ValueError(msg('api_input.oauth_bearer'))
+    if 'guide' in data:
+        from .draft_formats import FieldGuide, FormatError, validate
+        if not isinstance(data['guide'], dict) or not set(data['guide']) <= set(value_names(data)):
+            raise ValueError(msg('api_input.guide_names', names=', '.join(value_names(data))))
+        try:
+            data['guide'] = {name: validate(FieldGuide, guide).model_dump() for name, guide in data['guide'].items()}
+        except FormatError as exc:
+            raise ValueError(str(exc)) from None
     api_requests.ApiRequests(store, '')._target({'name': data['name'], 'hosts': data['hosts']}, probe['url'])
     return json.dumps(data, sort_keys=True, ensure_ascii=False, separators=(',', ':'))
+
+
+def value_names(data):
+    """What the owner enters for a draft that is not a code-run set."""
+    return ('client_id', 'client_secret') if data.get('oauth') else ('secret',)
+
+
+def asked_fields(data, kept, lang):
+    """#2365: every value one input page asks for, with its label and the draft's guidance."""
+    from .draft_formats import GUIDE_KEYS
+    if code_draft(data):
+        return [{key: item[key] for key in ('name', 'label', *GUIDE_KEYS) if item.get(key)}
+                for item in data['fields'] if item['name'] not in kept]
+    labels = {'secret': 'api_key'}
+    return [{'name': name, 'label': msg('phone_input.' + labels.get(name, name), lang=lang),
+             **(data.get('guide') or {}).get(name, {})} for name in value_names(data)]
+
+
+def stored_fields(data):
+    """The code-run fields a connection keeps: guidance belongs to the input page, not to the stored set."""
+    return [{key: item[key] for key in ('name', 'label', 'use')} for item in data['fields']]
 
 
 def code_draft(data):
@@ -285,7 +315,7 @@ def reads_update(service, draft):
     try:
         api_requests.save_slot(service.store, data['name'], data['hosts'], values, note=data['note'],
                                money=data['money'], encrypted=True, _publish=publish, _expected=row,
-                               code={'fields': data['fields'], 'reads': data['reads'],
+                               code={'fields': stored_fields(data), 'reads': data['reads'],
                                      'ledger_reads': data.get('ledger_reads') or [],
                                      'order_fields': data.get('order_fields') or [],
                                      'balance_lookup': data.get('balance_lookup')})
@@ -301,36 +331,98 @@ def miniapp_available(service):
     return check() if check is not None else secret_miniapp.available(store=service.store)
 
 
-def send_miniapp(service, session):
+def send_miniapp(service, session, offer='api_input.miniapp_offer'):
     """Offer the same fields as the Mac page with a new in-memory key."""
     data = json.loads(session.api_draft['after'])
     lang = phone_input.owner_language(service.store) or 'ko'
     label = msg('api_input.connection_label', lang=lang, name=data['name'])
-    if code_draft(data):
-        fields = [{'name': item['name'], 'label': item['label']} for item in data['fields']
-                  if item['name'] not in session.api_kept]
-        save = msg('phone_input.save_continue', lang=lang)
-    else:
-        labels = {'client_id': 'client_id', 'client_secret': 'client_secret'} if data.get('oauth') else {'secret': 'api_key'}
-        fields = [{'name': name, 'label': msg('phone_input.' + text, lang=lang)} for name, text in labels.items()]
-        save = msg('phone_input.check_connection', lang=lang)
+    fields = asked_fields(data, session.api_kept, lang)
+    texts = {name: msg('api_input.miniapp_' + name, lang=lang)
+             for name in ('too_long', 'unknown', 'open', 'example', 'expired', 'reopen')}
+    texts['no_bridge'] = msg('api_input.miniapp_open_from_button', lang=lang)
+    texts['save'] = msg('phone_input.save_continue' if code_draft(data) else 'phone_input.check_connection', lang=lang)
     key = secret_miniapp.OneTimeKey()
-    spec = {'v': 1, 'kid': key.kid, 'k': key.spki_b64u(), 'title': label, 'lang': lang, 'fields': fields,
-            'too_long': msg('api_input.miniapp_too_long', lang=lang),
-            'no_bridge': msg('api_input.miniapp_open_from_button', lang=lang), 'save': save}
-    encoded = secret_miniapp.b64u(json.dumps(spec, ensure_ascii=False, separators=(',', ':')).encode())
-    link = f'{secret_miniapp.PAGE_URL}?s={encoded}'
+    spec = {'v': 2, 'kid': key.kid, 'k': key.spki_b64u(), 'title': label, 'lang': lang, 'text': texts,
+            'draft': session.api_draft['id'], 'exp': int(session.expires)}
+
+    def page(fields):
+        encoded = json.dumps({**spec, 'fields': fields}, ensure_ascii=False, separators=(',', ':')).encode()
+        return f'{secret_miniapp.PAGE_URL}?s={secret_miniapp.b64u(encoded)}'
+    link = page(fields)
     job = service.store.job(session.api_draft['work_id'])
     if work_mode.active(service.store) or not service.telegram_surface.owns(job):
         key.destroy()
         raise ValueError(phone_input.NOT_PAIRED_TEXT) from None
     session.start_miniapp(link, key)
     minutes = max(1, int((session.expires - session.clock() + 59) // 60))
-    service.telegram.call('sendMessage', {'chat_id': job['chat_id'],
-        'text': msg('api_input.miniapp_offer', lang=lang, label=label, minutes=minutes),
-        'reply_markup': {'keyboard': [[{'text': msg('api_input.miniapp_button', lang=lang), 'web_app': {'url': link}}]],
-                         'one_time_keyboard': True, 'resize_keyboard': True}})
+    text = msg(offer, lang=lang, label=label, minutes=minutes)
+
+    def send(text, link):
+        service.telegram.call('sendMessage', {'chat_id': job['chat_id'], 'text': text,
+            'reply_markup': {'keyboard': [[{'text': msg('api_input.miniapp_button', lang=lang), 'web_app': {'url': link}}]],
+                             'one_time_keyboard': True, 'resize_keyboard': True}})
+    guided = [item for item in fields if item.get('help') or item.get('url')]
+    try:
+        send(text, link)
+    except ProviderError as exc:
+        # The guidance makes the button's address longer, and Telegram may refuse it: the same guidance then goes
+        # in the message and the page keeps the labels.  Anything but a refused request is not sent twice.
+        if not guided or exc.status != 400:
+            raise
+        session.link = page([{key: item[key] for key in ('name', 'label', 'show') if key in item} for item in fields])
+        send('\n'.join([text, '', *(' '.join(filter(None, (f"{item['label']}:", item.get('help'), item.get('url'))))
+                                    for item in guided)]), session.link)
     return msg('api_input.link_sent', lang=lang)
+
+
+def draft_for_page(service, draft_id, channel, chat_id):
+    """The draft an input page names, when this exact conversation owns it; else None."""
+    row = service.settings_orchestrator._drafts().get(draft_id)
+    job = service.store.job(row['work_id']) if isinstance(row, dict) and row.get('work_id') else None
+    if (not job or row.get('category') != 'api_connections' or row.get('channel') != channel
+            or job.get('channel') != channel or job.get('chat_id') != chat_id
+            or row.get('owner') != service.settings_owner(job)):
+        return None
+    return row
+
+
+def open_session(service, row):
+    """The live input session of ``row``, or None."""
+    session = service.phone_input_session()
+    if (session is None or session.expired() or row.get('state') != 'awaiting-input'
+            or getattr(session, 'api_draft', {}).get('id') != row['id']):
+        return None
+    return session
+
+
+def resend(service, session, offer):
+    """A fresh button and full time for the same open request, within the page's re-arm cap."""
+    if session.miniapp_rearms >= 3 or not miniapp_available(service):
+        return False
+    session.extend()
+    send_miniapp(service, session, offer)
+    return True
+
+
+def help_question(service, row):
+    """#2365: the owner's "I don't know" as the question it is, naming what the page asked for."""
+    data = json.loads(row['after'])
+    lang = phone_input.owner_language(service.store) or 'ko'
+    return msg('api_input.help_question', lang=lang, name=data['name'],
+               labels=', '.join(item['label'] for item in asked_fields(data, kept_fields(service.store, data), lang)))
+
+
+def reopen(service, row):
+    """The owner's tap on an expired page: the same confirmed change, offered again through its usual renewal."""
+    session = open_session(service, row)
+    if session is not None:
+        return None if resend(service, session, 'api_input.miniapp_offer') else msg('api_input.miniapp_closed')
+    if row.get('state') != 'expired':
+        return msg('api_input.miniapp_closed')
+    # No ``notify``: this already runs off the poll thread, and a later "checking" line would take the new button away.
+    result = service.settings_orchestrator.settle_pending(row['owner'], row['channel'], [row], True)
+    # A page that opened already told the owner with its button.
+    return None if result['state'] == 'awaiting-input' else result['response']
 
 
 def start(service, draft):
@@ -446,8 +538,7 @@ def submit(service, session, body):
         raise ValueError(msg('api_input.check_input'))
     data = json.loads(session.api_draft['after'])
     kept = getattr(session, 'api_kept', frozenset())
-    expected = ({item['name'] for item in data['fields']} - kept if code_draft(data)
-                else {'client_id', 'client_secret'} if data.get('oauth') else {'secret'})
+    expected = {item['name'] for item in data['fields']} - kept if code_draft(data) else set(value_names(data))
     if set(body) != expected:
         raise ValueError(msg('api_input.check_input'))
     refuse_probe_in_work_mode(service, data)
@@ -499,7 +590,7 @@ def submit(service, session, body):
                 values.update({name: stored[name] for name in kept})
             api_requests.save_slot(service.store, data['name'], data['hosts'], values,
                 note=data['note'], money=data['money'], encrypted=True, _publish=publish, _expected=expected,
-                code={'fields': data['fields'], 'reads': data['reads'], 'ledger_reads': data.get('ledger_reads') or [],
+                code={'fields': stored_fields(data), 'reads': data['reads'], 'ledger_reads': data.get('ledger_reads') or [],
                       'order_fields': data.get('order_fields') or [],
                                      'balance_lookup': data.get('balance_lookup')})
             response = msg('api_input.values_saved')

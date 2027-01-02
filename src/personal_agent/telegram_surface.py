@@ -32,6 +32,7 @@ from .telegram_locale import ai_text
 import hashlib
 import hmac
 import json
+import re
 import threading
 import time
 
@@ -55,6 +56,10 @@ from .quickstart_service import (APPROVE_BUTTON, BROWSER_LOGIN_PHONE_ALERT, BROW
                                  MEMORY_CANDIDATES_EXPIRED_TEXT, MEMORY_CANDIDATES_OUTDATED_TEXT, MEMORY_PROMPT_KINDS,
                                  REACTION_EVENT, TELEGRAM_PHOTO_ALBUM_SETTLE_SECONDS,
                                  TELEGRAM_RECEIVE_GRACE_SECONDS, PREPARED_IDS_PREFIX, prepared_ids, truncated_owner_message)
+
+#: #2365: what the input page sends for a button that carries no value (a sealed value has no colon).
+INPUT_SIGNAL = re.compile(r'still-input:(help|reopen):([0-9a-f]{12})')
+
 
 def tapped_label(message, data):
     """The label of the button carrying ``data`` on the tapped ``message`` ('' when not shown)."""
@@ -978,6 +983,45 @@ class TelegramSurface(ConversationSurface):
                 try:service.telegram.edit_message_reply_markup(sender,message['message_id'],{'inline_keyboard':[]})
                 except ProviderError:pass
 
+    def _receive_input_signal(self, generation, sender, message_id, action, draft_id):
+        """#2365: a button of the input page that carries no value: ``help`` or ``reopen``."""
+        from . import api_input, phone_input
+        from .telegram_locale import translate
+        service = self.service
+        channel = f'telegram:{generation}'
+        try:
+            # As for a submission: the page can be used before its confirmation finishes settling.
+            with service.settings_orchestrator._category_locks['api_connections']:
+                row = api_input.draft_for_page(service, draft_id, channel, sender)
+            cfg = service.store.config('telegram', {})
+            if work_mode.active(service.store) or not service._callback_authorized(
+                    cfg, generation, sender, {'type': 'private', 'id': sender}):
+                return
+            reply = msg('api_input.miniapp_closed')
+            if row is not None and action == 'help':
+                session = api_input.open_session(service, row)
+                if session is not None:
+                    try:
+                        api_input.resend(service, session, 'api_input.miniapp_help_offer')
+                    except Exception:
+                        LOG.info('secret mini app help button_unavailable')
+                # A fixed button, not words the owner typed: the question carries no order or payment authority.
+                with service.store.db() as db:
+                    db.execute('BEGIN IMMEDIATE')
+                    work_id = service.store.enqueue(api_input.help_question(service, row),
+                                                    f'tg:{generation}:input-help:{message_id}', channel, sender, db=db)
+                    service.telegram_turns.record_source(work_id, sender, message_id, db=db)
+                reply = None
+            elif row is not None:
+                reply = api_input.reopen(service, row)
+            LOG.info('secret mini app signal %s', action)
+            if reply:
+                service.telegram.call('sendMessage', {
+                    'chat_id': sender, 'text': translate(reply, phone_input.owner_language(service.store)),
+                    'reply_markup': {'remove_keyboard': True}})
+        except Exception as exc:
+            LOG.info('secret mini app signal failed (%s)', type(exc).__name__)
+
     def _receive_secret_input(self, generation, sender, message_id, session, key, token):
         from . import api_input, phone_input, secret_miniapp
         from .telegram_locale import translate
@@ -1071,9 +1115,11 @@ class TelegramSurface(ConversationSurface):
                     session=service.phone_input_session()
                     key=session.miniapp_key if session is not None else None
                     payload=message['web_app_data']
-                    args=(generation,sender,message.get('message_id'),session,key,
-                          payload.get('data') if isinstance(payload,dict) else None)
-                    threading.Thread(target=self._receive_secret_input,args=args,
+                    token=payload.get('data') if isinstance(payload,dict) else None
+                    signal=INPUT_SIGNAL.fullmatch(token) if isinstance(token,str) else None
+                    receive=self._receive_input_signal if signal else self._receive_secret_input
+                    args=(generation,sender,message.get('message_id'),*(signal.groups() if signal else (session,key,token)))
+                    threading.Thread(target=receive,args=args,
                                      name='agentos-telegram-secret-input',daemon=True).start()
                 return
             photo=message.get('photo') if not edited else None

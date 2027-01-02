@@ -9,6 +9,7 @@ import runpy
 import shutil
 import subprocess
 import threading
+import time
 from html.parser import HTMLParser
 from pathlib import Path
 from types import SimpleNamespace
@@ -20,12 +21,12 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import padding
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
-from personal_agent import phone_input, secret_miniapp, telegram_surface, work_mode
+from personal_agent import api_input, phone_input, secret_miniapp, telegram_surface, work_mode
 from personal_agent.api_credentials import ApiCredentials
 from personal_agent.api_requests import slots
 from personal_agent.browser_jar import MemoryKey
 from personal_agent.messages import LANGUAGES, msg
-from personal_agent.providers import ModelAdapter
+from personal_agent.providers import ModelAdapter, ProviderError
 from personal_agent.quickstart_service import AgentService
 from personal_agent.quickstart_store import QuickStore
 from fake_holdings_api import FakeHoldingsApi
@@ -34,7 +35,7 @@ from test_connect_api_input import PUBLIC
 from test_phone_input import CHAT
 
 ROOT = Path(__file__).resolve().parents[1]
-PAGE = ROOT / 'site/secret-input/v1'
+PAGE = ROOT / 'site/secret-input/v2'
 MARKER = 'synthetic-fixture-marker-for-524'
 
 
@@ -166,12 +167,14 @@ def test_round_trip_uses_existing_storage_and_resumes_work(rig, caplog):
     assert result['response'] == msg('api_input.link_sent', lang='en')
     key = session.miniapp_key
     spec = read_offer(rig.calls)
-    assert spec == {'v': 1, 'kid': key.kid, 'k': key.spki_b64u(),
+    assert spec == {'v': 2, 'kid': key.kid, 'k': key.spki_b64u(), 'draft': result['draft_id'],
+                    'exp': int(session.expires),
                     'title': msg('api_input.connection_label', lang='en', name=PUBLIC['name']), 'lang': 'en',
                     'fields': [{'name': 'secret', 'label': msg('phone_input.api_key', lang='en')}],
-                    'too_long': msg('api_input.miniapp_too_long', lang='en'),
-                    'no_bridge': msg('api_input.miniapp_open_from_button', lang='en'),
-                    'save': msg('phone_input.check_connection', lang='en')}
+                    'text': {**{name: msg('api_input.miniapp_' + name, lang='en') for name in
+                                ('too_long', 'unknown', 'open', 'example', 'expired', 'reopen')},
+                             'no_bridge': msg('api_input.miniapp_open_from_button', lang='en'),
+                             'save': msg('phone_input.check_connection', lang='en')}}
     assert rig.store.job(rig.job['id'])['status'] == 'awaiting_connection'
     assert len(rig.store.jobs()) == 1
     pem = key._private_key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
@@ -398,70 +401,203 @@ def test_asset_verification_stops_when_work_mode_switches_on(rig):
     read.assert_called_once()
 
 
-@pytest.mark.skipif(shutil.which('node') is None, reason='Node is not installed')
-@pytest.mark.parametrize('bridge', ['native', 'notify', 'web', 'none', 'oversize'])
+NEEDS_NODE = pytest.mark.skipif(shutil.which('node') is None, reason='Node is not installed')
+NODE_PAGE = """const fs = require('node:fs'), vm = require('node:vm');
+const [dir, spec, bridge, steps] = process.argv.slice(1);
+const elements = {};
+const element = () => ({ children: [], attributes: {}, append(child) { this.children.push(child); },
+    setAttribute(name, value) { this.attributes[name] = value; } });
+const document = { documentElement: {}, createElement: element, addEventListener() {},
+    getElementById: id => elements[id] ??= element() };
+const events = [];
+const window = { location: { search: '?s=' + spec } };
+window.parent = window;
+if (bridge === 'native') {
+    window.TelegramWebviewProxy = {
+        postEvent(eventType, data) { events.push({ eventType, eventData: JSON.parse(data) }); }
+    };
+} else if (bridge === 'notify') {
+    window.external = { notify(data) { events.push(JSON.parse(data)); } };
+} else if (bridge === 'web') {
+    window.parent = { postMessage(data, origin) { events.push({ ...JSON.parse(data), origin }); } };
+}
+const context = vm.createContext({ window, document, URLSearchParams, TextEncoder, TextDecoder, setTimeout() {},
+    atob, btoa, crypto: require('node:crypto').webcrypto });
+for (const name of ['seal.js', 'page.js']) vm.runInContext(fs.readFileSync(dir + '/' + name, 'utf8'), context);
+(async () => {
+    const rows = (elements.fields?.children ?? []).map(row => row.children);
+    const inputs = rows.map(row => row.at(-1));
+    for (const [action, index, value] of JSON.parse(steps)) {
+        if (action === 'type') inputs[index].value = value;
+        else if (action === 'open') rows[index].find(item => item.className === 'link').onclick();
+        else await elements[action].onclick();
+    }
+    console.log(JSON.stringify({ events, status: elements.status.textContent, save: elements.save?.textContent,
+        rows: rows.map(row => row.map(item => item.textContent ?? null)),
+        inputs: inputs.map(item => ({ type: item.type, autocomplete: item.autocomplete, disabled: !!item.disabled,
+            described: item.attributes['aria-describedby'] ?? null, value: item.value ?? '' })) }));
+})().catch(error => { console.error(error.message); process.exitCode = 1; });"""
+TEXT = {'save': 'Save', 'no_bridge': 'Open from the button', 'too_long': 'Use the Mac', 'unknown': 'I do not know',
+        'open': 'Open', 'example': 'Example', 'expired': 'Time ran out', 'reopen': 'New page'}
+
+
+def run_page(key, steps, *, bridge='native', fields=({'name': 'secret', 'label': '<literal label>'},), left=600):
+    spec = {'v': 2, 'kid': key.kid, 'k': key.spki_b64u(), 'lang': 'en', 'title': 'Fixture', 'fields': list(fields),
+            'text': TEXT, 'draft': 'a' * 12, 'exp': int(time.time()) + left}
+    return json.loads(subprocess.check_output(
+        ['node', '-e', NODE_PAGE, str(PAGE), b64(json.dumps(spec).encode()), bridge, json.dumps(steps)],
+        text=True, timeout=10))
+
+
+@NEEDS_NODE
+@pytest.mark.parametrize('bridge', ['native', 'notify', 'web', 'none'])
 def test_node_page_bridge_and_webcrypto(bridge):
     key = secret_miniapp.OneTimeKey()
-    label = '<literal label>'
-    spec = {'v': 1, 'kid': key.kid, 'k': key.spki_b64u(), 'lang': 'en', 'title': 'Fixture',
-            'fields': [{'name': 'secret', 'label': label}], 'save': 'Save',
-            'no_bridge': 'Open from the button', 'too_long': 'Use the Mac'}
-    value = '入力-标记' + (MARKER if bridge != 'oversize' else 'a' * 3000)
-    result = subprocess.check_output([
-        'node', '-e',
-        """const fs = require('node:fs'), vm = require('node:vm');
-        const [dir, spec, bridge, value] = process.argv.slice(1);
-        const elements = {};
-        const element = () => ({ children: [], append(child) { this.children.push(child); } });
-        const document = { documentElement: {}, createElement: element,
-            getElementById: id => elements[id] ??= element() };
-        const events = [];
-        const window = { location: { search: '?s=' + spec } };
-        window.parent = window;
-        if (bridge === 'native' || bridge === 'oversize') {
-            window.TelegramWebviewProxy = {
-                postEvent(eventType, data) { events.push({ eventType, eventData: JSON.parse(data) }); }
-            };
-        } else if (bridge === 'notify') {
-            window.external = { notify(data) { events.push(JSON.parse(data)); } };
-        } else if (bridge === 'web') {
-            window.parent = { postMessage(data, origin) { events.push({ ...JSON.parse(data), origin }); } };
-        }
-        const context = vm.createContext({ window, document, URLSearchParams, TextEncoder, TextDecoder,
-            atob, btoa, crypto: require('node:crypto').webcrypto });
-        for (const name of ['seal.js', 'page.js']) {
-            vm.runInContext(fs.readFileSync(dir + '/' + name, 'utf8'), context);
-        }
-        (async () => {
-            const row = elements.fields?.children[0], input = row?.children[0];
-            if (input) {
-                input.value = value;
-                await elements.save.onclick();
-            }
-            console.log(JSON.stringify({ events, status: elements.status.textContent,
-                label: row?.textContent, type: input?.type, autocomplete: input?.autocomplete,
-                cleared: input?.value === '' }));
-        })().catch(error => { console.error(error.message); process.exitCode = 1; });""",
-        str(PAGE), b64(json.dumps(spec).encode()), bridge, value,
-    ], text=True, timeout=10)
-    page = json.loads(result)
+    value = '入力-标记' + MARKER
+    page = run_page(key, [] if bridge == 'none' else [['type', 0, value], ['save']], bridge=bridge)
     events = page['events']
     if bridge == 'none':
-        assert page['status'] == spec['no_bridge']
+        assert page['status'] == TEXT['no_bridge']
         assert events == []
         return
-    assert (page['label'], page['type'], page['autocomplete']) == (label, 'password', 'off')
-    assert [event['eventType'] for event in events[:2]] == ['web_app_ready', 'web_app_expand']
-    if bridge == 'oversize':
-        assert page['status'] == spec['too_long']
-        assert len(events) == 2
-        return
-    assert len(events) == 3
-    assert events[2]['eventType'] == 'web_app_data_send'
+    assert page['rows'] == [['<literal label>', None]]
+    assert page['inputs'] == [{'type': 'password', 'autocomplete': 'off', 'disabled': False, 'described': None, 'value': ''}]
+    assert [event['eventType'] for event in events] == ['web_app_ready', 'web_app_expand', 'web_app_data_send']
     if bridge == 'web':
         assert {event['origin'] for event in events} == {'https://web.telegram.org'}
-    assert page['cleared']
     assert json.loads(key.open(events[2]['eventData']['data'])) == {'secret': value}
+
+
+@NEEDS_NODE
+def test_page_refuses_what_cannot_fit():
+    page = run_page(secret_miniapp.OneTimeKey(), [['type', 0, 'a' * 3000], ['save']])
+    assert page['status'] == TEXT['too_long']
+    assert len(page['events']) == 2
+
+
+@NEEDS_NODE
+def test_page_shows_guidance_and_opens_only_the_given_address():
+    fields = [{'name': 'ACCOUNT', 'label': 'Account', 'help': 'My page > Accounts', 'example': '12345678-01',
+               'url': 'https://records.example/keys', 'show': True},
+              {'name': 'KEY', 'label': 'Key', 'url': 'javascript:alert(1)'}]
+    page = run_page(secret_miniapp.OneTimeKey(), [['type', 1, MARKER], ['open', 0]], fields=fields)
+    assert page['rows'] == [['Account', 'My page > Accounts', 'Example: 12345678-01', 'Open (records.example)', None],
+                            ['Key', None]]
+    assert [(item['type'], item['described']) for item in page['inputs']] == [('text', 'f0h f0e'), ('password', None)]
+    assert page['events'][2:] == [{'eventType': 'web_app_open_link', 'eventData': {'url': 'https://records.example/keys'}}]
+    assert page['inputs'][1]['value'] == MARKER, 'looking a value up keeps what was typed'
+
+
+@NEEDS_NODE
+def test_page_signals_carry_no_typed_value():
+    page = run_page(secret_miniapp.OneTimeKey(), [['type', 0, MARKER], ['unknown']])
+    assert page['events'][-1] == {'eventType': 'web_app_data_send', 'eventData': {'data': 'still-input:help:' + 'a' * 12}}
+    assert MARKER not in json.dumps(page)
+
+
+@NEEDS_NODE
+def test_expired_page_offers_a_new_one_instead_of_sending_the_value():
+    page = run_page(secret_miniapp.OneTimeKey(), [['save']], left=-1)
+    assert (page['status'], page['save'], page['inputs'][0]['disabled']) == (TEXT['expired'], TEXT['reopen'], True)
+    assert page['events'][-1]['eventData'] == {'data': 'still-input:reopen:' + 'a' * 12}
+
+
+GUIDE = {'help': 'My page > Developer > Keys', 'example': 'abcd-1234', 'url': 'https://records.example/keys'}
+
+
+def signal(action, draft_id):
+    return f'still-input:{action}:{draft_id}'
+
+
+def offers(rig):
+    return [body for method, body in rig.calls if 'keyboard' in body.get('reply_markup', {})]
+
+
+def test_guidance_reaches_the_page_and_is_not_stored(rig):
+    first, *rest = CODE_SET['fields']
+    first = {**(first if isinstance(first, dict) else {'name': first}), **GUIDE, 'show': True}
+    _, session = rig.confirm({**CODE_SET, 'fields': [first, *rest]})
+    fields = read_offer(rig.calls)['fields']
+    assert {key: fields[0][key] for key in (*GUIDE, 'show')} == {**GUIDE, 'show': True}
+    assert set(fields[1]) == {'name', 'label'}
+    rig.deliver(seal(session.miniapp_key, VALUES))
+    assert all(set(item) == {'name', 'label', 'use'} for item in slots(rig.store)[CODE_SET['name']]['fields'])
+
+
+def test_guidance_of_a_single_key(rig):
+    rig.confirm({**PUBLIC, 'guide': {'secret': GUIDE}})
+    assert read_offer(rig.calls)['fields'] == [{'name': 'secret', 'label': msg('phone_input.api_key', lang='en'), **GUIDE}]
+
+
+@pytest.mark.parametrize('guide', [{'other': GUIDE}, {'secret': {**GUIDE, 'url': 'http://records.example/keys'}},
+                                   {'secret': {**GUIDE, 'url': 'https://user:pw@records.example/'}},
+                                   {'secret': {**GUIDE, 'help': 'x' * 201}}])
+def test_unusable_guidance_is_refused(rig, guide):
+    with pytest.raises(ValueError):
+        api_input.value(rig.store, json.dumps({**PUBLIC, 'guide': guide}))
+
+
+def test_guidance_moves_to_the_message_when_telegram_refuses_the_address(rig, monkeypatch):
+    sent = rig.service.telegram.call
+
+    def refuse_long(method, body, **kwargs):
+        if GUIDE['help'] in json.dumps(read_offer([(method, body)])['fields']):
+            raise ProviderError('refused', status=400)
+        return sent(method, body, **kwargs)
+    monkeypatch.setattr(rig.service.telegram, 'call', refuse_long)
+    _, session = rig.confirm({**PUBLIC, 'guide': {'secret': GUIDE}})
+    [offer] = offers(rig)
+    assert GUIDE['help'] in offer['text'] and GUIDE['url'] in offer['text']
+    assert offer['reply_markup']['keyboard'][0][0]['web_app']['url'] == session.link
+
+
+def test_i_do_not_know_asks_in_the_conversation_and_keeps_the_request_open(rig):
+    result, session = rig.confirm()
+    first = session.miniapp_key
+    rig.clock.now += 500
+    rig.deliver(signal('help', result['draft_id']))
+    assert rig.settings._drafts()[result['draft_id']]['state'] == 'awaiting-input'
+    assert session.expires == rig.clock.now + phone_input.SESSION_SECONDS
+    [asked] = [job for job in rig.store.jobs() if job['id'] != rig.job['id']]
+    assert PUBLIC['name'] in asked['message'] and msg('phone_input.api_key', lang='en') in asked['message']
+    assert not asked['owner_typed']
+    assert offers(rig)[-1]['text'].startswith('I’ll explain')
+    with pytest.raises(secret_miniapp.SecretMiniAppError, match='^used$'):
+        first.open('x')
+    rig.deliver(seal(session.miniapp_key, {'secret': MARKER}), update_id=11)
+    assert rig.settings._drafts()[result['draft_id']]['state'] == 'applied'
+
+
+def test_expired_request_is_offered_again_from_its_page(rig):
+    result, session = rig.confirm()
+    rig.clock.now += phone_input.SESSION_SECONDS + 1
+    session.finish('expired')
+    assert rig.settings._drafts()[result['draft_id']]['state'] == 'expired'
+    rig.deliver(signal('reopen', result['draft_id']))
+    fresh = rig.service.phone_input_session()
+    assert fresh is not session and len(offers(rig)) == 2
+    assert read_offer(rig.calls)['draft'] == fresh.api_draft['id'] != result['draft_id']
+    rig.deliver(seal(fresh.miniapp_key, {'secret': MARKER}), update_id=11)
+    assert ApiCredentials(rig.store).read(PUBLIC['name'], slots(rig.store)[PUBLIC['name']]) == MARKER
+
+
+@pytest.mark.parametrize('action', ['help', 'reopen'])
+def test_signals_do_nothing_for_another_chat_or_an_unknown_draft(rig, action):
+    result, session = rig.confirm()
+    expires, jobs = session.expires, len(rig.store.jobs())
+    rig.deliver(signal(action, result['draft_id']), sender=CHAT + 1, chat_id=CHAT + 1)
+    assert len(rig.calls) == 1
+    rig.deliver(signal(action, 'f' * 12), update_id=11)
+    assert rig.calls[-1][1]['text'] == msg('api_input.miniapp_closed', lang='en')
+    assert (session.expires, len(rig.store.jobs()), len(offers(rig))) == (expires, jobs, 1)
+
+
+def test_saved_request_is_not_reopened(rig):
+    result, session = rig.confirm()
+    rig.deliver(seal(session.miniapp_key, {'secret': MARKER}))
+    rig.deliver(signal('reopen', result['draft_id']), update_id=11)
+    assert len(offers(rig)) == 1
+    assert rig.settings._drafts()[result['draft_id']]['state'] == 'applied'
 
 
 def test_reviewed_assets_csp_integrity_and_release_stamp(tmp_path):
