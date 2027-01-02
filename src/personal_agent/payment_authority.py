@@ -5,6 +5,7 @@ entry point forwards here; calls within the moved code still go through the
 service so existing callers and method patches retain their behavior.
 """
 
+import functools
 import hashlib
 import json
 import threading
@@ -827,7 +828,19 @@ class PaymentAuthority:
         found=[(self.loss_caps_code(item,db),item) for item in owner_roots.capped_delegations(db,now)]
         return [(code,item) for code,item in found if code]
 
-    def _open_scopes(self, roots, db, now):
+    def listing_caps(self):
+        """#2367: ``_account_caps`` for one read-only listing, measured when a row first needs it and then reused.
+
+        Every row of a listing is told from the same ledger, so N rows need one measurement.  Only text is made
+        from it: the payment gate never takes it and measures on its own transaction at each decision.
+        """
+        @functools.cache
+        def caps():
+            with self.service.store.db() as db:
+                return tuple(self._account_caps(db,self.service.preparations.clock()))
+        return caps
+
+    def _open_scopes(self, roots, db, now, account_caps=None):
         """#1898: ``(open, refusals)``: where a run under any of ``roots`` may send an order now, and where it may not.
 
         ``open`` are ``(root, accounts)`` (None: any account); ``refusals`` are ``(code, accounts)``, one per code.  A
@@ -841,7 +854,7 @@ class PaymentAuthority:
         # account for a root of its own line.
         lines={root.get('line_id') for root in usable}
         caps=[(code,item if item.get('line_id') in lines else {**item,'capabilities':owner_roots.account_names(item,db)})
-              for code,item in self._account_caps(db,now)]
+              for code,item in (self._account_caps(db,now) if account_caps is None else account_caps())]
         opened,refused=[],[]
         for root in usable:
             names=root.get('capabilities')
@@ -861,7 +874,7 @@ class PaymentAuthority:
             merged[code]=None if names is None or merged.get(code,()) is None else sorted({*merged.get(code,()),*names})
         return opened,list(merged.items())
 
-    def run_authority(self, row, *, db=None):
+    def run_authority(self, row, *, db=None, account_caps=None):
         """#1898: the one answer to "may a run of ``row`` send an order now, and under what".
 
         The payment gate's own rules (``_payment_root``), read without an action: autonomy off asks per action; a
@@ -896,12 +909,15 @@ class PaymentAuthority:
                                                             if owner_roots.stands(root,now)
                                                             and owner_roots.line_allows(root,row.get('line_id'))]
                 if not roots:return {'key':legacy,'open':[],'refusals':[]}
-            opened,refusals=self._open_scopes(roots,db,now)
+            opened,refusals=self._open_scopes(roots,db,now,account_caps)
             return {'key':key if opened else 'payment_autonomy.run_capped','open':opened,'refusals':refusals}
 
-    def run_text(self, row, *, db=None, lang=None):
-        """#1898: what a run (and Settings) is told about its orders, from ``run_authority``."""
-        found=self.run_authority(row,db=db)
+    def run_text(self, row, *, db=None, lang=None, account_caps=None):
+        """#1898: what a run (and Settings) is told about its orders, from ``run_authority``.
+
+        ``account_caps`` is one listing's shared measurement (``listing_caps``).
+        """
+        found=self.run_authority(row,db=db,account_caps=account_caps)
         every=msg('owner_roots.standing_any',lang)
         if found['key']=='payment_autonomy.run_delegated':
             lines=[msg(found['key'],lang,accounts=', '.join(accounts or [every]),

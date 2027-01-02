@@ -1162,9 +1162,9 @@ class AgentService:
         """
         return self.payment_authority.run_authority(row,db=db)['key']
 
-    def row_payment_text(self, row, *, db=None, lang=None):
+    def row_payment_text(self, row, *, db=None, lang=None, account_caps=None):
         """#1898: the words a run and Settings are given for ``row_payment_standing``."""
-        return self.payment_authority.run_text(row,db=db,lang=lang)
+        return self.payment_authority.run_text(row,db=db,lang=lang,account_caps=account_caps)
 
     def owner_accepted_run(self, job):
         """#821 (owner decision 2026-11-14): ``job`` is the current run of a preparation the owner accepted.

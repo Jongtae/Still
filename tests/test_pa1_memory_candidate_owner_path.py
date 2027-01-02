@@ -471,7 +471,7 @@ class OwnerReachesTheCandidatePathFromTheManagementUI(_OwnerSurface):
         # The count is rendered from the refresh that already runs, so a
         # candidate arriving in the background stays discoverable.  Sliced to
         # `refresh` so the function's own definition cannot satisfy this.
-        refreshing = app[app.index('async function refresh(){'):app.index('async function status(){')]
+        refreshing = app[app.index('async function refreshSettings(){'):app.index('async function status(){')]
         self.assertIn('renderMemoryCandidateSummary(space)', refreshing)
 
     def test_the_ui_offers_no_state_that_approves_in_one_step(self):

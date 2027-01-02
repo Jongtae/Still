@@ -2678,7 +2678,8 @@ class QuickStore:
                 'deleted_candidate_count':candidate_deleted,'deleted_approval_count':approval_deleted,
                 'retained_private_copies':'unknown_outside_store','external_archives_affected':False}
 
-    def personal_space(self):
+    def personal_space(self, *, evidence=True):
+        """The owner's kept items; ``evidence`` False leaves out the count over every tool event (#2367)."""
         now=time.time()
         with self.db() as db:
             db.execute('DELETE FROM context_events WHERE expires_at<=?',(now,))
@@ -2689,9 +2690,9 @@ class QuickStore:
             memories=sorted(memories,key=lambda row:row.get('created',0),reverse=True)[:50]
             results=[dict(r) for r in db.execute('SELECT id,workspace_id,job_id,content,created FROM workspace_results ORDER BY created DESC LIMIT 50')]
             context=[dict(r) for r in db.execute('SELECT id,captured_at,source_kind,expires_at,sharing_state,source_app,source_domain FROM context_events ORDER BY captured_at DESC LIMIT 100')]
-            evidence=[dict(r) for r in db.execute("SELECT tool,status,COUNT(*) AS count FROM tool_events WHERE tool!='model' GROUP BY tool,status ORDER BY tool,status")]
+            counted={'evidence':[dict(r) for r in db.execute("SELECT tool,status,COUNT(*) AS count FROM tool_events WHERE tool!='model' GROUP BY tool,status ORDER BY tool,status")]} if evidence else {}
             candidates=[dict(r) for r in db.execute("SELECT id,job_id,memory_key,content,created,state FROM memory_candidates WHERE state='pending' ORDER BY created DESC LIMIT 50")]
-        return {'memories':memories,'memory_count':len(memories),'memory_candidates':candidates,'memory_candidate_count':len(candidates),'results':results,'result_count':len(results),'context':context,'context_count':len(context),'evidence':evidence}
+        return {'memories':memories,'memory_count':len(memories),'memory_candidates':candidates,'memory_candidate_count':len(candidates),'results':results,'result_count':len(results),'context':context,'context_count':len(context),**counted}
 
     def personal_records(self, query='', record_filter='all', limit=100, offset=0):
         if not isinstance(query,str) or len(query)>160:

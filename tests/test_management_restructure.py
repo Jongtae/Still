@@ -108,7 +108,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('nod
 const app=fs.readFileSync(process.argv[1],'utf8');
 const source=app.slice(app.indexOf('const SETTINGS_PANES='),app.indexOf('// Opening one item is page state only'));
 const history=[],loads=[],location={hash:''};
-const ctx={activeView:'tasks',activeSettings:'ai',activeTaskTab:'recent',activeItem:null,location,itemRoute:()=>null,
+const ctx={activeView:'tasks',activeSettings:'ai',activeTaskTab:'recent',activeItem:null,lastSettingsRefresh:0,location,itemRoute:()=>null,
  window:{scrollY:0,scrollTo(){}},history:{pushState:(s,t,h)=>{history.push(h);location.hash=h;},replaceState:(s,t,h)=>{location.hash=h;}},
  renderNavigation(){},loadOwnerProfile:()=>loads.push('profile'),loadSavedMemory:()=>loads.push('memory'),loadStandingDelegations:()=>loads.push('standing'),loadPreparations:()=>loads.push('preparations'),loadGoogleRevocations:()=>loads.push('google')};
 vm.createContext(ctx);vm.runInContext(source,ctx);
