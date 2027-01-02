@@ -696,13 +696,20 @@ def drive_transport(
     if not callable(opener):
         raise ValueError("The Drive HTTP opener must be callable.")
 
+    def limited():
+        """#2364: read was never connected but write is, which reads only the files made through it."""
+        def state(spec):
+            return oauth.registry.status(owner_id, spec.connector_id).state
+        return (DRIVE_WRITE_GRANT in oauth.grants and state(DRIVE_SPEC) is ConnectorState.DISCONNECTED
+                and state(DRIVE_WRITE_SPEC) is ConnectorState.CONNECTED)
+
     def transport(url):
         url = _assert_drive_url(url)
         return _authorized_call(
             oauth.store,
             oauth.registry,
             owner_id,
-            DRIVE_GRANT,
+            DRIVE_WRITE_GRANT if limited() else DRIVE_GRANT,
             oauth.now,
             lambda access_token: opener(url, {"Authorization": "Bearer " + access_token}),
             oauth=oauth,
@@ -710,6 +717,7 @@ def drive_transport(
         )
 
     transport.destination_guard = _assert_drive_url
+    transport.limited = limited
     return transport
 
 

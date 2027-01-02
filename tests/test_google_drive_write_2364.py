@@ -10,12 +10,13 @@ from urllib.parse import parse_qs, urlparse
 from cryptography.fernet import Fernet
 
 from personal_agent import connection_slots
+from personal_agent.agent_runtime import Capabilities
 from personal_agent.api_oauth import grant_unsupported
 from personal_agent.api_requests import ApiError, ApiRequests
 from personal_agent.calendar_oauth import (DRIVE_GRANT, DRIVE_SECRET_NAMESPACE, DRIVE_WRITE_GRANT, CalendarOAuth,
-                                           CalendarOAuthError, EncryptedCalendarSecretStore)
+                                           CalendarOAuthError, EncryptedCalendarSecretStore, drive_transport)
 from personal_agent.connector_contract import ConnectorRegistry, ConnectorState
-from personal_agent.google_drive_read import DRIVE_CONNECTOR_ID, DRIVE_FILE_SCOPE, DRIVE_READONLY_SCOPE, DRIVE_WRITE_CONNECTOR_ID
+from personal_agent.google_drive_read import DRIVE_CONNECTOR_ID, DRIVE_FILE_SCOPE, DRIVE_READONLY_SCOPE, DRIVE_WRITE_CONNECTOR_ID, DriveHTTPError, GoogleDriveReader
 from personal_agent.messages import msg
 from personal_agent.quickstart_service import AgentService
 from personal_agent.quickstart_store import QuickStore
@@ -87,7 +88,7 @@ class Grant(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
-        store = QuickStore(Path(temporary.name))
+        store = self.store = QuickStore(Path(temporary.name))
         self.registry = ConnectorRegistry(store, ())
         self.oauth = CalendarOAuth(
             EncryptedCalendarSecretStore(store, Fernet.generate_key(), namespace=DRIVE_SECRET_NAMESPACE),
@@ -130,6 +131,41 @@ class Grant(unittest.TestCase):
         slot = self.built()['google-drive']
         self.assertTrue(slot['read_only'])
         self.assertEqual((self.token(slot['token']), slot['write_token']), (READ, None))
+
+    def shortcut(self, name, opener, **args):
+        store = self.store
+        reader = GoogleDriveReader(drive_transport(self.oauth, 'local-owner', lambda _: {}, opener=opener))
+        caps = Capabilities(store, None, {}, None, store.enqueue('Read it', name + str(len(args))), {}, drive=reader)
+        return caps._run_drive(name, name, args, None, False)
+
+    def test_with_only_the_write_grant_the_shortcuts_reach_its_files_and_never_claim_absence(self):
+        self.complete(DRIVE_FILE_SCOPE)
+        sent = []
+
+        def found(url, headers):
+            sent.append(headers['Authorization'])
+            return json.dumps({'files': [{'id': SHEET, 'name': 'Table', 'mimeType': 'text/plain'}]}).encode()
+
+        def missing(url, headers):
+            raise DriveHTTPError(404)
+        result = self.shortcut('drive_search', found, query='Table')
+        self.assertEqual((len(result['files']), sent), (1, ['Bearer ' + WRITE]))
+        self.assertIn(DRIVE_CONNECTOR_ID, result['coverage'])
+        for result in (self.shortcut('drive_search', lambda *_: b'{"files": []}', query='Older'),
+                       self.shortcut('drive_read', missing, file_id=SHEET)):
+            self.assertEqual((result['needs_setup'], result['requires']), (True, DRIVE_CONNECTOR_ID))
+
+    def test_the_read_grant_is_used_and_trusted_when_it_is_connected(self):
+        self.complete(DRIVE_FILE_SCOPE)
+        self.complete(DRIVE_READONLY_SCOPE, DRIVE_GRANT, DRIVE_READONLY_SCOPE, READ)
+        sent = []
+
+        def none(url, headers):
+            sent.append(headers['Authorization'])
+            return b'{"files": []}'
+        result = self.shortcut('drive_search', none, query='Older')
+        self.assertEqual((result['files'], sent), ([], ['Bearer ' + READ]))
+        self.assertNotIn('coverage', result)
 
     def test_a_wider_scope_is_refused(self):
         with self.assertRaises(CalendarOAuthError):

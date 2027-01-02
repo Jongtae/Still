@@ -88,6 +88,8 @@ class GoogleDriveReader:
         if not callable(transport):
             raise ValueError('A Drive transport is required.')
         self.transport = transport
+        #: #2364: whether reads reach only the files made through the write connection.
+        self.limited = getattr(transport, 'limited', lambda: False)
 
     def _json(self, path, params):
         raw = self.transport(f'{DRIVE_API}/{path}?{urlencode(params)}')
