@@ -1036,9 +1036,10 @@ def plan_schema(workers, ask_location=False, preview=False, skills=(), prepared=
         brief['properties']['skills'] = {'type': 'array', 'items': {'type': 'string', 'enum': list(skills)}}
         brief['required'].append('skills')
     if prepared:
-        # #2360: the offered refs, or ""; named before ``reply`` is used, never a free text.
-        schema['properties']['prepared_ref'] = {'type': 'string', 'enum': ['', *prepared]}
-        schema['required'].append('prepared_ref')
+        # #2360: the offered refs, or "", never a free text.  First: output follows the schema's order, so the
+        # plan settles whether an item answers before it picks a worker to look the same thing up.
+        schema['properties'] = {'prepared_ref': {'type': 'string', 'enum': ['', *prepared]}, **schema['properties']}
+        schema['required'].insert(0, 'prepared_ref')
     if ask_location:
         # #1293: required with "" for none, as strict structured outputs need every property listed.
         schema['properties'].update(ask_location={'type': 'string'}, location_button={'type': 'string'})

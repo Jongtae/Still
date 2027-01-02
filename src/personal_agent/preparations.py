@@ -4812,6 +4812,12 @@ class Preparations:
                 (ORIGIN_DAY_PLAN, now - fresh_seconds, exclude_job, SECTION_MAX_ITEMS))]
 
 
+def days_named(row):
+    """#2360: the dates "today" and "tomorrow" meant when the item was written, so a later reader never has to count."""
+    ready = datetime.fromtimestamp(row['prepared_at'], zone(row['timezone'])).date()
+    return {'today': ready.strftime('%Y-%m-%d %a'), 'tomorrow': (ready + timedelta(days=1)).strftime('%Y-%m-%d %a')}
+
+
 def render_prepared(rows, now, redact=lambda text: text):
     """The bounded "Prepared for you" section text, or None.
 
@@ -4828,7 +4834,7 @@ def render_prepared(rows, now, redact=lambda text: text):
     for row in rows:
         answer = cut(redact(str(row.get('response') or '')), ANSWER_PREVIEW_BYTES)
         item = {'ref': 'prep:' + row['id'], 'goal': cut(redact(row['goal_text']), GOAL_PREVIEW_BYTES),
-                'prepared_at': iso(row['prepared_at'], row['timezone']), 'outcome': row['status'],
+                'prepared_at': iso(row['prepared_at'], row['timezone']), 'its_days': days_named(row), 'outcome': row['status'],
                 'repeats': row.get('recurrence') or 'no', 'answer': answer}
         if len(rendered([*items, item]).encode()) <= SECTION_MAX_BYTES:
             items.append(item)
