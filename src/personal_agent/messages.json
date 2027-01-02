@@ -3155,6 +3155,54 @@
   "ja": "下のボタンを押して、{label}に必要な情報を入力してください。入力画面は約{minutes}分で閉じます。",
   "zh": "请点击下方按钮，输入 {label}所需的信息。输入页面将在约 {minutes} 分钟后关闭。"
  },
+ "api_input.miniapp_help_offer": {
+  "ko": "찾는 방법을 바로 알려드릴게요. 값을 찾으면 아래 버튼을 눌러 {label}에 입력해 주세요. 입력 화면은 약 {minutes}분 뒤에 닫혀요.",
+  "en": "I’ll explain how to find it right away. When you have it, tap the button below to enter it for {label}. The page closes in about {minutes} minutes.",
+  "ja": "見つけ方をすぐにお伝えします。値が見つかったら、下のボタンを押して{label}に入力してください。入力画面は約{minutes}分で閉じます。",
+  "zh": "我马上说明查找方法。找到后，请点击下方按钮为 {label} 输入。输入页面将在约 {minutes} 分钟后关闭。"
+ },
+ "api_input.help_question": {
+  "ko": "{name} 연결에 넣을 값({labels})이 무엇이고 어디서 찾는지 모르겠어요. 하나씩 순서대로 알려주세요.",
+  "en": "I don’t know what the values for the {name} connection are ({labels}) or where to find them. Walk me through it step by step.",
+  "ja": "{name}の接続に入力する値（{labels}）が何で、どこで見つかるのか分かりません。順番に一つずつ教えてください。",
+  "zh": "我不知道 {name} 连接要填的值（{labels}）是什么、在哪里找。请一步一步告诉我。"
+ },
+ "api_input.miniapp_unknown": {
+  "ko": "무엇을 넣을지 모르겠어요",
+  "en": "I don’t know what to enter",
+  "ja": "何を入力すればよいか分かりません",
+  "zh": "我不知道该填什么"
+ },
+ "api_input.miniapp_open": {
+  "ko": "확인하는 페이지 열기",
+  "en": "Open the page to find it",
+  "ja": "確認できるページを開く",
+  "zh": "打开查找页面"
+ },
+ "api_input.miniapp_example": {
+  "ko": "입력 예시",
+  "en": "Example",
+  "ja": "例",
+  "zh": "示例"
+ },
+ "api_input.miniapp_expired": {
+  "ko": "시간이 지나 이 화면은 닫혔어요. 아래 버튼을 누르면 새로 열어드려요.",
+  "en": "Time ran out and this page closed. Tap below for a new one.",
+  "ja": "時間が過ぎたため、この画面は閉じられました。下のボタンで新しく開けます。",
+  "zh": "时间已过，此页面已关闭。点击下方按钮可重新打开。"
+ },
+ "api_input.miniapp_reopen": {
+  "ko": "새 입력 화면 받기",
+  "en": "Get a new page",
+  "ja": "新しい入力画面を受け取る",
+  "zh": "获取新的输入页面"
+ },
+ "api_input.guide_names": {
+  "ko": "guide의 이름은 입력받을 값과 같아야 해요: {names}",
+  "en": "guide names must match the values asked for: {names}",
+  "ja": "guide の名前は入力する値と同じにしてください: {names}",
+  "zh": "guide 的名称必须与要输入的值一致：{names}"
+ },
  "api_input.miniapp_button": {
   "ko": "인증 정보 입력",
   "en": "Enter credentials",

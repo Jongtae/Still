@@ -28,7 +28,7 @@ import subprocess
 import threading
 import time
 from html import escape
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 
 from .https_tunnel import start_tunnel
 from . import secret_miniapp, telegram_locale, work_mode
@@ -164,6 +164,12 @@ class PhoneInput:
     def expired(self, now=None):
         return (self.clock() if now is None else now) >= self.expires
 
+    def extend(self):
+        """#2365: the owner asked for help with an open page, so its time starts again."""
+        with self._lock:
+            if not self._ended.is_set():
+                self.expires = self.clock() + SESSION_SECONDS
+
     def finish(self, reason):
         """End the session once: stop the tunnel and run the end hook."""
         with self._lock:
@@ -244,6 +250,20 @@ def _js_string(text):
             .replace('\u2028', '\\u2028').replace('\u2029', '\\u2029'))
 
 
+def value_input(item, input_id, lang, use=''):
+    """#2365: one asked value with its guidance, as the phone page shows it. Every text comes from the draft, escaped."""
+    notes = [item.get('help')] + ([f"{msg('api_input.miniapp_example', lang=lang)}: {item['example']}"] if item.get('example') else [])
+    notes = [text for text in notes if text]
+    described = f' aria-describedby="{input_id}_h"' if notes else ''
+    help_text = (f'<span class="note" id="{input_id}_h">' + '<br>'.join(map(escape, notes)) + '</span>') if notes else ''
+    url = item.get('url')
+    link = (f'<a class="note" href="{escape(url)}" target="_blank" rel="noopener noreferrer">'
+            f"{msg('api_input.miniapp_open', lang=lang)} ({escape(urlsplit(url).netloc)})</a>") if url else ''
+    return (f'<label class="note" for="{input_id}">{escape(item["label"])}{use}</label>{help_text}{link}'
+            f'<input id="{input_id}" type="{"text" if item.get("show") else "password"}"{described} autocomplete="off" '
+            'spellcheck="false" maxlength="4096">')
+
+
 def page(session, nonce):
     """The phone page: one mobile page, no external resources; it talks only to its own API."""
     lang = owner_language(session._store)
@@ -257,11 +277,14 @@ def page(session, nonce):
     script = f'''$('file').onchange=async()=>{{const f=$('file').files[0];if(!f)return;if(f.size>{MAX_CLIENT_CHARS}){{say('{_js_string(msg('phone_input.file_too_large', lang=lang))}');return}}$('json').value=await f.text()}};
 $('save').onclick=async()=>{{const d=await post('{CLIENT_PATH}',{{client_json:$('json').value}});if(d&&d.ok)end('{_js_string(msg('phone_input.client_saved', lang=lang))}');else say(d&&d.error||'{_js_string(msg('phone_input.save_failed', lang=lang))}')}};'''
     if session.kind == API_SLOT:
+        from .api_input import asked_fields
+        draft = json.loads(session.api_draft['after'])
+        values = {item['name']: item for item in asked_fields(draft, getattr(session, 'api_kept', ()), lang)}
+        plain = values.get('secret') or {'label': msg('phone_input.api_key', lang=lang)}
         body = f'''<p class="note">{msg('phone_input.api_instructions', lang=lang)}</p>
-<label class="note" for="secret">{msg('phone_input.api_key', lang=lang)}</label><input id="secret" type="password" autocomplete="off" spellcheck="false" maxlength="4096">
+{value_input(plain, 'secret', lang)}
 <button id="save" class="main">{msg('phone_input.check_connection', lang=lang)}</button>'''
         script = f'''$('save').onclick=async()=>{{const b=$('save');b.disabled=true;try{{const d=await post('{API_PATH}',{{secret:$('secret').value}});if(d&&d.ok){{$('secret').value='';end(d.response||'{_js_string(msg('phone_input.connection_verified', lang=lang))}')}}else say(d&&d.error||'{_js_string(msg('phone_input.connection_failed', lang=lang))}');}}finally{{b.disabled=false;}}}};'''
-        draft = json.loads(session.api_draft['after'])
         if draft.get('fields'):
             # #1380: one masked input per named value of a code-run secret set. Labels come from the
             # AI's draft (escaped); names are validated UPPER_SNAKE identifiers.
@@ -271,8 +294,7 @@ $('save').onclick=async()=>{{const d=await post('{CLIENT_PATH}',{{client_json:$(
             kept = [item for item in draft['fields'] if item['name'] in getattr(session, 'api_kept', ())]
             asked = [item for item in draft['fields'] if item not in kept]
             inputs = '\n'.join(
-                f'<label class="note" for="f_{item["name"]}">{escape(item["label"])} · {uses[item["use"]]}</label>'
-                f'<input id="f_{item["name"]}" type="password" autocomplete="off" spellcheck="false" maxlength="4096">'
+                value_input(item, f'f_{item["name"]}', lang, f' · {uses[item["use"]]}')
                 for item in asked)
             hosts = escape(', '.join(draft['hosts']))
             kept_note = ('<p class="note">' + msg('phone_input.kept_values', lang=lang, labels=escape(", ".join(item["label"] for item in kept))) + '</p>\n') if kept else ''
@@ -285,8 +307,8 @@ $('save').onclick=async()=>{{const d=await post('{CLIENT_PATH}',{{client_json:$(
                       f"else say(d&&d.error||'{_js_string(msg('phone_input.save_failed', lang=lang))}');}}finally{{b.disabled=false;}}}};")
         elif draft.get('oauth'):
             body = f'''<p class="note">{msg('phone_input.oauth_instructions', lang=lang)}</p>
-<label class="note" for="client">{msg('phone_input.client_id', lang=lang)}</label><input id="client" type="password" autocomplete="off" spellcheck="false" maxlength="4096">
-<label class="note" for="secret">{msg('phone_input.client_secret', lang=lang)}</label><input id="secret" type="password" autocomplete="off" spellcheck="false" maxlength="4096">
+{value_input(values['client_id'], 'client', lang)}
+{value_input(values['client_secret'], 'secret', lang)}
 <button id="save" class="main">{msg('phone_input.check_connection', lang=lang)}</button>'''
             script = f'''$('save').onclick=async()=>{{const b=$('save');b.disabled=true;try{{const d=await post('{API_PATH}',{{client_id:$('client').value,client_secret:$('secret').value}});if(d&&d.ok){{$('client').value='';$('secret').value='';end(d.response||'{_js_string(msg('phone_input.connection_verified', lang=lang))}')}}else say(d&&d.error||'{_js_string(msg('phone_input.connection_failed', lang=lang))}');}}finally{{b.disabled=false;}}}};'''
 

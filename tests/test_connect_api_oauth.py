@@ -240,12 +240,18 @@ class OAuthSlots(unittest.TestCase):
         case.setUp()
         self.addCleanup(case.doCleanups)
         metadata = {**PUBLIC, 'hosts': ['records.example'], 'subject_field': '$.account',
-                    'subject_value': 'account-a', 'probe': {'url': URL, 'required_fields': ['$.result']}, 'oauth': SPEC}
+                    'subject_value': 'account-a', 'probe': {'url': URL, 'required_fields': ['$.result']}, 'oauth': SPEC,
+                    'guide': {'client_id': {'help': 'Console > Keys', 'url': 'https://records.example/keys', 'show': True}}}
         case.service.api_input_transport = self.transport
         _, session, cookie = case.open_input(metadata)
         status, page, _ = case.request(f'{phone_input.PAGE_PATH}?code={session.code}', cookie=cookie)
         self.assertEqual(status, 200)
         self.assertIn('client_id', page.decode())
+        # #2365: the page on this Mac shows the same guidance, escaped, and a value marked not secret stays readable.
+        self.assertIn('Console &gt; Keys', page.decode())
+        self.assertIn('href="https://records.example/keys"', page.decode())
+        self.assertRegex(page.decode(), r'<input id="client" type="text"')
+        self.assertRegex(page.decode(), r'<input id="secret" type="password"')
         status, body, _ = case.request(f'{phone_input.API_PATH}?code={session.code}', 'POST', PAIR,
                                        cookie=cookie, tunneled=False)
         self.assertEqual(status, 200, body)

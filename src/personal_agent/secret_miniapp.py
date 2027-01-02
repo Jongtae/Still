@@ -17,11 +17,11 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from . import work_mode
 from .providers import NoRedirect
 
-PAGE_URL = 'https://jongtae.github.io/Still/secret-input/v1/'
+PAGE_URL = 'https://jongtae.github.io/Still/secret-input/v2/'
 PAGE_SHA256 = {
-    'index.html': '4e737713557fe63f05fcc27f37910e337f9fa5d4929fb9b3390b1ae6231573b5',
+    'index.html': '12ebd70ee1a30d56bc3a845e1c0608db0507733111233ab80207c355e8523e8a',
     'seal.js': '6b64966827c05dbeca3865a061e9319cae404cb61e3f569edbfc897ac953a3b3',
-    'page.js': '49f6f6953499d2cb4b026d167b1ce885125a086d3c2bcda74ce7e7fb3540f099',
+    'page.js': 'fae6aab94ba112b5f158245667debf4889ee52d0d6bc6a93317eb0680bde282f',
 }
 MAX_DATA_BYTES = 4096
 _CACHE_SECONDS = 180

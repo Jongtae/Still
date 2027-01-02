@@ -149,6 +149,14 @@ The negative tests hold the threat model above. All run with injected Telegram t
 - Fallbacks stay: when the Mini App path is unavailable, Still uses the Mac-only page, as #520 does today.
 - The Google client JSON page (`google-client`) is out of scope. It takes a file, which `sendData`'s 4096 bytes and the JWE overhead do not reliably carry. It keeps its tunnel.
 
+## Guidance, help and reopening (#2365)
+
+The page is served from `site/secret-input/v2/`. `v1` stays for installs that pin it. Everything above still holds; the page adds:
+
+- **Guidance.** A draft can give each value `help`, `example`, `url` and `show`. They are public text, pass the draft's secret check, are in the confirmed draft, and are not stored with the connection. `show` leaves a value that is not secret readable while typed; it is still sealed. `url` must be a public https address without a query, its host is shown on the button, and it opens through Telegram's `web_app_open_link`. Nothing typed goes into it.
+- **Two signals without a value.** `still-input:help:<draft>` and `still-input:reopen:<draft>` come through `web_app_data` from the paired chat only, and only for a draft of that conversation. `help` starts an ordinary Work with a fixed question, which carries no order or payment authority, and sends a new button with a new key and full time, within the existing cap of three. `reopen` renews the same confirmed draft through the usual renewal, with its stale-state checks.
+- **Long addresses.** When Telegram refuses the button's address, the guidance goes in the message and the page keeps the labels.
+
 ## Decisions for the owner
 
 1. **Tunnel for API secrets.** Recommended: when Telegram is paired, the Mini App replaces the tunnel for API secret input, and the tunnel stays only for the Google client page. Alternative: keep the tunnel as a second fallback after the Mini App.

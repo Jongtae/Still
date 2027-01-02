@@ -15,8 +15,8 @@ import json
 import re
 from typing import Annotated, Literal
 
-from pydantic import (BaseModel, BeforeValidator, ConfigDict, Field, ValidationError, ValidationInfo, model_serializer,
-                      model_validator)
+from pydantic import (BaseModel, BeforeValidator, ConfigDict, Field, ValidationError, ValidationInfo, field_validator,
+                      model_serializer, model_validator)
 
 from . import api_requests
 from .api_credentials import FIELD, MAX_FIELDS, MAX_VALUE_CHARS
@@ -62,7 +62,41 @@ def _public(hosts):
 Host = Annotated[str, Field(pattern=HOST_PATTERN, max_length=259)]
 
 
-class SecretField(BaseModel):
+#: #2365: what the input page tells the owner about one value, beside its label.
+GUIDE_KEYS = ('help', 'example', 'url', 'show')
+
+
+class FieldGuide(BaseModel):
+    """How the owner finds one value, written by the AI from the service's own documentation; public text only."""
+    model_config = ConfigDict(strict=True, extra='forbid')
+
+    help: str = Field(default='', max_length=200,
+                      description='always give it: what this value is and the exact menu path where the owner finds or '
+                                  "issues it, in the owner's language, from the service's documentation")
+    example: str = Field(default='', max_length=60, description='made-up value showing the shape, never a real one')
+    url: str = Field(default='', max_length=200, description='https page where it is found or issued; no query')
+    show: bool = Field(default=False, description='true only when the value is not secret, such as an account number: '
+                                                  'it stays readable while typed')
+
+    @field_validator('help', 'example', mode='before')
+    @classmethod
+    def _one_line(cls, value):
+        return ' '.join(value.split()) if isinstance(value, str) else value
+
+    @field_validator('url')
+    @classmethod
+    def _public_page(cls, value):
+        from .mcp_setup import remote_url
+        return remote_url(value) if value else value
+
+    @model_serializer(mode='wrap')
+    def _without_empty_guide(self, handler):
+        # A field without guidance keeps its earlier canonical form (and draft digest).
+        data = handler(self)
+        return {key: value for key, value in data.items() if value or key not in GUIDE_KEYS}
+
+
+class SecretField(FieldGuide):
     """One value the owner enters on the one-time input page; code_run sees it as ``<SET>_<NAME>``."""
     model_config = ConfigDict(strict=True, extra='ignore')
 
@@ -84,7 +118,8 @@ class SecretField(BaseModel):
             return item
         name = re.sub(r'[\s-]+', '_', item['name'].strip()).upper()
         return {'name': name, 'label': ' '.join(str(item.get('label') or name).split()),
-                'use': item.get('use') or 'header_or_body'}
+                'use': item.get('use') or 'header_or_body',
+                **{key: item[key] for key in GUIDE_KEYS if item.get(key) is not None}}
 
 
 #: #1831: the figures a ledger read may name; ``executions`` counts the records its path reaches.
