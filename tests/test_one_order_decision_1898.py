@@ -231,3 +231,33 @@ def test_reading_the_balance_ends_the_unmeasured_reason_1998(case):
     assert reason in c.service.row_payment_text(c.preps.get(row['id']))
     observe(c, line, 1000)
     assert reason not in c.service.row_payment_text(c.preps.get(row['id']))
+
+
+@pytest.mark.parametrize('state', sorted(STATES))
+def test_one_listing_measures_the_loss_caps_once_and_says_what_each_row_alone_says(case, state, monkeypatch):
+    """#2367: every row of a listing is told from one measurement; the gate never takes it."""
+    c = case
+    line = open_line(c, 'Account')
+    STATES[state](c, line)
+    rows = [c.preps.get(line_row(c, line)['id']) for _ in range(3)]
+    alone = [c.service.row_payment_text(row) for row in rows]
+    authority = c.service.payment_authority
+    measured, real = [], authority._cap_measurements
+    monkeypatch.setattr(authority, '_cap_measurements', lambda *args: measured.append(1) or real(*args))
+    listed = c.service.settings_orchestrator._preparations()['cancel']['value_label']
+    assert all(text in listed for text in alone)
+    assert len(measured) == (1 if state.startswith('capped') else 0)
+
+
+def test_the_gate_measures_again_after_a_listing(case):
+    """#2367: a cap reached after a listing was read refuses the next order."""
+    c = case
+    line = open_line(c, 'Account')
+    capped_measured(c, line)
+    row = line_row(c, line)
+    run = run_of(c, row)
+    caps = c.service.payment_authority.listing_caps()
+    assert caps() == ()
+    observe(c, line, 850)
+    assert caps() == ()  # the listing keeps its one measurement
+    assert not authorize(c, run, binding(run, argument='buy 1'))

@@ -839,3 +839,10 @@ html:lang(ko){word-break:keep-all;overflow-wrap:break-word}
 .profile-group .settings-state:empty{display:none}
 .profile-group .settings-row{grid-template-columns:minmax(0,1fr) auto}
 .profile-group .settings-row-description{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+/* #2367: before the first answer a view says it is loading, so it never looks empty. */
+.loading-state{display:grid;gap:12px;padding:var(--sp-5) 0;color:var(--muted);font-size:var(--fs-2)}
+.loading-state[hidden]{display:none}
+.loading-line{display:block;height:44px;border-radius:var(--r-1);background:var(--line);opacity:.5}
+.loading-line:last-child{width:60%}
+.loading-state.failed .loading-line{display:none}
+#view-settings.loading .settings-pane{display:none}

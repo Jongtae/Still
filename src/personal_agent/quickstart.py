@@ -1046,13 +1046,23 @@ def make_handler(service, public_hosts=(), public_access_token=''):
                 return self.reply(200,service.workspace(path.rsplit('/',1)[-1]))
             if path=='/api/state':return self.reply(200,self.state_view())
             if path=='/api/refresh':
-                # #1737: the page's periodic refresh as one request, not six.
-                # Each part is what its own endpoint returns.
+                # #1737: the page's periodic refresh.  #2367: in two parts, so Activity is shown without waiting
+                # for Settings; no part asks for both.  Only what the page reads is sent.
+                part=parse_qs(parts.query).get('part',[''])[0]
+                if part not in ('','activity','settings'):return self.reply(404,{'error':msg('quickstart.path_not_found')})
                 with store.reading():
-                    return self.reply(200,{'tasks':service.task_progress(),'home':service.home(),
-                                           'state':self.state_view(),'personal_space':store.personal_space(),
-                                           'owner_model':service.owner_model_request({'operation':'read'}),
-                                           'folder_requests':self.folder_requests_view()})
+                    view={'state':{}}
+                    if part!='settings':
+                        home=service.home()
+                        home.pop('conversation',None)
+                        view.update(tasks=service.task_progress(),home=home)
+                        view['state']['jobs']=service.owner_jobs(store.jobs())
+                    if part!='activity':
+                        view.update(personal_space=store.personal_space(evidence=False),
+                                    owner_model=service.owner_model_request({'operation':'read'}),
+                                    folder_requests=self.folder_requests_view())
+                        view['state'].update(settings=service.settings(),tool_events=store.recent_tool_events())
+                    return self.reply(200,view)
             self.reply(404,{'error':msg('quickstart.path_not_found')})
 
         def state_view(self):

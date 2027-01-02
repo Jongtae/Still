@@ -751,7 +751,7 @@ class SettingsOrchestrator:
             return msg('settings_orchestrator.waiting_line' if row.get('line_id') else 'settings_orchestrator.waiting_start')
         return self._preparation_states().get(row['state'], row['state'])
 
-    def _preparation_label(self, row, full=True, home_zone=..., brief=True):
+    def _preparation_label(self, row, full=True, home_zone=..., brief=True, account_caps=None):
         """One reservation as the owner reads it: the full summary, or (#904) its title and schedule.
 
         #1614: ``brief`` False leaves out the run's brief (the AI's instruction) for text the owner reads;
@@ -765,7 +765,7 @@ class SettingsOrchestrator:
         label = f"{redact_known_secrets(self.store, text)} ({self._preparation_state(row)})"
         if full and row.get('state') in prep.ACTIVE_STATES and row.get('kind') == prep.KIND_PREPARE:
             # #1262: whether its runs may pay, by the same rule the payment gate applies.
-            label += ' ' + self.service.row_payment_text(row)
+            label += ' ' + self.service.row_payment_text(row, account_caps=account_caps)
         if full and brief and row.get('check_spec'):
             label += ' ' + self._check_status_text(row, home_zone)
         if full and (under := self._preparation_under(row)):
@@ -852,7 +852,9 @@ class SettingsOrchestrator:
         home_zone = self.service.home_zone()  # #1389: read once per snapshot, not once per label
         labels = {row["id"]: self._preparation_label(row, full=False, home_zone=home_zone) for row in rows}
         # #904: the complete reservation list belongs only on cancel, not every operation/option.
-        listed = "\n".join(self._preparation_label(row, home_zone=home_zone) for row in rows) or msg('label.none')
+        caps = self.service.payment_authority.listing_caps()  # #2367: one measurement for every row
+        listed = "\n".join(self._preparation_label(row, home_zone=home_zone, account_caps=caps)
+                           for row in rows) or msg('label.none')
         formats = self._preparation_formats()
         result = {}
         for operation, ids in operations.items():
@@ -874,7 +876,9 @@ class SettingsOrchestrator:
                 if not rows:
                     raise SettingsError(msg('settings_orchestrator.reservation_unknown'))
             payments = {}
-            entries = [self._reservation_entry(row, operations, payments, home_zone, whole=bool(reservation)) for row in rows]
+            caps = self.service.payment_authority.listing_caps()  # #2367: one measurement for every row
+            entries = [self._reservation_entry(row, operations, payments, home_zone, whole=bool(reservation),
+                                               account_caps=caps) for row in rows]
         except SettingsError:
             raise
         except Exception:
@@ -885,7 +889,7 @@ class SettingsOrchestrator:
                                for name in operations if any(name in entry['can'] for entry in entries)},
                 **({} if reservation else {'note': msg('settings_orchestrator.reservations_note')})}
 
-    def _reservation_entry(self, row, operations, payments, home_zone, *, whole):
+    def _reservation_entry(self, row, operations, payments, home_zone, *, whole, account_caps=None):
         from . import preparations as prep
         from .current_context import redact_known_secrets
         def clean(text):
@@ -902,7 +906,8 @@ class SettingsOrchestrator:
         entry.update(offer=clean(row.get('offer_text')), brief=brief, under=self._preparation_under(row))
         if row['state'] in prep.ACTIVE_STATES and row['kind'] == prep.KIND_PREPARE:
             # #1262: whether its runs may pay, by the same rule the payment gate applies.
-            entry['payment'] = payments.setdefault(self.service.row_payment_text(row), f'p{len(payments) + 1}')
+            entry['payment'] = payments.setdefault(self.service.row_payment_text(row, account_caps=account_caps),
+                                                   f'p{len(payments) + 1}')
         if row.get('check_spec'):
             entry['check'] = self._check_status_text(row, home_zone)
         return {key: value for key, value in entry.items() if value or key == 'can'}

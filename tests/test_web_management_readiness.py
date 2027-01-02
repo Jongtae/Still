@@ -198,9 +198,9 @@ assert.equal(ctx.activeView,'settings');assert.equal(ctx.activeSettings,'ai','it
 
     def test_oauth_refresh_and_file_drafts_have_independent_stale_guards(self):
         app = (ROOT / 'src/personal_agent/web/app.js').read_text()
-        self.assertIn('if(refreshing){refreshQueued=true;return;}', app)
+        self.assertIn('if(refreshing){if(!poll)refreshQueued=true;return;}', app)
         self.assertIn('if(refreshQueued){refreshQueued=false;void refresh();}', app)
-        hydration = app[app.index('if(requestedRootsRevision===rootsLoadRevision)'):app.index("$('task-refresh-state').textContent=t('방금 확인')")]
+        hydration = app[app.index('if(requestedRootsRevision===rootsLoadRevision)'):app.index('async function status(){')]
         for draft in ('root-path-input', 'workspace-reference-input', 'file-workspace-path'):
             self.assertNotIn(f"$('{draft}').value", hydration)
         self.assertIn('if(requestedRootsRevision===rootsLoadRevision)renderRootList(', hydration)
