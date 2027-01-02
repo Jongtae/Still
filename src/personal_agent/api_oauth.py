@@ -8,6 +8,7 @@ import base64
 import json
 import math
 import re
+import secrets
 from urllib.parse import quote_plus
 
 from oauthlib.oauth2 import BackendApplicationClient
@@ -28,6 +29,24 @@ def configuration(value):
         raise ValueError('토큰 발급 주소, basic/body 인증 방식, 요청 범위를 확인하세요.')
     return {'token_url': remote_url(value['token_url']), 'client_auth': value['client_auth'],
             'scope': sorted(set(value['scope']))}
+
+
+def grant_unsupported(value, transport, timeout=10):
+    """#2364: whether the token endpoint says it does not take client credentials at all.
+
+    Asked before the owner is: RFC 6749 §5.2 names this answer ``unsupported_grant_type``, and it does not
+    depend on the credentials, so random placeholders are sent and no owner value.  Any other answer
+    (``invalid_client`` above all), or none, leaves the connection to its ordinary readiness check.
+    """
+    spec = configuration(value)
+    try:
+        url, headers, body = BackendApplicationClient('still-' + secrets.token_hex(8)).prepare_token_request(
+            spec['token_url'], include_client_id=True, client_secret=secrets.token_hex(16))
+        _status, _headers, raw = transport('POST', url, dict(headers), body.encode(), timeout)
+        answer = json.loads(raw.decode('utf-8'))
+    except Exception:
+        return False
+    return isinstance(answer, dict) and answer.get('error') == 'unsupported_grant_type'
 
 
 def _token_slot(slot, reference):

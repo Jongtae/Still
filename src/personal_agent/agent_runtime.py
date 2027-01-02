@@ -4122,22 +4122,30 @@ class Capabilities:
   # call; a missing or expired connection is setup-required, typed like the
   # calendar read, so the service can park the Work for one connection.
   from .calendar_oauth import CalendarOAuthError
-  from .google_drive_read import DRIVE_CONNECTOR_ID, DriveHTTPError, DriveReadError
+  from .google_drive_read import DRIVE_CONNECTOR_ID, DRIVE_WRITE_CONNECTOR_ID, DriveHTTPError, DriveReadError
   unconnected=_HostOnlyResult(needs_setup=True,requires=DRIVE_CONNECTOR_ID,files=[],next_step=DRIVE_UNCONNECTED)
   if self.drive is None:return unconnected
+  # #2364: with only the write connection, reads reach the files made through it.  Not finding one there says
+  # nothing about the owner's other files, so it asks for the read connection instead of reporting absence.
+  limited=getattr(self.drive,'limited',lambda:False)()
+  expired=_HostOnlyResult({**unconnected,'requires':DRIVE_WRITE_CONNECTOR_ID}) if limited else unconnected
   try:
    result=(self.drive.search(args.get('query','')) if name=='drive_search' else self.drive.read(args.get('file_id','')))
   except CalendarOAuthError as exc:
-   if exc.reason in ('connection_required','reauth_required'):return unconnected
+   if exc.reason in ('connection_required','reauth_required'):return expired
    raise ToolError(msg('agent_runtime.drive_unavailable'),'drive_unavailable') from None
   except DriveHTTPError as exc:
    # #2240: the transport already marked the grant as needing sign-in again, as the calendar's first refused read (#2139).
-   if exc.status==401:return unconnected
+   if exc.status==401:return expired
+   if exc.status==404 and limited:return unconnected
    if exc.status==404:raise ToolError(msg('agent_runtime.drive_file_not_found'),'drive_not_found') from None
    if exc.status==403:raise ToolError(msg('agent_runtime.drive_file_forbidden'),'drive_forbidden') from None
    raise ToolError(msg('agent_runtime.drive_not_responding'),'drive_unavailable') from None
   except DriveReadError as exc:
    raise ToolError(str(exc),exc.reason) from None
+  if limited and name=='drive_search':
+   if not result.get('files'):return unconnected
+   result={**result,'coverage':'only files made through google-drive-write; the owner\'s other files need google-drive'}
   return self._from_private('owner-drive',self._shortcut_read(name,result,'files'))
 
  def _run_browser_history_search(self,tool_id,name,args,action,settings_draft_only):

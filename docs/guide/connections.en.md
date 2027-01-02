@@ -50,7 +50,7 @@ Still's own Google connection is optional and uses an OAuth client you control. 
 
 ### Create and connect your client
 
-In [Google Cloud](https://console.cloud.google.com/), create or select a project, enable the Drive, Gmail and Calendar APIs you need, and configure its OAuth audience and requested scopes. Follow Google's current [production-readiness guidance](https://developers.google.com/identity/protocols/oauth2/production-readiness/overview), including any applicable consent, branding, verification and organization requirements. Do not invent a privacy-policy URL or treat publishing status as a verification exemption.
+In [Google Cloud](https://console.cloud.google.com/), create or select a project, enable the Drive, Sheets, Docs, Gmail and Calendar APIs you need, and configure its OAuth audience and requested scopes. Follow Google's current [production-readiness guidance](https://developers.google.com/identity/protocols/oauth2/production-readiness/overview), including any applicable consent, branding, verification and organization requirements. Do not invent a privacy-policy URL or treat publishing status as a verification exemption.
 
 For Still's shared-client route, create a **Desktop app** OAuth client and download its JSON. In local Settings → External connections → own Google client, upload or paste that JSON into the dedicated client form. Alternatively, set `AGENTOS_GOOGLE_CLIENT_FILE`; that environment file takes precedence over a saved client. Connect each service separately from this computer and review Google's consent screen. A phone cannot reach the host's loopback callback.
 
@@ -61,13 +61,14 @@ Google's [OAuth documentation](https://developers.google.com/identity/protocols/
 | Connection | What it permits in Still |
 | --- | --- |
 | Drive read | Search and read Drive content. Google Docs, Sheets and Slides are returned as text; supported downloaded documents are extracted locally. It does not authorize Drive writes. |
+| Drive files | Separately connected and opt-in (`drive.file`). Creates documents, spreadsheets and folders and changes only the files made through this connection. Changing other files, sharing, uploading file contents and permanent deletion are unavailable. Spreadsheets and documents also need the Google Sheets and Google Docs APIs enabled in your Google Cloud project. |
 | Gmail read | Search and read mail. It does not authorize sending or mailbox changes. |
 | Gmail modify | Separately connected, opt-in mailbox organizing, introduced in v0.3.0. Sending remains unavailable. |
 | Gmail filters | Separately connected, opt-in filter creation, introduced in v0.4.0. A forwarding filter is refused. An existing modify grant does not silently become this grant. |
 | Calendar read | Read events and the calendar list under the granted read scopes. |
 | Calendar write | Create, change, move or delete events through the allowed Calendar API paths. Still forces `sendUpdates=none`; it does not send attendee invitation/update emails. |
 
-Read access never becomes write access. For the shared-client setup, the local entry points are `/google-drive-connect`, `/google-gmail`, `/google-calendar?grant=read` and `/google-calendar?grant=write` on `http://127.0.0.1:8787`. Use Settings for the additional Gmail grants and inspect the actual granted scopes.
+Read access never becomes write access. For the shared-client setup, the local entry points are `/google-drive-connect`, `/google-drive-connect?grant=write`, `/google-gmail`, `/google-calendar?grant=read` and `/google-calendar?grant=write` on `http://127.0.0.1:8787`. Use Settings for the additional Gmail grants and inspect the actual granted scopes.
 
 The old Calendar draft-and-approval flow was removed in v0.3.0. With a valid Calendar write connection, the owner's AI now makes the supported changes without a separate per-change approval. It does not share calendars, create/delete calendars, import events or register watches. A refused change reports the provider's reason. Do not follow historical instructions that promise every calendar change will stop at a draft preview. The [release manifest](../release-manifest.json) records this transition and the limits of live evidence.
 

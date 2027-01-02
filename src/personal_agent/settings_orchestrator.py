@@ -634,6 +634,8 @@ class SettingsOrchestrator:
                    'For a new connection, JSON: name, hosts, header, scheme, money(boolean), note, subject_field/subject_value(null or strings), '
                    'probe: {url: public HTTPS read URL, required_fields: nonempty JSONPath array}. '
                    'Optional oauth: {token_url: public HTTPS URL, client_auth: basic or body, scope: string array}. '
+                   'oauth is client credentials: the app acts as itself, so it never reaches a person\'s own account data, '
+                   'which needs that person\'s consent through a connection Still already offers or the service\'s own sign-in. '
                    'OAuth client id and secret are each 8-4096 characters and entered only on the input page. '
                    'Or, for an API you will call with code_run (#1380), JSON matching this JSON Schema; code_run sees each '
                    'value as <NAME>_<FIELD> (name upper-cased, - as _); readiness is the stored values, and your code run '
@@ -1535,6 +1537,12 @@ class SettingsOrchestrator:
             raise SettingsError(STALE_MESSAGE)
         if after == self._shown_before(category, setting, before):
             raise SettingsError(msg('settings_orchestrator.setting_unchanged', label=_CHANGE_LABELS[category, setting], value=self._describe(category, setting, after, row)))
+        if (category, setting) == ('api_connections', 'connect'):
+            from .api_input import refuse_unsupported_grant
+            try:
+                refuse_unsupported_grant(self.service, after)
+            except ValueError as exc:
+                raise SettingsError(str(exc)) from None
         exact_values = ''
         exact_catalog = False  # whether ``exact_values`` is Still's own catalog lines
         if (category, setting) == ("skills", "add"):

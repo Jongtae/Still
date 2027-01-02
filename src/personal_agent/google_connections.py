@@ -13,13 +13,13 @@ from contextlib import ExitStack
 from . import work_status as ws
 from .agent_runtime import MEMORY_OWNER
 from .calendar import CALENDAR_CONNECTOR_ID, CALENDAR_WRITE_CONNECTOR_ID
-from .calendar_oauth import GMAIL_FILTERS_GRANT, GMAIL_MODIFY_GRANT
+from .calendar_oauth import DRIVE_GRANT, DRIVE_WRITE_GRANT, GMAIL_FILTERS_GRANT, GMAIL_MODIFY_GRANT
 from .connector_contract import ConnectorContractError
 from .connector_revocation import (GoogleConnectionRevoker, RevocationError,
                                    google_revoke_transport, registry_connection)
 from .conversation_handoff import ConnectorHandoff, ConversationHandoffError
 from .gmail import GMAIL_FILTERS_CONNECTOR_ID, GMAIL_CONNECTOR_ID, GMAIL_MODIFY_CONNECTOR_ID, GmailError
-from .google_drive_read import DRIVE_CONNECTOR_ID
+from .google_drive_read import DRIVE_CONNECTOR_ID, DRIVE_WRITE_CONNECTOR_ID
 from .messages import msg
 from .quickstart_service import GMAIL_PROVEN_CALLBACK_REASONS
 
@@ -48,6 +48,7 @@ class GoogleConnections:
         # #1172: which connections run on the owner's own Google client.
         own={cid for cid,holder in ((GMAIL_CONNECTOR_ID,service.gmail),(CALENDAR_CONNECTOR_ID,service.calendar_oauth),
                                      (CALENDAR_WRITE_CONNECTOR_ID,service.calendar_oauth),(DRIVE_CONNECTOR_ID,service.drive_oauth),
+                                     (DRIVE_WRITE_CONNECTOR_ID,service.drive_oauth),
                                      (GMAIL_MODIFY_CONNECTOR_ID,service.gmail_modify_oauth),(GMAIL_FILTERS_CONNECTOR_ID,service.gmail_modify_oauth))
              if service.google_client_id and holder is not None and getattr(holder,'client_id',None)==service.google_client_id}
         return [{**row,'source':'own-client'} if row.get('connector_id') in own else row for row in rows]
@@ -133,6 +134,8 @@ class GoogleConnections:
         if service.drive_oauth:
             connections.append(registry_connection(DRIVE_CONNECTOR_ID,'Google Drive',service.drive_oauth,
                                                    service._connector_owner_candidates))
+            connections.append(registry_connection(DRIVE_WRITE_CONNECTOR_ID,msg('handoff.save_google_drive_files'),
+                                                   service.drive_oauth,service._connector_owner_candidates,grant=DRIVE_WRITE_GRANT))
         transport=service.google_revoke_transport or google_revoke_transport()
         return GoogleConnectionRevoker(service.store,connections,transport,now=service.google_revocation_clock,
                                        on_disconnected=service._withdraw_disconnected_work)
@@ -276,7 +279,7 @@ class GoogleConnections:
     def _own_client_connector_ids(self):
         service=self.service
         ids={'gmail':(GMAIL_CONNECTOR_ID,),'calendar':(CALENDAR_CONNECTOR_ID,CALENDAR_WRITE_CONNECTOR_ID),
-             'drive':(DRIVE_CONNECTOR_ID,),'gmail_modify':(GMAIL_MODIFY_CONNECTOR_ID,GMAIL_FILTERS_CONNECTOR_ID)}
+             'drive':(DRIVE_CONNECTOR_ID,DRIVE_WRITE_CONNECTOR_ID),'gmail_modify':(GMAIL_MODIFY_CONNECTOR_ID,GMAIL_FILTERS_CONNECTOR_ID)}
         return {cid for name in service._own_client_holders() for cid in ids[name]}
 
     def _own_client_rows_held(self):
@@ -415,28 +418,35 @@ class GoogleConnections:
                 service.google_client_id=None
         return service.google_client_status()
 
-    def begin_drive_connection(self):
-        """One owner-local Google Drive authorization URL (#1172); issuing it grants nothing."""
+    def begin_drive_connection(self, grant='read'):
+        """One owner-local Google Drive authorization URL for the read (#1172) or write (#2364) grant; issuing it grants nothing."""
         service=self.service
         if not service.drive_oauth:
             raise ValueError(ConnectorHandoff.unavailable(DRIVE_CONNECTOR_ID))
-        return service.drive_oauth.begin_oauth(service.connector_callback_owner(DRIVE_CONNECTOR_ID))
+        if grant not in ('read','write'):raise ValueError('invalid_grant')
+        connector_id=DRIVE_WRITE_CONNECTOR_ID if grant=='write' else DRIVE_CONNECTOR_ID
+        return service.drive_oauth.begin_oauth(service.connector_callback_owner(connector_id),
+                                               grant=DRIVE_WRITE_GRANT if grant=='write' else DRIVE_GRANT)
 
     def complete_drive_connection(self, callback):
         """Complete the Drive callback, then resume a Work parked for it, as Calendar does."""
         service=self.service
         if not service.drive_oauth or not callable(service.drive_read_token_exchange):
             raise ValueError(ConnectorHandoff.unavailable(DRIVE_CONNECTOR_ID))
+        # The signed state names which grant is completing.
+        connector_id=(DRIVE_WRITE_CONNECTOR_ID if service.drive_oauth.pending_grant(callback)==DRIVE_WRITE_GRANT
+                      else DRIVE_CONNECTOR_ID)
         owner=service.drive_oauth.callback_owner(callback.get('state') if isinstance(callback,dict) else None,
                                                   ['local-owner'])
-        parked=bool(service.connector_handoff and service.connector_handoff.record(DRIVE_CONNECTOR_ID))
+        parked=bool(service.connector_handoff and service.connector_handoff.record(connector_id))
         result=service.drive_oauth.complete_oauth(owner,callback,service.drive_read_token_exchange)
+        connector_id=result.get('connector_id') or connector_id
         service._remember_connector_owner(owner)
-        service.notify_connection_completed(DRIVE_CONNECTOR_ID,resuming=parked)
+        service.notify_connection_completed(connector_id,resuming=parked)
         if not parked:
             return result
         try:
-            resumed=service.resume_connector_work(DRIVE_CONNECTOR_ID,owner,tuple(result.get('granted_scopes') or ()))
+            resumed=service.resume_connector_work(connector_id,owner,tuple(result.get('granted_scopes') or ()))
         except (ConnectorContractError,ConversationHandoffError) as exc:
             return {**result,'resume_refused':exc.reason}
         if not resumed:

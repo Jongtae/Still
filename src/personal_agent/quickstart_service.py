@@ -62,12 +62,12 @@ from . import folder_grants
 from . import intranet
 from . import work_mode
 from .connector_contract import ConnectorContractError, ConnectorResultKind, _owner_key
-from .calendar_oauth import GMAIL_FILTERS_GRANT, GMAIL_MODIFY_GRANT
+from .calendar_oauth import DRIVE_GRANT, DRIVE_WRITE_GRANT, GMAIL_FILTERS_GRANT, GMAIL_MODIFY_GRANT
 from .gmail import GMAIL_FILTERS_CONNECTOR_ID, GMAIL_CONNECTOR_ID, GMAIL_MODIFY_CONNECTOR_ID, GmailError
 from .connector_revocation import (GoogleConnectionRevoker, RevocationError,
                                    google_revoke_transport, registry_connection)
 from .calendar import CALENDAR_CONNECTOR_ID, CALENDAR_WRITE_CONNECTOR_ID
-from .google_drive_read import DRIVE_CONNECTOR_ID
+from .google_drive_read import DRIVE_CONNECTOR_ID, DRIVE_WRITE_CONNECTOR_ID
 from .conversation_handoff import (CONNECTOR_LABELS, JUDGMENT_NO, JUDGMENT_UNAVAILABLE, JUDGMENT_YES,
                                    FOLLOWUP_CANCEL, FOLLOWUP_CORRECTION, FOLLOWUP_REFERENCE,
                                    FOLLOWUP_RECENT_WORKS, FOLLOWUP_RETRY, eligible_for_followup_judgment,
@@ -4044,7 +4044,8 @@ class AgentService:
 
     #: Connectors a model-chosen read may be parked for (#606 T5).  Mail became
     #: a loop read through the Gmail API slot (CONN-API) and ``mail_read`` (#150).
-    PARKABLE_READ_CONNECTORS=frozenset({CALENDAR_CONNECTOR_ID,DRIVE_CONNECTOR_ID,GMAIL_CONNECTOR_ID})
+    #: #2364: the Drive write grant also reads the files made through it, so its expiry parks a read too.
+    PARKABLE_READ_CONNECTORS=frozenset({CALENDAR_CONNECTOR_ID,DRIVE_CONNECTOR_ID,DRIVE_WRITE_CONNECTOR_ID,GMAIL_CONNECTOR_ID})
     #: #363: a slot's separate write connection, asked for by a change refused before dispatch.
     PARKABLE_WRITE_CONNECTORS=connection_slots.write_grants()
 
@@ -4728,8 +4729,9 @@ class AgentService:
         elif connector_id in (GMAIL_MODIFY_CONNECTOR_ID,GMAIL_FILTERS_CONNECTOR_ID) and self.gmail_modify_oauth:
             holder,path=self.gmail_modify_oauth,GMAIL_MODIFY_CONNECT_PATH
             if connector_id==GMAIL_FILTERS_CONNECTOR_ID:path+='?grant=filters'
-        elif connector_id==DRIVE_CONNECTOR_ID and self.drive_oauth:
+        elif connector_id in (DRIVE_CONNECTOR_ID,DRIVE_WRITE_CONNECTOR_ID) and self.drive_oauth:
             holder,path=self.drive_oauth,DRIVE_CONNECT_PATH
+            if connector_id==DRIVE_WRITE_CONNECTOR_ID:path+='?grant=write'
         else:
             return ''
         parts=urlsplit(getattr(holder,'redirect_uri','') or '')
@@ -4797,10 +4799,11 @@ class AgentService:
             grant=GMAIL_FILTERS_GRANT if connector_id==GMAIL_FILTERS_CONNECTOR_ID else GMAIL_MODIFY_GRANT
             return (self.gmail_modify_oauth.credential_current(owner,grant=grant) or self.gmail_modify_oauth.credential_renewable(owner,grant=grant)
                     if self.gmail_modify_oauth else None)
-        if connector_id==DRIVE_CONNECTOR_ID:
+        if connector_id in (DRIVE_CONNECTOR_ID,DRIVE_WRITE_CONNECTOR_ID):
+            grant=DRIVE_WRITE_GRANT if connector_id==DRIVE_WRITE_CONNECTOR_ID else DRIVE_GRANT
             # An expired access token with a stored refresh token is renewed
             # by the next read, so it is not a reconnect (#1172).
-            return (self.drive_oauth.credential_current(owner) or self.drive_oauth.credential_renewable(owner)
+            return (self.drive_oauth.credential_current(owner,grant=grant) or self.drive_oauth.credential_renewable(owner,grant=grant)
                     if self.drive_oauth else None)
         return None
 
@@ -4821,7 +4824,7 @@ class AgentService:
         {'service':'google-calendar','name':'Google Calendar','ai_names':('google calendar','gcal'),
          'levels':((CALENDAR_CONNECTOR_ID,'read'),(CALENDAR_WRITE_CONNECTOR_ID,'create'))},
         {'service':'google-drive','name':'Google Drive','ai_names':('google drive','gdrive'),
-         'levels':((DRIVE_CONNECTOR_ID,'read'),)},
+         'levels':((DRIVE_CONNECTOR_ID,'read'),(DRIVE_WRITE_CONNECTOR_ID,'files'))},
     )
     #: How long the AI CLIs' configured server names are reused between Settings polls (they are file reads).
     AI_ROUTES_CACHE_SECONDS=30
@@ -4895,7 +4898,7 @@ class AgentService:
 
     CONNECTION_NAMES={GMAIL_FILTERS_CONNECTOR_ID:msg('handoff.gmail_filters'), GMAIL_MODIFY_CONNECTOR_ID:msg('handoff.modify_gmail'), 'google-gmail-read':'Google Gmail','google-calendar':'Google Calendar',
                       'google-calendar-write':msg('handoff.create_google_calendar_events'),
-                      DRIVE_CONNECTOR_ID:'Google Drive'}
+                      DRIVE_CONNECTOR_ID:'Google Drive',DRIVE_WRITE_CONNECTOR_ID:msg('handoff.save_google_drive_files')}
 
     def settings_snapshot(self):
         """Owner-visible settings and connection states, from the redacted read model (#1211).
@@ -6452,8 +6455,8 @@ class AgentService:
     def remove_google_client(self):
         return self.google_connections.remove_google_client()
 
-    def begin_drive_connection(self):
-        return self.google_connections.begin_drive_connection()
+    def begin_drive_connection(self, grant='read'):
+        return self.google_connections.begin_drive_connection(grant)
 
     def complete_drive_connection(self, callback):
         return self.google_connections.complete_drive_connection(callback)

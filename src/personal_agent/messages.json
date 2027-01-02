@@ -809,6 +809,12 @@
   "ja": "予定を作成",
   "zh": "创建日程"
  },
+ "handoff.save_google_drive_files": {
+  "ko": "Google Drive·Sheets 파일 만들기",
+  "en": "Create Google Drive and Sheets files",
+  "ja": "Google Drive・Sheets のファイルを作成",
+  "zh": "创建 Google Drive 和 Sheets 文件"
+ },
  "handoff.create_google_calendar_events": {
   "ko": "Google Calendar 일정 만들기",
   "en": "Create Google Calendar events",
@@ -3058,6 +3064,12 @@
   "en": "Use a connection name of up to 40 lowercase letters, digits, or hyphens.",
   "ja": "接続名は小文字・数字・ハイフンで 40 文字以内にしてください。",
   "zh": "连接名称限 40 个小写字母、数字或连字符。"
+ },
+ "api_input.grant_unsupported": {
+  "ko": "이 서비스는 클라이언트 ID와 비밀값만으로 연결하는 방식을 받지 않아요. 어떤 값을 넣어도 연결되지 않으니 입력을 요청하지 마세요. 이미 있는 연결의 변경 권한이나 서비스의 로그인 동의로 연결하세요.",
+  "en": "This service does not accept connecting with only a client ID and secret. No value would work, so do not ask for them. Use an existing connection's change permission or the service's own sign-in consent.",
+  "ja": "このサービスはクライアント ID とシークレットだけの接続を受け付けません。どの値でも接続できないため、入力を求めないでください。既存の接続の変更権限か、サービスのログイン同意で接続してください。",
+  "zh": "此服务不接受仅用客户端 ID 和密钥连接。输入任何值都无法连接，因此不要要求输入。请使用现有连接的更改权限或该服务自己的登录授权。"
  },
  "api_input.auth_header": {
   "ko": "API 인증 헤더와 방식 이름을 확인하세요.",

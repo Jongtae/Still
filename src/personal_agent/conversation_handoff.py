@@ -2067,7 +2067,7 @@ from .calendar import CALENDAR_WRITE_CONNECTOR_ID
 from .connector_contract import (ConnectorContractError, ConnectorResult, ConnectorResultKind,
                                  ConnectorState, PendingWorkRegistry, RecoveryAction, _owner_key)
 from .gmail import GMAIL_CONNECTOR_ID, GMAIL_MODIFY_CONNECTOR_ID
-from .google_drive_read import DRIVE_CONNECTOR_ID
+from .google_drive_read import DRIVE_CONNECTOR_ID, DRIVE_WRITE_CONNECTOR_ID
 
 #: Which connector one routing decision needs, decided by Still before any
 #: capability is touched.  A missing entry means the intent needs no connector.
@@ -2087,6 +2087,7 @@ CONNECTOR_LABELS = {
     'gmail-filters': msg('handoff.gmail_filters'),
     CALENDAR_WRITE_CONNECTOR_ID: msg('handoff.create_google_calendar_events'),
     DRIVE_CONNECTOR_ID: 'Google Drive',
+    DRIVE_WRITE_CONNECTOR_ID: msg('handoff.save_google_drive_files'),
 }
 
 #: One sentence of guidance per unmet state, naming exactly one next action.
