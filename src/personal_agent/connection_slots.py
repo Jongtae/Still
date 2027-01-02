@@ -36,9 +36,27 @@ SLOT_SPECS = {
                                         ('DELETE', r'/calendar/v3/calendars/[^/]+/events/[A-Za-z0-9_-]+'),
                                         ('POST', r'/calendar/v3/calendars/[^/]+/events/[A-Za-z0-9_-]+/move')),
                         'write_query': {'sendUpdates': 'none', 'sendNotifications': 'false'}},
-    'google-drive': {'hosts': ('www.googleapis.com',), 'paths': ('/drive/v3/',),
-                     'note': "the owner's Google Drive, read-only (Drive API v3)",
-                     'shortcuts': ('drive_search',)},
+    # #2364: changes spend the owner's separate ``drive.file`` grant, which Google itself limits to files
+    # created through this client.  Sharing (permissions) and permanent deletion are not in the list.
+    'google-drive': {'hosts': ('www.googleapis.com', 'sheets.googleapis.com'), 'paths': ('/drive/v3/', '/v4/spreadsheets'),
+                     'note': "the owner's Google Drive, read-only (Drive API v3; a spreadsheet's cells through the "
+                             "Sheets API v4 on sheets.googleapis.com; a new spreadsheet is POST /v4/spreadsheets)",
+                     'shortcuts': ('drive_search',), 'write_requires': 'google-drive-write',
+                     'write_note': "the owner's Google Drive: read any file (Drive API v3, Sheets API v4 on "
+                                   "sheets.googleapis.com), and create files and spreadsheets and change the ones made "
+                                   "through this connection (spreadsheets.create, batchUpdate, values update, append and "
+                                   "clear; files create, copy, rename, move, trash). Files made elsewhere cannot be "
+                                   "changed: create a new one. Sharing and permanent deletion are unavailable. Give the "
+                                   "owner the new file's link. If Google says an API is not enabled for the project, "
+                                   "give the owner the address in that answer to turn it on",
+                     'write_paths': (('POST', r'/drive/v3/files'),
+                                     ('POST', r'/drive/v3/files/[A-Za-z0-9_-]+/copy'),
+                                     ('PATCH', r'/drive/v3/files/[A-Za-z0-9_-]+'),
+                                     ('POST', r'/v4/spreadsheets'),
+                                     ('POST', r'/v4/spreadsheets/[A-Za-z0-9_-]+:batchUpdate'),
+                                     ('POST', r'/v4/spreadsheets/[A-Za-z0-9_-]+/values:(batchUpdate|batchClear)'),
+                                     ('PUT', r'/v4/spreadsheets/[A-Za-z0-9_-]+/values/[^/]+'),
+                                     ('POST', r'/v4/spreadsheets/[A-Za-z0-9_-]+/values/[^/]+:(append|clear)'))},
     'gmail': {'hosts': ('gmail.googleapis.com',), 'paths': ('/gmail/v1/users/me/',),
               'note': "the owner's Gmail, read-only (Gmail API v1, users/me); message bodies come "
                       "base64url-encoded, so read one with mail_read to get its text",
@@ -174,9 +192,9 @@ def _gmail_token(gmail, owner_id):
 def build(service, owner_id):
     """The connection slots this owner can use now: one per service, using a connected write grant when available."""
     from .calendar import CALENDAR_CONNECTOR_ID, CALENDAR_WRITE_CONNECTOR_ID
-    from .calendar_oauth import DRIVE_GRANT, READ_GRANT, WRITE_GRANT, GMAIL_MODIFY_GRANT, GMAIL_FILTERS_GRANT
+    from .calendar_oauth import DRIVE_GRANT, DRIVE_WRITE_GRANT, READ_GRANT, WRITE_GRANT, GMAIL_MODIFY_GRANT, GMAIL_FILTERS_GRANT
     from .connector_contract import ConnectorState
-    from .google_drive_read import DRIVE_CONNECTOR_ID
+    from .google_drive_read import DRIVE_CONNECTOR_ID, DRIVE_WRITE_CONNECTOR_ID
     registry = getattr(service, 'connector_registry', None)
     if registry is None:
         return {}
@@ -200,8 +218,15 @@ def build(service, owner_id):
             slots['google-calendar'] = _slot('google-calendar', read)
     drive_oauth = getattr(service, 'drive_oauth', None)
     if drive_oauth is not None and connected(DRIVE_CONNECTOR_ID):
-        slots['google-drive'] = _slot('google-drive', _oauth_token(
-            drive_oauth, owner_id, DRIVE_GRANT, getattr(service, 'drive_read_token_exchange', None)))
+        exchange = getattr(service, 'drive_read_token_exchange', None)
+        read = _oauth_token(drive_oauth, owner_id, DRIVE_GRANT, exchange)
+        if connected(DRIVE_WRITE_CONNECTOR_ID):
+            # As Calendar: reads keep the read grant (it alone sees the owner's files); a change spends the write grant.
+            slots['google-drive'] = _slot('google-drive', read, writable=True,
+                                          write_token=_oauth_token(drive_oauth, owner_id, DRIVE_WRITE_GRANT, exchange))
+            slots['google-drive']['revision'] = registry.status(owner_id, DRIVE_WRITE_CONNECTOR_ID).connection_revision
+        else:
+            slots['google-drive'] = _slot('google-drive', read)
     modify = getattr(service, 'gmail_modify_oauth', None)
     from .gmail import GMAIL_MODIFY_CONNECTOR_ID, GMAIL_FILTERS_CONNECTOR_ID
     if modify is not None and connected(GMAIL_MODIFY_CONNECTOR_ID):

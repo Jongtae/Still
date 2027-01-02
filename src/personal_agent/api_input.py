@@ -89,6 +89,17 @@ def value(store, text):
     return json.dumps(data, sort_keys=True, ensure_ascii=False, separators=(',', ':'))
 
 
+def refuse_unsupported_grant(service, text):
+    """#2364: never ask the owner for a client id and secret the service cannot accept whatever they are."""
+    data = json.loads(text)
+    if not data.get('oauth'):
+        return
+    from .api_oauth import grant_unsupported
+    api = api_requests.ApiRequests(service.store, '', transport=getattr(service, 'api_input_transport', None))
+    if grant_unsupported(data['oauth'], api.transport):
+        raise ValueError(msg('api_input.grant_unsupported'))
+
+
 def code_draft(data):
     """Whether a canonical draft is a code-run secret set (#1380)."""
     return 'fields' in data

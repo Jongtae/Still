@@ -1,0 +1,159 @@
+"""#2364: saving to Drive or Sheets spends a separate ``drive.file`` grant, and Still never asks for
+client credentials a service cannot accept.  Every provider interaction is injected."""
+
+import json
+import tempfile
+import unittest
+from pathlib import Path
+from urllib.parse import parse_qs, urlparse
+
+from cryptography.fernet import Fernet
+
+from personal_agent import connection_slots
+from personal_agent.api_oauth import grant_unsupported
+from personal_agent.api_requests import ApiError, ApiRequests
+from personal_agent.calendar_oauth import (DRIVE_GRANT, DRIVE_SECRET_NAMESPACE, DRIVE_WRITE_GRANT, CalendarOAuth,
+                                           CalendarOAuthError, EncryptedCalendarSecretStore)
+from personal_agent.connector_contract import ConnectorRegistry, ConnectorState
+from personal_agent.google_drive_read import DRIVE_CONNECTOR_ID, DRIVE_FILE_SCOPE, DRIVE_WRITE_CONNECTOR_ID
+from personal_agent.messages import msg
+from personal_agent.quickstart_service import AgentService
+from personal_agent.quickstart_store import QuickStore
+from personal_agent.settings_orchestrator import SettingsError
+
+READ, WRITE = 'ya29.drive-read-token-value', 'ya29.drive-write-token-value'
+SHEETS = 'https://sheets.googleapis.com/v4/spreadsheets'
+FILES = 'https://www.googleapis.com/drive/v3/files'
+SHEET = 'abcdefghij0123456789'
+
+
+class Provider:
+    def __init__(self, answer=None, status=200):
+        self.calls, self.answer, self.status = [], answer or {'spreadsheetId': SHEET}, status
+
+    def __call__(self, method, url, headers, body, timeout):
+        self.calls.append((method, url, dict(headers), body))
+        return self.status, {}, json.dumps(self.answer).encode()
+
+
+class Slot(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.store = QuickStore(Path(temporary.name))
+        self.work = self.store.enqueue('Save the table', 'save')
+        self.provider = Provider()
+
+    def call(self, method, url, body='{}', *, writable=True):
+        slot = (connection_slots._slot('google-drive', lambda: READ, writable=True, write_token=lambda: WRITE) if writable
+                else connection_slots._slot('google-drive', lambda: READ))
+        api = ApiRequests(self.store, self.work, transport=self.provider, connections=lambda: {'google-drive': slot})
+        args = {'slot': 'google-drive', 'method': method, 'url': url}
+        return api.call({**args, 'effect': 'read'} if method == 'GET' else {**args, 'body': body, 'effect': 'write'})
+
+    def test_without_the_write_connection_the_change_names_it_and_nothing_is_sent(self):
+        with self.assertRaises(ApiError) as caught:
+            self.call('POST', SHEETS, writable=False)
+        self.assertEqual((caught.exception.code, caught.exception.requires), ('api_read_only', DRIVE_WRITE_CONNECTOR_ID))
+        self.assertEqual(self.provider.calls, [])
+
+    def test_creating_and_filling_a_sheet_spends_only_the_write_token(self):
+        for method, url in (('POST', SHEETS), ('PUT', f'{SHEETS}/{SHEET}/values/A1:C5?valueInputOption=USER_ENTERED'),
+                            ('POST', f'{SHEETS}/{SHEET}/values/A1:append?valueInputOption=RAW'),
+                            ('POST', f'{SHEETS}/{SHEET}:batchUpdate'), ('PATCH', f'{FILES}/{SHEET}')):
+            with self.subTest(url=url):
+                self.call(method, url)
+                sent = self.provider.calls[-1]
+                self.assertEqual((sent[0], sent[1], sent[2]['Authorization']), (method, url, 'Bearer ' + WRITE))
+
+    def test_a_read_keeps_the_read_token(self):
+        self.call('GET', f'{SHEETS}/{SHEET}/values/A1:C5')
+        self.assertEqual(self.provider.calls[-1][2]['Authorization'], 'Bearer ' + READ)
+
+    def test_sharing_permanent_deletion_and_other_paths_are_refused_unsent(self):
+        for method, url in (('POST', f'{FILES}/{SHEET}/permissions'), ('DELETE', f'{FILES}/{SHEET}'),
+                            ('PATCH', f'{FILES}/{SHEET}/permissions/1'), ('DELETE', f'{FILES}/trash'),
+                            ('POST', 'https://www.googleapis.com/drive/v3/drives'),
+                            ('POST', 'https://www.googleapis.com/gmail/v1/users/me/messages/send')):
+            with self.subTest(url=url), self.assertRaises(ApiError):
+                self.call(method, url)
+        self.assertEqual(self.provider.calls, [])
+
+
+class Grant(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        store = QuickStore(Path(temporary.name))
+        self.registry = ConnectorRegistry(store, ())
+        self.oauth = CalendarOAuth(
+            EncryptedCalendarSecretStore(store, Fernet.generate_key(), namespace=DRIVE_SECRET_NAMESPACE),
+            'client-id', 'http://localhost:8787/oauth/drive/callback', registry=self.registry, allow_localhost=True,
+            grants=(DRIVE_GRANT, DRIVE_WRITE_GRANT))
+
+    def complete(self, scope):
+        query = parse_qs(urlparse(self.oauth.begin_oauth('local-owner', grant=DRIVE_WRITE_GRANT)['authorization_url']).query)
+        self.assertEqual(query['scope'], [DRIVE_FILE_SCOPE])
+        self.assertEqual(query['include_granted_scopes'], ['false'])
+        return self.oauth.complete_oauth('local-owner', {'state': query['state'][0], 'code': 'one-time'}, lambda _: {
+            'access_token': WRITE, 'refresh_token': 'refresh', 'expires_in': 3600, 'token_type': 'Bearer', 'scope': scope})
+
+    def state(self, connector_id):
+        return self.registry.status('local-owner', connector_id).state
+
+    def test_consent_connects_only_the_write_grant(self):
+        self.complete(DRIVE_FILE_SCOPE)
+        self.assertEqual(self.state(DRIVE_WRITE_CONNECTOR_ID), ConnectorState.CONNECTED)
+        self.assertEqual(self.state(DRIVE_CONNECTOR_ID), ConnectorState.DISCONNECTED)
+
+    def test_a_wider_scope_is_refused(self):
+        with self.assertRaises(CalendarOAuthError):
+            self.complete('https://www.googleapis.com/auth/drive')
+        self.assertEqual(self.state(DRIVE_WRITE_CONNECTOR_ID), ConnectorState.DISCONNECTED)
+
+    def test_disconnecting_write_keeps_read_apart(self):
+        self.complete(DRIVE_FILE_SCOPE)
+        self.oauth.disconnect('local-owner', lambda *_: None, grant=DRIVE_WRITE_GRANT)
+        self.assertEqual(self.state(DRIVE_WRITE_CONNECTOR_ID), ConnectorState.DISCONNECTED)
+
+
+class UnsupportedGrant(unittest.TestCase):
+    SPEC = {'token_url': 'https://issuer.example/token', 'client_auth': 'body', 'scope': ['records.read']}
+    DRAFT = {'name': 'records', 'hosts': ['records.example'], 'header': 'Authorization', 'scheme': 'Bearer', 'money': False,
+             'note': 'Records', 'subject_field': None, 'subject_value': None,
+             'probe': {'url': 'https://records.example/check', 'required_fields': ['$.result']}, 'oauth': SPEC}
+
+    def propose(self, answer, status=400):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        store = QuickStore(Path(temporary.name))
+        service = AgentService(store)
+        self.provider = service.api_input_transport = Provider(answer, status)
+        work = store.enqueue('Connect the records service', 'records')
+        settings = service.settings_orchestrator
+        try:
+            return settings.propose(service.settings_owner(store.job(work)), 'web', 'api_connections', 'connect',
+                                    json.dumps(self.DRAFT), work_id=work)
+        finally:
+            self.drafts = settings._drafts()
+
+    def test_the_owner_is_never_asked_when_the_service_cannot_accept_it(self):
+        with self.assertRaises(SettingsError) as caught:
+            self.propose({'error': 'unsupported_grant_type'})
+        self.assertEqual(str(caught.exception), msg('api_input.grant_unsupported'))
+        self.assertEqual(self.drafts, {})
+        self.assertEqual(len(self.provider.calls), 1)
+
+    def test_refused_placeholders_still_lead_to_the_owner(self):
+        self.assertTrue(self.propose({'error': 'invalid_client'}, 401)['draft_id'])
+
+    def test_an_unreachable_or_odd_answer_decides_nothing(self):
+        def broken(*_):
+            raise TimeoutError
+        self.assertFalse(grant_unsupported(self.SPEC, broken))
+        self.assertFalse(grant_unsupported(self.SPEC, lambda *_: (200, {}, b'[]')))
+        self.assertFalse(grant_unsupported(self.SPEC, lambda *_: (500, {}, b'<html>')))
+
+
+if __name__ == '__main__':
+    unittest.main()

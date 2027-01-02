@@ -60,7 +60,7 @@ from .connector_http import (
 )
 from .gmail import GMAIL_MODIFY_SPEC, GMAIL_FILTERS_SPEC
 from .google_calendar import CALENDAR_API, GoogleCalendarHTTPError
-from .google_drive_read import DRIVE_API, DRIVE_SPEC, DriveHTTPError
+from .google_drive_read import DRIVE_API, DRIVE_SPEC, DRIVE_WRITE_SPEC, DriveHTTPError
 
 
 AUTHORIZATION_ENDPOINT = "https://accounts.google.com/o/oauth2/v2/auth"
@@ -68,9 +68,10 @@ PENDING_SECRET_KEY = "calendar_oauth_pending"
 TOKEN_SECRET_KEY = "calendar_oauth_tokens"
 READ_GRANT = "read"
 WRITE_GRANT = "write"
-#: DRIVE-CONNECT-01 #1172: Drive's single read grant.  It reuses every
-#: lifecycle check below; a ``CalendarOAuth`` built for Drive serves only it.
+#: DRIVE-CONNECT-01 #1172: Drive's read grant, and #2364 its separate write grant.  They reuse every
+#: lifecycle check below; a ``CalendarOAuth`` built for Drive serves only these.
 DRIVE_GRANT = "drive"
+DRIVE_WRITE_GRANT = "drive-write"
 GMAIL_MODIFY_GRANT = "gmail-modify"
 GMAIL_FILTERS_GRANT = "gmail-filters"
 GMAIL_MODIFY_SECRET_NAMESPACE = "encrypted:gmail-modify:"
@@ -83,6 +84,7 @@ _GRANTS: dict[str, ConnectorSpec] = {
     READ_GRANT: CALENDAR_SPEC,
     WRITE_GRANT: CALENDAR_WRITE_SPEC,
     DRIVE_GRANT: DRIVE_SPEC,
+    DRIVE_WRITE_GRANT: DRIVE_WRITE_SPEC,
     GMAIL_MODIFY_GRANT: GMAIL_MODIFY_SPEC,
     GMAIL_FILTERS_GRANT: GMAIL_FILTERS_SPEC,
 }
@@ -731,7 +733,7 @@ class CalendarOAuth:
         grants: tuple[str, ...] = CALENDAR_GRANTS,
     ):
         # #1172: the grants this instance serves.  Calendar keeps its two;
-        # Drive's instance serves only DRIVE_GRANT, so it can neither start
+        # Drive's instance serves only its own two, so it can neither start
         # nor complete a Calendar authorization, and the reverse.
         if (
             not isinstance(grants, tuple)

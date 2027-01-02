@@ -28,7 +28,7 @@ from . import first_run
 from . import folder_grants
 from .quickstart_store import QuickStore
 from .calendar import CalendarConnector
-from .calendar_oauth import (GMAIL_FILTERS_GRANT, GMAIL_MODIFY_GRANT, GMAIL_MODIFY_SECRET_NAMESPACE, DRIVE_GRANT, DRIVE_SECRET_NAMESPACE, CalendarOAuth, EncryptedCalendarSecretStore,
+from .calendar_oauth import (GMAIL_FILTERS_GRANT, GMAIL_MODIFY_GRANT, GMAIL_MODIFY_SECRET_NAMESPACE, DRIVE_GRANT, DRIVE_WRITE_GRANT, DRIVE_SECRET_NAMESPACE, CalendarOAuth, EncryptedCalendarSecretStore,
                              calendar_transport, drive_transport)
 from .google_drive_read import GoogleDriveReader
 from .browser_jar import platform_key, store_account
@@ -225,7 +225,7 @@ def build_google_connectors(store, client, port, key_provider, registry, *, gmai
         built['calendar_oauth'],built['calendar_factory']=calendar_oauth,calendar_factory
     drive_oauth=CalendarOAuth(EncryptedCalendarSecretStore(store,key_provider,namespace=DRIVE_SECRET_NAMESPACE),
                               client_id,f'{base}{DRIVE_CALLBACK_PATH}',registry=registry,allow_localhost=True,
-                              grants=(DRIVE_GRANT,))
+                              grants=(DRIVE_GRANT,DRIVE_WRITE_GRANT))
     if gmail_modify:
         built['gmail_modify_oauth']=CalendarOAuth(
             EncryptedCalendarSecretStore(store,key_provider,namespace=GMAIL_MODIFY_SECRET_NAMESPACE),
@@ -943,7 +943,8 @@ def make_handler(service, public_hosts=(), public_access_token=''):
                 if not self.auth():return
                 if self.tunneled():
                     return self.reply(400,b'Open Still on its local address to connect Google Drive.','text/plain; charset=utf-8')
-                try:return self.redirect(service.begin_drive_connection()['authorization_url'])
+                # #2364: the query names the write grant; anything else is the read one.
+                try:return self.redirect(service.begin_drive_connection('write' if parse_qs(parts.query).get('grant',[''])[0]=='write' else 'read')['authorization_url'])
                 except (AttributeError, ValueError, KeyError):
                     return self.reply(400,b'Google Drive connection is unavailable.','text/plain; charset=utf-8')
             if path==DRIVE_CALLBACK_PATH:

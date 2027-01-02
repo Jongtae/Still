@@ -27,6 +27,11 @@ from .document_reader import MAX_FILE_BYTES, SUPPORTED_SUFFIXES, read as read_do
 DRIVE_CONNECTOR_ID = 'google-drive'
 DRIVE_READONLY_SCOPE = 'https://www.googleapis.com/auth/drive.readonly'
 DRIVE_SPEC = ConnectorSpec(DRIVE_CONNECTOR_ID, (DRIVE_READONLY_SCOPE,))
+#: #2364: the separate write connection.  ``drive.file`` reaches only files this client created, so the
+#: owner's other files stay out of its reach at Google itself, not only behind Still's path list.
+DRIVE_WRITE_CONNECTOR_ID = 'google-drive-write'
+DRIVE_FILE_SCOPE = 'https://www.googleapis.com/auth/drive.file'
+DRIVE_WRITE_SPEC = ConnectorSpec(DRIVE_WRITE_CONNECTOR_ID, (DRIVE_FILE_SCOPE,))
 DRIVE_API = 'https://www.googleapis.com/drive/v3'
 
 #: Text handed back to the model per read, the same bound ``read_file`` uses.
