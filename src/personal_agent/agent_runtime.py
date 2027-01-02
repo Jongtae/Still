@@ -5406,7 +5406,10 @@ def owner_context_fact(sections,clean):
  current,entrusted=split_entrusted(str(clean(sections.get('current_context') or '') or ''))
  return (f"owner_profile: {fact('profile',PROFILE_FACT_CHARS)}\n"
          f"current_context: {current_context_fact(current)}\n"
-         f"entrusted_work: {entrusted or 'none'}")
+         f"entrusted_work: {entrusted or 'none'}"
+         # #2360: what Still looked up earlier, so a reply resting on it is not read as made without a lookup.
+         +(f"\nprepared_answers (Still's own earlier lookups, each observed at its prepared_at; a reply may rest on one "
+           f"for what cannot have changed since): {prepared}" if (prepared:=str(clean(sections.get('prepared') or '') or '')) else ''))
 
 def split_entrusted(text):
  """#937: ``(text without the entrusted-work line, that line)`` of a current-context section."""

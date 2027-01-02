@@ -33,7 +33,7 @@
     },
     {
       "id": "role-orchestration_plan",
-      "match": {"propositions": ["orchestration_plan"], "prompt_fragments": ["orchestration_plan", "planner", "planner_preview", "planner_location", "ask_or_assume", "voice"], "paths": ["src/personal_agent/prompts/planner.md", "src/personal_agent/prompts/planner_preview.md", "src/personal_agent/prompts/planner_location.md", "src/personal_agent/prompts/ask_or_assume.md", "src/personal_agent/prompts/voice.md"]},
+      "match": {"propositions": ["orchestration_plan"], "prompt_fragments": ["orchestration_plan", "planner", "planner_preview", "planner_location", "planner_prepared", "ask_or_assume", "voice"], "paths": ["src/personal_agent/prompts/planner.md", "src/personal_agent/prompts/planner_prepared.md", "src/personal_agent/prompts/planner_preview.md", "src/personal_agent/prompts/planner_location.md", "src/personal_agent/prompts/ask_or_assume.md", "src/personal_agent/prompts/voice.md"]},
       "select": [{"set": "judgments", "roles": ["orchestration_plan"]}],
       "reason": "This instruction or proposition is exercised by the orchestration_plan judgment cases."
     },

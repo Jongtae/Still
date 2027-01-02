@@ -1189,7 +1189,9 @@ class WorkExecutor:
                 and not service.store.work_steer_texts(job['id'])
                 and not run.photo_file_ids and not run.image_inputs
                 and not service.store.context_attachment(job['id']) and not run.turn_provenance
-                and not attempt.account_change and not attempt.owner_situation and not attempt.technical_work
+                and not attempt.account_change and not attempt.technical_work
+                # #2360: about the owner's own situation only from a prepared answer the plan names.
+                and (not attempt.owner_situation or attempt.prepared_ref)
                 and not attempt.ask_location and not attempt.preview):
             if attempt.recall_query:
                 refresh=service.worker_profile_snapshot(job,attempt,with_items=True)
@@ -1198,7 +1200,9 @@ class WorkExecutor:
                 matched=[item for item in items if item['matched']]
                 # #921: only the best match of each kind (profile, older record) decides. A lower-ranked
                 # hit sharing one selector word is not evidence the reply missed something.
-                best=[min(group,key=lambda item:item['rank']) for kind in ('profile','record')
+                # #2360: an older record is never newer than the prepared answer a reply rests on; a fact about the owner still may be.
+                kinds=('profile',) if attempt.prepared_ref else ('profile','record')
+                best=[min(group,key=lambda item:item['rank']) for kind in kinds
                       for group in [[item for item in matched if item['kind']==kind and item.get('rank')]] if group]
                 new=[item for item in best if (item['id'],item['digest']) not in seen
                      or (item['annotated'] and not seen[(item['id'],item['digest'])]['annotated'])]
