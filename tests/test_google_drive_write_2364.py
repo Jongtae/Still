@@ -1,9 +1,12 @@
 """#2364: saving to Drive or Sheets spends a separate ``drive.file`` grant, and Still never asks for
 client credentials a service cannot accept.  Every provider interaction is injected."""
 
+import io
 import json
 import tempfile
 import unittest
+import urllib.error
+from types import SimpleNamespace
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
@@ -16,6 +19,7 @@ from personal_agent.api_requests import ApiError, ApiRequests
 from personal_agent.calendar_oauth import (DRIVE_GRANT, DRIVE_SECRET_NAMESPACE, DRIVE_WRITE_GRANT, CalendarOAuth,
                                            CalendarOAuthError, EncryptedCalendarSecretStore, drive_transport)
 from personal_agent.connector_contract import ConnectorRegistry, ConnectorState
+from personal_agent.conversation_handoff import ConnectorHandoff
 from personal_agent.google_drive_read import DRIVE_CONNECTOR_ID, DRIVE_FILE_SCOPE, DRIVE_READONLY_SCOPE, DRIVE_WRITE_CONNECTOR_ID, DriveHTTPError, GoogleDriveReader
 from personal_agent.messages import msg
 from personal_agent.quickstart_service import AgentService
@@ -132,10 +136,15 @@ class Grant(unittest.TestCase):
         self.assertTrue(slot['read_only'])
         self.assertEqual((self.token(slot['token']), slot['write_token']), (READ, None))
 
+    @staticmethod
+    def refused(_):
+        raise urllib.error.HTTPError('https://oauth2.googleapis.com/token', 400, 'Bad Request', {},
+                                     io.BytesIO(b'{"error": "invalid_grant"}'))
+
     def shortcut(self, name, opener, **args):
         store = self.store
-        reader = GoogleDriveReader(drive_transport(self.oauth, 'local-owner', lambda _: {}, opener=opener))
-        caps = Capabilities(store, None, {}, None, store.enqueue('Read it', name + str(len(args))), {}, drive=reader)
+        reader = GoogleDriveReader(drive_transport(self.oauth, 'local-owner', self.refused, opener=opener))
+        caps = Capabilities(store, None, {}, None, store.enqueue('Read it', name + json.dumps(args)), {}, drive=reader)
         return caps._run_drive(name, name, args, None, False)
 
     def test_with_only_the_write_grant_the_shortcuts_reach_its_files_and_never_claim_absence(self):
@@ -154,6 +163,22 @@ class Grant(unittest.TestCase):
         for result in (self.shortcut('drive_search', lambda *_: b'{"files": []}', query='Older'),
                        self.shortcut('drive_read', missing, file_id=SHEET)):
             self.assertEqual((result['needs_setup'], result['requires']), (True, DRIVE_CONNECTOR_ID))
+
+    def test_a_rejected_write_grant_parks_the_read_for_that_same_connection(self):
+        self.complete(DRIVE_FILE_SCOPE)
+
+        def rejected(url, headers):
+            raise DriveHTTPError(401)
+        service = AgentService(self.store)
+        service.connector_handoff = ConnectorHandoff(self.store, self.registry, token_owner=lambda _: 'local-owner')
+        # The first read sees the rejection; a later one finds the connection already waiting for a new sign-in.
+        for attempt in ('first', 'later'):
+            with self.subTest(attempt):
+                result = self.shortcut('drive_search', rejected, query=attempt)
+                self.assertEqual(result['requires'], DRIVE_WRITE_CONNECTOR_ID)
+                work = self.store.enqueue('Read my table', attempt)
+                caps = SimpleNamespace(memo={'read': result})
+                self.assertEqual(service.connector_read_need(caps, work), DRIVE_WRITE_CONNECTOR_ID)
 
     def test_the_read_grant_is_used_and_trusted_when_it_is_connected(self):
         self.complete(DRIVE_FILE_SCOPE)

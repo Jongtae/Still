@@ -4044,7 +4044,8 @@ class AgentService:
 
     #: Connectors a model-chosen read may be parked for (#606 T5).  Mail became
     #: a loop read through the Gmail API slot (CONN-API) and ``mail_read`` (#150).
-    PARKABLE_READ_CONNECTORS=frozenset({CALENDAR_CONNECTOR_ID,DRIVE_CONNECTOR_ID,GMAIL_CONNECTOR_ID})
+    #: #2364: the Drive write grant also reads the files made through it, so its expiry parks a read too.
+    PARKABLE_READ_CONNECTORS=frozenset({CALENDAR_CONNECTOR_ID,DRIVE_CONNECTOR_ID,DRIVE_WRITE_CONNECTOR_ID,GMAIL_CONNECTOR_ID})
     #: #363: a slot's separate write connection, asked for by a change refused before dispatch.
     PARKABLE_WRITE_CONNECTORS=connection_slots.write_grants()
 
